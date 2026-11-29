@@ -33,6 +33,7 @@ export type Quality = {
   builtInWebSearch?: boolean;
   /** Standard chat may use the non-Groq models of utility:quick (owner order). */
   standardOtherProviders?: boolean;
+  standardNoFallback?: boolean;
   audit?: boolean;
   ground?: boolean;
   research?: boolean;
@@ -292,13 +293,25 @@ function quickBase(config: Config, bundled: Record<string, string[]>) {
 export function standardOtherOn(config: Config): boolean {
   return config.quality.standardOtherProviders === true;
 }
+export function standardNoFallbackOn(config: Config): boolean {
+  return config.quality.standardNoFallback === true && standardOtherOn(config);
+}
+export function setStandardNoFallback(config: Config, on: boolean): Config {
+  const quality = { ...config.quality };
+  if (on) quality.standardNoFallback = true;
+  else delete quality.standardNoFallback;
+  return { ...config, quality };
+}
 /** Models Standard chat will call, primary first (what the app resolves at runtime). */
 export function standardChain(
   config: Config,
   bundled: Record<string, string[]>,
 ): string[] {
   const explicit = Object.hasOwn(config.routes, STANDARD_ROUTE);
-  if (standardOtherOn(config) && explicit) return quickBase(config, bundled);
+  if (standardOtherOn(config) && explicit) {
+    const all = quickBase(config, bundled);
+    return standardNoFallbackOn(config) ? all.slice(0, 1) : all;
+  }
   const groq = (label: string) =>
     config.models.find((m) => m.label === label)?.provider === "groq";
   const labels = quickBase(config, bundled).filter(groq);
@@ -313,7 +326,10 @@ export function setStandardOtherProviders(
 ): { ok: true; config: Config } | { ok: false; error: string } {
   const quality = { ...config.quality };
   if (on) quality.standardOtherProviders = true;
-  else delete quality.standardOtherProviders;
+  else {
+    delete quality.standardOtherProviders;
+    delete quality.standardNoFallback;
+  }
   const routes = { ...config.routes };
   if (on && !Object.hasOwn(routes, STANDARD_ROUTE)) {
     const chain = quickBase(config, bundled);

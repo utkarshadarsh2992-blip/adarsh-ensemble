@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var cameraFile: File? = null
     @Volatile private var liveCameraActive = false
+    @Volatile private var liveCameraFront = false
     private var liveCameraPreviewView: PreviewView? = null
     private var liveCameraProvider: ProcessCameraProvider? = null
     private var liveCameraPreviewUseCase: Preview? = null
@@ -776,7 +777,9 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val provider = future.get()
                     provider.unbindAll()
-                    provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                    val selector = if (liveCameraFront && provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) CameraSelector.DEFAULT_FRONT_CAMERA
+                        else CameraSelector.DEFAULT_BACK_CAMERA
+                    provider.bindToLifecycle(this, selector, preview, analysis)
                     liveCameraProvider = provider
                     liveCameraPreviewUseCase = preview
                     liveCameraAnalysisUseCase = analysis
@@ -1045,6 +1048,16 @@ class MainActivity : AppCompatActivity() {
         fun liveCameraStart(): String = onMain {
             current?.startLiveCamera()?.toString()
                 ?: JSONObject().put("ok", false).put("state", "error").put("message", "App active nahi hai.").toString()
+        }
+        /** Front/back switch: remembers the side and, when the camera is on, restarts it on the other lens. */
+        fun liveCameraFlip(): String = onMain {
+            val a = current
+            if (a == null) JSONObject().put("ok", false).put("state", "error").put("message", "App active nahi hai.").toString()
+            else {
+                a.liveCameraFront = !a.liveCameraFront
+                if (a.liveCameraActive) { a.stopLiveCamera(notify = false); a.startLiveCamera().toString() }
+                else JSONObject().put("ok", true).put("state", "off").toString()
+            }
         }
         fun liveCameraStop(): String = onMain {
             current?.stopLiveCamera()?.toString()

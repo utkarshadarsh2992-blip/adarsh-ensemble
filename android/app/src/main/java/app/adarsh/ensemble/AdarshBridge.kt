@@ -79,6 +79,8 @@ class AdarshBridge(
     @JavascriptInterface
     fun liveCameraStart(): String = if (ok()) MainActivity.liveCameraStart() else denied
     @JavascriptInterface
+    fun liveCameraFlip(): String = if (ok()) MainActivity.liveCameraFlip() else denied
+    @JavascriptInterface
     fun liveCameraStop(): String = if (ok()) MainActivity.liveCameraStop() else denied
     @JavascriptInterface
     fun savePdf(name: String, base64: String): String = if (ok()) MainActivity.savePdf(name, base64) else denied

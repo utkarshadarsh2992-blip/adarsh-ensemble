@@ -792,3 +792,25 @@ pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5
 @keyframes glPulse{0%,100%{box-shadow:0 0 0 1px rgba(165,243,252,.5) inset,0 0 22px rgba(34,211,238,.5),0 0 54px rgba(59,130,246,.3)}50%{box-shadow:0 0 0 1px rgba(165,243,252,.7) inset,0 0 30px rgba(34,211,238,.7),0 0 72px rgba(59,130,246,.45)}}
 @media (prefers-reduced-motion:reduce){.voice .v-dock .v-gl[aria-pressed="true"]{animation:none}}
 .voice .v-top .v-end:hover,.voice .v-top .v-end:active{color:#FCA5A5;border-color:rgba(248,113,113,.55)}
+
+/* ---- Premium motion layer: spring-eased screen changes, staggered content, soft sheets, tactile presses ---- */
+:root{--spring:cubic-bezier(.22,1.12,.36,1);--glide:cubic-bezier(.16,1,.3,1)}
+.view.on{animation:view-fwd .46s var(--glide) both}
+@keyframes view-fwd{0%{opacity:0;transform:translateX(34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
+@keyframes view-back{0%{opacity:0;transform:translateX(-34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
+.view.on>*{animation:rise .5s var(--glide) both}
+.view.on>*:nth-child(2){animation-delay:.04s}.view.on>*:nth-child(3){animation-delay:.08s}.view.on>*:nth-child(4){animation-delay:.12s}
+.view.on>*:nth-child(5){animation-delay:.16s}.view.on>*:nth-child(n+6){animation-delay:.2s}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.scrim,.backdrop,.sheet-wrap,.overlay{animation:fade .28s ease both}
+.sheet{animation:sheet-up .46s var(--spring) both}
+@keyframes sheet-up{from{transform:translateY(46px);opacity:0}to{transform:none;opacity:1}}
+.drawer{transition:transform .46s var(--glide),visibility .46s,box-shadow .46s!important}
+.open .drawer{box-shadow:0 0 60px rgba(34,211,238,.12)}
+button,.chip,.chipbtn,.card,.ib,.row-item,.mode-chip{transition:transform .22s var(--spring),background-color .25s ease,border-color .25s ease,box-shadow .3s ease,opacity .25s ease,color .25s ease}
+button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
+.chipbtn[aria-pressed]{transition:transform .22s var(--spring),background .3s ease,border-color .3s ease,box-shadow .35s ease,color .25s ease}
+.voice{animation:voice-in .5s var(--glide) both}
+.msg,.bubble,.m{animation:popin .38s var(--glide) both}
+.toast{animation:rise .4s var(--spring) both}
+@media (prefers-reduced-motion:reduce){.view.on,.view.on>*,.sheet,.voice,.msg,.bubble,.m,.toast{animation-duration:.01s!important;animation-delay:0s!important}}

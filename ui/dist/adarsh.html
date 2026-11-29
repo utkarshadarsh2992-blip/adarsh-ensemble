@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-kZkg72jlkRwIedR2WXwziBlCaiQ9fzcNO8XA3GDTmfQ='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-FK3wM9c4EXSIAh1cyKyVbaCSyWE/DKY8UufX0ke1Zjs='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -798,6 +798,28 @@ pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5
 @keyframes glPulse{0%,100%{box-shadow:0 0 0 1px rgba(165,243,252,.5) inset,0 0 22px rgba(34,211,238,.5),0 0 54px rgba(59,130,246,.3)}50%{box-shadow:0 0 0 1px rgba(165,243,252,.7) inset,0 0 30px rgba(34,211,238,.7),0 0 72px rgba(59,130,246,.45)}}
 @media (prefers-reduced-motion:reduce){.voice .v-dock .v-gl[aria-pressed="true"]{animation:none}}
 .voice .v-top .v-end:hover,.voice .v-top .v-end:active{color:#FCA5A5;border-color:rgba(248,113,113,.55)}
+
+/* ---- Premium motion layer: spring-eased screen changes, staggered content, soft sheets, tactile presses ---- */
+:root{--spring:cubic-bezier(.22,1.12,.36,1);--glide:cubic-bezier(.16,1,.3,1)}
+.view.on{animation:view-fwd .46s var(--glide) both}
+@keyframes view-fwd{0%{opacity:0;transform:translateX(34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
+@keyframes view-back{0%{opacity:0;transform:translateX(-34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
+.view.on>*{animation:rise .5s var(--glide) both}
+.view.on>*:nth-child(2){animation-delay:.04s}.view.on>*:nth-child(3){animation-delay:.08s}.view.on>*:nth-child(4){animation-delay:.12s}
+.view.on>*:nth-child(5){animation-delay:.16s}.view.on>*:nth-child(n+6){animation-delay:.2s}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.scrim,.backdrop,.sheet-wrap,.overlay{animation:fade .28s ease both}
+.sheet{animation:sheet-up .46s var(--spring) both}
+@keyframes sheet-up{from{transform:translateY(46px);opacity:0}to{transform:none;opacity:1}}
+.drawer{transition:transform .46s var(--glide),visibility .46s,box-shadow .46s!important}
+.open .drawer{box-shadow:0 0 60px rgba(34,211,238,.12)}
+button,.chip,.chipbtn,.card,.ib,.row-item,.mode-chip{transition:transform .22s var(--spring),background-color .25s ease,border-color .25s ease,box-shadow .3s ease,opacity .25s ease,color .25s ease}
+button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
+.chipbtn[aria-pressed]{transition:transform .22s var(--spring),background .3s ease,border-color .3s ease,box-shadow .35s ease,color .25s ease}
+.voice{animation:voice-in .5s var(--glide) both}
+.msg,.bubble,.m{animation:popin .38s var(--glide) both}
+.toast{animation:rise .4s var(--spring) both}
+@media (prefers-reduced-motion:reduce){.view.on,.view.on>*,.sheet,.voice,.msg,.bubble,.m,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
 
 /* ProductivityViews only: every selector is prefixed with pv- to keep this sheet isolated. */
 .pv-intro{display:flex;flex-direction:column;gap:3px;padding:4px 2px 0}.pv-intro b{font:500 22px/1.2 var(--serif)}.pv-intro span{color:var(--muted);font-size:14px}.pv-section{display:flex;flex-direction:column;gap:12px}.pv-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 2px 0}.pv-section-head b{font:500 18px var(--serif)}.pv-section-head small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.pv-form{display:flex;flex-direction:column;gap:11px}.pv-form-card{background:var(--card);border-radius:var(--r-l);padding:16px}.pv-field{display:flex;flex-direction:column;gap:5px;min-width:0}.pv-label{font:500 10.5px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.pv-hint{color:var(--muted);font-size:12px;line-height:1.35}.pv-input,.pv-textarea{width:100%;border:1px solid var(--line);outline:0;background:var(--paper);border-radius:12px;padding:11px 13px;min-height:44px}.pv-input:focus,.pv-textarea:focus{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 18%,transparent)}.pv-textarea{min-height:88px;resize:vertical;line-height:1.45}.pv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px}.pv-actions .btn{flex:1;min-width:132px}.pv-platform-note{margin:0;padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--fg2);font-size:13px;line-height:1.45}.pv-search-row{display:flex;gap:8px;align-items:center;margin-top:2px}.pv-search{flex:1;background:var(--card);border:0;min-height:46px}.pv-list-wrap{display:flex;flex-direction:column;gap:8px}.pv-record{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:11px 10px 11px 14px;min-width:0}.pv-record.is-complete{opacity:.72}.pv-record-main{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.pv-record-title{display:flex;align-items:center;gap:8px;min-width:0}.pv-record-title svg{color:var(--accent)}.pv-record-title b{font-weight:500;overflow-wrap:anywhere}.pv-record-main small{color:var(--muted);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}.pv-record-meta{display:flex;align-items:center;gap:8px;flex:none}.pv-record-actions{display:flex;align-items:center;gap:1px;flex:none}.pv-icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}.pv-icon-btn:active{background:var(--card2);color:var(--fg)}.pv-icon-btn.is-danger:active{color:var(--bad)}.pv-check{width:28px;height:28px;border:2px solid var(--muted);border-radius:50%;display:grid;place-items:center;color:#fff;flex:none}.pv-check[aria-checked="true"]{background:var(--good);border-color:var(--good)}.pv-check svg{width:15px;height:15px;stroke-width:3}.pv-status{font:500 10.5px/1.1 var(--mono);letter-spacing:.02em;color:var(--muted);white-space:nowrap}.pv-status.is-fired{color:var(--warn)}.pv-status.is-done{color:var(--good)}.pv-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:var(--muted);padding:34px 18px;background:var(--card);border-radius:20px}.pv-empty svg{color:var(--accent);margin-bottom:3px}.pv-empty b{font-weight:500;color:var(--fg)}.pv-empty span{font-size:13.5px;line-height:1.4;max-width:34ch}.pv-empty small{font-size:12px;line-height:1.4;max-width:35ch}.pv-timers{border-top:1px solid var(--line);padding-top:16px}.pv-note{background:var(--card);border-radius:18px;padding:15px 16px 10px}.pv-note p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.pv-note-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:var(--muted)}.pv-note-foot small{font-size:11.5px}.pv-chip{font:500 10.5px var(--mono);color:var(--muted);background:var(--card2);padding:4px 7px;border-radius:999px;white-space:nowrap}.pv-project{background:var(--card);border-radius:20px;padding:16px}.pv-project-head{display:flex;align-items:flex-start;gap:10px}.pv-project-title{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0}.pv-project-title b{font:500 19px/1.25 var(--serif);overflow-wrap:anywhere}.pv-project-goal{margin:12px 0 0;line-height:1.45;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}.pv-progress-line{display:flex;align-items:center;gap:9px;margin-top:13px}.pv-progress-bar{height:6px;flex:1;background:var(--card2);border-radius:6px;overflow:hidden}.pv-progress-bar i{display:block;height:100%;background:var(--accent);border-radius:inherit}.pv-progress-line>span{font:500 11px var(--mono);color:var(--muted);width:35px;text-align:right}.pv-project-stats{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:12.5px}.pv-project-stats b{color:var(--fg);font-weight:500}.pv-outcome{display:flex;flex-direction:column;gap:3px;margin-top:13px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--good) 9%,transparent);font-size:13px;line-height:1.4}.pv-outcome b{font:500 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--good)}.pv-outcome span{white-space:pre-wrap;overflow-wrap:anywhere}.pv-entry-details{margin-top:13px;border-top:1px solid var(--line)}.pv-entry-details>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 4px;color:var(--fg2);font-size:13.5px}.pv-entry-details>summary span{font:500 11px var(--mono);color:var(--muted)}.pv-entries{display:flex;flex-direction:column;gap:7px;margin-top:7px}.pv-entry{padding:10px 11px;background:var(--card2);border-radius:12px}.pv-entry-head{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font:500 11px var(--mono)}.pv-entry-head span{white-space:nowrap}.pv-entry p{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}.pv-entry small{display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}.pv-muted{color:var(--muted);font-size:13px;line-height:1.4}.pv-log-btn{width:100%;margin-top:13px}.pv-log-btn svg{width:17px;height:17px}@media (max-width:360px){.pv-record-meta{gap:3px}.pv-status{display:none}.pv-form-card{padding:14px}.pv-project{padding:14px}}
@@ -6512,7 +6534,7 @@ const Live = (() => {
 })();
 
 const Voice = (() => {
-  let el, orb, stateEl, cap, capU, capA, capRev, inp, handsfree = false, speakOn = S.settings.voiceReplies !== false, openFlag = false, micBtn, micLbl, tagEl, glBtn, cameraBtn, cameraStatus;
+  let el, orb, stateEl, cap, capU, capA, capRev, inp, handsfree = false, speakOn = S.settings.voiceReplies !== false, openFlag = false, micBtn, micLbl, tagEl, glBtn, cameraBtn, flipBtn, cameraStatus;
   let session = 0, releasePrompt = null, releaseAsk = null;
   let sourceBox = null, sourceBtn = null, sourceList = null, sourceOpen = false;
   const active = token => openFlag && token === session;
@@ -6542,6 +6564,7 @@ const Voice = (() => {
             : cameraState === 'error' ? 'Camera unavailable'
               : audioOnlyRole(liveRole) && liveConnected ? 'Unavailable for audio-only Live'
                 : !liveConnected ? 'Connect Live to use camera' : 'Camera off';
+    if (flipBtn) { flipBtn.hidden = cameraState !== 'on'; flipBtn.disabled = cameraState !== 'on'; }
     cameraStatus.title = cameraMessage || cameraStatus.textContent;
   }
   function applyCameraStatus(state, message) {
@@ -6584,6 +6607,14 @@ const Voice = (() => {
     if (!cameraEligible()) return;
     if (cameraState === 'on' || cameraState === 'starting') { stopCamera(); return; }
     startCamera();
+  }
+  /* Front/back lens switch; only meaningful while the camera is on. */
+  function flipCamera() {
+    const n = window.AdarshNative;
+    if (cameraState !== 'on' || !n || typeof n.liveCameraFlip !== 'function') return;
+    vibe(); cameraState = 'starting'; refreshCameraControls();
+    try { const st = cameraReply(n.liveCameraFlip()); if (st) applyCameraStatus(st.state, st.message); }
+    catch (e) { cameraState = 'error'; refreshCameraControls(); }
   }
   function cameraEvent(ev) { if (ev && ev.type === 'camera') applyCameraStatus(ev.state, ev.message); }
   /* The caption is the user's line, then the answer typed out one word at a time at speaking pace, so nothing
@@ -6653,6 +6684,7 @@ const Voice = (() => {
       'aria-label': 'Turn camera on', disabled: true, title: 'Start Gemini Live to use the camera',
       on: { click: toggleCamera }
     }, 'Camera');
+    flipBtn = h('button', { class: 'chipbtn camera-flip', type: 'button', 'aria-label': 'Switch front/back camera', title: 'Front / back camera', hidden: true, on: { click: flipCamera } }, icon('refresh', 's'), 'Flip');
     cameraStatus = h('p', { class: 'camera-status', 'aria-live': 'polite' }, '');
     sourceOpen = false;
     sourceBtn = h('button', { class: 'chipbtn live-source-toggle', 'aria-expanded': 'false', 'aria-controls': 'live-source-list', on: { click: () => {
@@ -6666,7 +6698,7 @@ const Voice = (() => {
     const endBtn = h('button', { class: 'ib v-end', type: 'button', 'aria-label': 'End call', title: 'End call', on: { click: () => { vibe(); close(); } } }, icon('x'));
     el.append(h('div', { class: 'v-top pad' }, tagEl, endBtn),
       h('div', { class: 'v-mid' }, orb, stateEl, cap),
-      h('div', { class: 'v-foot pad' }, h('div', { class: 'v-btns' }, hf, sp, cameraBtn), cameraStatus, sourceBox,
+      h('div', { class: 'v-foot pad' }, h('div', { class: 'v-btns' }, hf, sp, cameraBtn, flipBtn), cameraStatus, sourceBox,
         h('div', { class: 'v-type' }, inp, h('button', { class: 'circ send', 'aria-label': 'Send', on: { click: typed } }, icon('send'))),
         h('div', { class: 'v-dock' }, micBtn, glBtn)));
     refreshCameraControls();

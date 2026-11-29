@@ -394,8 +394,10 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
                 ctx = "\n".join(f"- {h['title']} ({h['url']}): {h['text'][:600]}" for h in found)
                 msgs[user_i]["content"] = str(msgs[user_i].get("content") or "") + "\n\n[Wikipedia context]\n" + ctx
         try:
+            solo = bool(getattr(config, "STANDARD_NO_FALLBACK", False)) or len(_standard_chain_labels()) <= 1
             text = await llm.chat(client, replace(base, fallbacks=()), msgs, temperature=temperature,
-                                  max_tokens=max_tokens, budget=max(5.0, budget - (time.monotonic() - t0)))
+                                  max_tokens=max_tokens, budget=max(5.0, budget - (time.monotonic() - t0)),
+                                  timeout=None if solo else float(getattr(config, "STANDARD_OTHER_ATTEMPT_S", 40.0)))
         except llm.LLMError as exc:
             raise StandardError(f"{base.label} ({base.provider}) se jawab nahi aaya: {str(exc)[:200]}") from exc
     text = clean(text)

@@ -45,7 +45,7 @@ QUALITY_ENUMS = {
     "truthLevel": {"strict", "balanced", "creative"},
     "factCheck": {"off", "auto", "always"},
 }
-QUALITY_BOOLEANS = {"builtInWebSearch", "audit", "ground", "research", "review", "debate", "standardOtherProviders"}
+QUALITY_BOOLEANS = {"builtInWebSearch", "audit", "ground", "research", "review", "debate", "standardOtherProviders", "standardNoFallback"}
 EXTRA_ENUMS = {
     "reasoning_effort": {"low", "medium", "high"},
     "reasoning_format": {"hidden", "raw", "parsed"},
@@ -256,6 +256,7 @@ def _reset_bundled():
     mode_plans.ALIASES.update(_base_config["plan_aliases"])
     config.STANDARD_CHAIN_LABELS = ("gpt-oss-120b",)
     config.STANDARD_OTHER_PROVIDERS = False
+    config.STANDARD_NO_FALLBACK = False
     config.REMOTE_QUALITY = {}
     config.REMOTE_LIMITS = {}
     config.REMOTE_MODEL_EXTRAS = {}
@@ -433,6 +434,11 @@ def _apply_document(doc: dict):
     config.STANDARD_OTHER_PROVIDERS = other
     if other:
         config.STANDARD_CHAIN_LABELS = tuple(item.label for item in config.chain_of(config.QUICK))
+        # Owner switched fallbacks off: only the primary answers, and it gets the whole time budget.
+        no_fb = bool(doc["quality"].get("standardNoFallback", False))
+        config.STANDARD_NO_FALLBACK = no_fb
+        if no_fb:
+            config.STANDARD_CHAIN_LABELS = config.STANDARD_CHAIN_LABELS[:1]
     else:
         quick_labels = [item.label for item in config.chain_of(config.QUICK) if item.provider == "groq"]
         if not quick_labels:

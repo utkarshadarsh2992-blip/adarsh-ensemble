@@ -5,6 +5,8 @@ import {
   setStandardOtherProviders,
   setStandardPrimary,
   standardOtherOn,
+  standardNoFallbackOn,
+  setStandardNoFallback,
   standardChain,
   STANDARD_ROUTE,
   type Config,
@@ -97,6 +99,11 @@ export default function Routing({ config, onChange, editable }: Props) {
       onChange(result.config);
     } else setStandardIssue(result.error);
   }
+  const noFb = standardNoFallbackOn(config);
+  function toggleNoFb(on: boolean) {
+    if (!editable) return;
+    onChange(setStandardNoFallback(config, on));
+  }
   function pickStandard(label: string) {
     if (!editable || !label) return;
     const result = setStandardPrimary(config, label, BUNDLED);
@@ -188,6 +195,27 @@ export default function Routing({ config, onChange, editable }: Props) {
             onChange={(e) => toggleOther(e.target.checked)}
           />
         </label>
+        {otherOn && (
+          <label className="settings-check-row std-other-row">
+            <span>
+              <b>Fallback band karo (sirf primary)</b>
+              <small>
+                {noFb
+                  ? "ON — sirf primary model chalega, poora time milega (slow model jaise Kimi ke liye)"
+                  : "OFF — primary 40s chup rahe to agla model try hoga"}
+              </small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-checked={noFb}
+              aria-label="Fallback band karo"
+              disabled={!editable}
+              checked={noFb}
+              onChange={(e) => toggleNoFb(e.target.checked)}
+            />
+          </label>
+        )}
         <label className="field">
           {otherOn ? "Primary model" : "Primary Groq model"}
           <select

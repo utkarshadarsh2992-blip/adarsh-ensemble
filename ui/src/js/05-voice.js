@@ -377,7 +377,7 @@ const Live = (() => {
 })();
 
 const Voice = (() => {
-  let el, orb, stateEl, cap, capU, capA, capRev, inp, handsfree = false, speakOn = S.settings.voiceReplies !== false, openFlag = false, micBtn, micLbl, tagEl, glBtn, cameraBtn, cameraStatus;
+  let el, orb, stateEl, cap, capU, capA, capRev, inp, handsfree = false, speakOn = S.settings.voiceReplies !== false, openFlag = false, micBtn, micLbl, tagEl, glBtn, cameraBtn, flipBtn, cameraStatus;
   let session = 0, releasePrompt = null, releaseAsk = null;
   let sourceBox = null, sourceBtn = null, sourceList = null, sourceOpen = false;
   const active = token => openFlag && token === session;
@@ -407,6 +407,7 @@ const Voice = (() => {
             : cameraState === 'error' ? 'Camera unavailable'
               : audioOnlyRole(liveRole) && liveConnected ? 'Unavailable for audio-only Live'
                 : !liveConnected ? 'Connect Live to use camera' : 'Camera off';
+    if (flipBtn) { flipBtn.hidden = cameraState !== 'on'; flipBtn.disabled = cameraState !== 'on'; }
     cameraStatus.title = cameraMessage || cameraStatus.textContent;
   }
   function applyCameraStatus(state, message) {
@@ -449,6 +450,14 @@ const Voice = (() => {
     if (!cameraEligible()) return;
     if (cameraState === 'on' || cameraState === 'starting') { stopCamera(); return; }
     startCamera();
+  }
+  /* Front/back lens switch; only meaningful while the camera is on. */
+  function flipCamera() {
+    const n = window.AdarshNative;
+    if (cameraState !== 'on' || !n || typeof n.liveCameraFlip !== 'function') return;
+    vibe(); cameraState = 'starting'; refreshCameraControls();
+    try { const st = cameraReply(n.liveCameraFlip()); if (st) applyCameraStatus(st.state, st.message); }
+    catch (e) { cameraState = 'error'; refreshCameraControls(); }
   }
   function cameraEvent(ev) { if (ev && ev.type === 'camera') applyCameraStatus(ev.state, ev.message); }
   /* The caption is the user's line, then the answer typed out one word at a time at speaking pace, so nothing
@@ -518,6 +527,7 @@ const Voice = (() => {
       'aria-label': 'Turn camera on', disabled: true, title: 'Start Gemini Live to use the camera',
       on: { click: toggleCamera }
     }, 'Camera');
+    flipBtn = h('button', { class: 'chipbtn camera-flip', type: 'button', 'aria-label': 'Switch front/back camera', title: 'Front / back camera', hidden: true, on: { click: flipCamera } }, icon('refresh', 's'), 'Flip');
     cameraStatus = h('p', { class: 'camera-status', 'aria-live': 'polite' }, '');
     sourceOpen = false;
     sourceBtn = h('button', { class: 'chipbtn live-source-toggle', 'aria-expanded': 'false', 'aria-controls': 'live-source-list', on: { click: () => {
@@ -531,7 +541,7 @@ const Voice = (() => {
     const endBtn = h('button', { class: 'ib v-end', type: 'button', 'aria-label': 'End call', title: 'End call', on: { click: () => { vibe(); close(); } } }, icon('x'));
     el.append(h('div', { class: 'v-top pad' }, tagEl, endBtn),
       h('div', { class: 'v-mid' }, orb, stateEl, cap),
-      h('div', { class: 'v-foot pad' }, h('div', { class: 'v-btns' }, hf, sp, cameraBtn), cameraStatus, sourceBox,
+      h('div', { class: 'v-foot pad' }, h('div', { class: 'v-btns' }, hf, sp, cameraBtn, flipBtn), cameraStatus, sourceBox,
         h('div', { class: 'v-type' }, inp, h('button', { class: 'circ send', 'aria-label': 'Send', on: { click: typed } }, icon('send'))),
         h('div', { class: 'v-dock' }, micBtn, glBtn)));
     refreshCameraControls();
