@@ -151,6 +151,10 @@ test('mode picker shows Standard 2.9 and 9.2; choosing one changes only the styl
     const items = [...app.document.querySelectorAll('.pop-item')];
     const names = items.map(i => text(i.querySelector('b')));
     assert.equal(names.slice(0, 2).join(','), 'Standard 2.9,Standard 9.2');
+    assert.equal(app.document.querySelectorAll('.pi-how').length, 0, 'internal model and checking detail is hidden');
+    assert.match(text(items[0]), /Pehle chhota jawab/);
+    assert.match(text(items[1]), /Poora gehra jawab/);
+    assert.doesNotMatch(text(items[0]) + text(items[1]), /Groq only|imagine-this|trigger|mechanism|check questions/i);
     assert.equal(items[0].getAttribute('aria-checked'), 'true');
     items[1].click();
     assert.equal(app.S.settings.stdStyle, '9.2');

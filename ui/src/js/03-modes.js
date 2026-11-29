@@ -15,8 +15,8 @@ const Modes = (() => {
     { id: 'standard', how: 'Instant: ONE fast model answers straight away. No council, no falsifiers. Use a mode below for deep checking', name: 'Standard', ic: 'sparkle', desc: 'Everyday questions, writing and quick help.',
       /* change 1.2: two Standard styles, both one concept per answer (learning.py on the backend) */
       variants: [
-        { std: '2.9', name: 'Standard 2.9', desc: 'Pehle chhota jawab (gehra chahiye to 9.2 chuno)', how: '1 concept · short core + imagine-this · check question · Groq only' },
-        { std: '9.2', name: 'Standard 9.2', desc: 'Seedha poora gehra jawab, discoverer ke tareeke se', how: '1 concept · problem → trigger → mechanism → limits · check questions · Groq only' }
+        { std: '2.9', name: 'Standard 2.9', desc: 'Pehle chhota jawab', how: '1 concept · short core + imagine-this · check question · Groq only' },
+        { std: '9.2', name: 'Standard 9.2', desc: 'Poora gehra jawab', how: '1 concept · problem → trigger → mechanism → limits · check questions · Groq only' }
       ],
       placeholder: 'Message Adarsh', hello: 'What are we working on?',
       starters: [
@@ -24,14 +24,14 @@ const Modes = (() => {
         { ic: 'globe', t: 'Research something', p: 'Research ' },
         { ic: 'tasks', t: 'Add a task or reminder', p: 'Remind me to ' }
       ] },
-    { id: 'v', how: 'Always deep · 3 falsifiers · always debates · both reviewers · must research', name: 'V', ic: 'vee', desc: 'Double-checked answers for facts that matter.',
+    { id: 'v', how: 'Always deep · 3 falsifiers · always debates · both reviewers · must research', name: 'V', ic: 'vee', desc: 'Zaroori facts verify karta hai.',
       placeholder: 'Ask something that must be right…',
       starters: [
         { t: 'Fact-check a claim', p: 'Fact-check this claim: ' },
         { t: 'Verify a calculation', p: 'Verify this calculation step by step: ' },
         { t: 'Is this statistic reliable?', p: 'Is this statistic reliable? ' }
       ] },
-    { id: 'physics', how: 'gpt-oss + nemotron + gemini · units & limits checks · method review', name: 'Physics', ic: 'atom', desc: 'Derivations, units and sanity checks.',
+    { id: 'physics', how: 'gpt-oss + nemotron + gemini · units & limits checks · method review', name: 'Physics', ic: 'atom', desc: 'Physics concepts aur derivations.',
       placeholder: 'Ask a physics question…',
       starters: [
         { t: 'Derive the escape velocity of Earth', p: 'Derive the escape velocity of Earth' },
@@ -39,7 +39,7 @@ const Modes = (() => {
         { t: 'Check the units of an equation', p: 'Check the units of this equation: ' },
         { t: 'Solve a projectile motion problem', p: 'A ball is thrown at 20 m/s at 30° above the horizontal. Find the range.' }
       ] },
-    { id: 'math', how: 'Strongest reasoners · counter-examples · every step re-derived', name: 'Math', ic: 'sigma', desc: 'Step-by-step working with exact results.',
+    { id: 'math', how: 'Strongest reasoners · counter-examples · every step re-derived', name: 'Math', ic: 'sigma', desc: 'Math problems, step by step.',
       placeholder: 'Enter a problem to solve…',
       starters: [
         { t: 'Solve x² − 5x + 6 = 0', p: 'Solve x^2 - 5x + 6 = 0 step by step' },
@@ -47,7 +47,7 @@ const Modes = (() => {
         { t: 'Differentiate x·ln x', p: 'Find the derivative of x ln x' },
         { t: 'Explain eigenvalues intuitively', p: 'Explain eigenvalues and eigenvectors intuitively' }
       ] },
-    { id: 'business', how: 'kimi specialist · always researches · every number checked', name: 'Business', ic: 'trend', desc: 'Strategy, finance and market analysis.',
+    { id: 'business', how: 'kimi specialist · always researches · every number checked', name: 'Business', ic: 'trend', desc: 'Business aur market analysis.',
       placeholder: 'Describe your business question…',
       starters: [
         { t: 'Compare two pricing strategies', p: 'Compare these two pricing strategies: ' },
@@ -55,7 +55,7 @@ const Modes = (() => {
         { t: 'SWOT analysis', p: 'Do a SWOT analysis for ' },
         { t: 'Outline a go-to-market plan', p: 'Outline a go-to-market plan for ' }
       ] },
-    { id: 'coding', how: 'qwen + glm + laguna · edge-case attacks · code review', name: 'Coding', ic: 'code', desc: 'Write, debug and review code.',
+    { id: 'coding', how: 'qwen + glm + laguna · edge-case attacks · code review', name: 'Coding', ic: 'code', desc: 'Code likho ya debug karo.',
       placeholder: 'Paste code or describe what to build…',
       starters: [
         { t: 'Explain this error message', p: 'Explain this error and how to fix it:\n' },
@@ -104,7 +104,7 @@ const Modes = (() => {
         set(m.id); close();
       } } },
         h('span', { class: 'pi-ic' }, v ? h('span', { class: 'pi-v' }, v.std) : icon(m.ic)),
-        h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc), (v ? v.how : m.how) ? h('small', { class: 'pi-how' }, v ? v.how : m.how) : null),
+        h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc)),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
     const menu = h('div', { class: 'pop', role: 'menu', 'aria-label': 'Choose a mode', style: 'bottom:' + bottom + 'px' },

@@ -190,6 +190,8 @@ table.md td:first-child{font-weight:500}
 .source-row{display:flex;gap:7px;padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .source-row>b{font:500 11.5px var(--mono);color:var(--accent);flex:none}
 .source-row a{color:var(--fg);min-width:0}
+.source-link-wrap{display:inline-flex;align-items:center;gap:10px;min-width:0;overflow-wrap:anywhere}
+.source-web{display:inline-flex;align-items:center;justify-content:center;flex:none;color:var(--accent)!important;text-decoration:none}
 
 /* maths (01-math.js) */
 :is(.math,.mathblock){font-family:var(--reply);line-height:1.2}

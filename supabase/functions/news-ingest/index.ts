@@ -1,6 +1,6 @@
 import { supabaseStore } from '../_shared/store.ts';
 import { json } from '../_shared/types.ts';
-import { fetchFeed, sha256, findCluster, relevant, sourceFor, feedTag, isStateMedia } from '../_shared/parser.ts';
+import { fetchFeed, sha256, normalizeUrl, findCluster, relevant, sourceFor, feedTag, isStateMedia } from '../_shared/parser.ts';
 import type { Feed, FetchLike, Store } from '../_shared/types.ts';
 import { safeFunctionError } from '../_shared/diagnostics.ts';
 
@@ -72,7 +72,7 @@ export async function run(store: Store, fetcher: FetchLike = fetch, now = new Da
     }
 
     for (const parsed of result.items) {
-      const canonical = parsed.source_url || parsed.url;
+      const canonical = normalizeUrl(parsed.url);
       const hash = await sha256(canonical);
       if (!(await store.claimSeen(hash))) continue;
       if (!relevant(parsed.title, parsed.summary, feed, watch)) {

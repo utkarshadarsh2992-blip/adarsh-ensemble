@@ -11,7 +11,7 @@ create table if not exists public.feeds (
   region text not null check (region in ('IN','CN','US','RU','EU','WORLD')),
   tag_hint text check (tag_hint in ('AI','BIG-TECH','SPACE','ROBOTICS','PHYSICS','MATH','BIO-CHEM','ECON','WORLD','PAPER')),
   state_media boolean not null default false,
-  every_min integer not null default 15 check (every_min between 5 and 1440),
+  every_min integer not null default 5 check (every_min between 5 and 1440),
   active boolean not null default true,
   last_fetch timestamptz,
   last_status integer,

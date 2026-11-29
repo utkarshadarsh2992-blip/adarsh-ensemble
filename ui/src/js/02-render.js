@@ -51,9 +51,9 @@ const RENDER = {
     });
     if (d.sources && d.sources.length) card.append(h('details', { class: 'fold' }, h('summary', {}, icon('link', 's'), 'Sources (' + d.sources.length + ')', h('span', { style: 'flex:1' }), icon('chev', 'chev')),
       h('div', { class: 'in' }, d.sources.map(s => {
-        const href = safeExternalUrl(s && s.url), raw = s && typeof s.url === 'string' ? s.url : '';
+        const href = safeSourceUrl(s && s.url), raw = s && typeof s.url === 'string' ? s.url : '';
         return h('div', { class: 'src' }, h('b', {}, '[' + (s && s.n != null ? s.n : '?') + ']'), href
-          ? externalAnchor(href, s.title || hostOf(href), { style: 'color:var(--fg)' })
+          ? h('span', { class: 'source-link-wrap' }, externalAnchor(href, s.title || hostOf(href), { style: 'color:var(--fg)' }), externalAnchor(href, icon('globe', 's'), { class: 'source-web', 'aria-label': 'Open source on web', title: 'Open source on web' }))
           : h('span', {}, s && s.title ? s.title + (raw ? ' (' + raw + ')' : '') : raw), href ? h('small', {}, hostOf(href)) : null);
       }))));
     if (d.caveat) card.append(sec('', h('div', { class: 'note' }, icon('warn', 's'), d.caveat)));

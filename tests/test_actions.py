@@ -123,6 +123,17 @@ def test_remote_hardware_questions_fall_through_to_model():
     assert s["action"] == "web.search" and s["args"]["query"] == "phone ram"
 
 
+def test_market_rate_questions_are_not_voice_speed_settings():
+    for question in (
+        "Milk ka rate 25 tareek Begusarai mein",
+        "Begusarai me doodh ka rate kitna hai?",
+        "Doodh ka rate 25 tareek Begusarai mein kitna hoga?",
+    ):
+        assert one(question)[1] is None, question
+    assert one("voice speed 1.2")[1]["args"] == {"key": "rate", "value": 1.2}
+    assert one("rate 1.2")[1]["args"] == {"key": "rate", "value": 1.2}
+
+
 def test_sensitive_actions_need_confirmation():
     for cmd in ("mummy ko message bhejo ki main late hoon", "Rahul ko call karo 9876543210"):
         p, s = one(cmd)

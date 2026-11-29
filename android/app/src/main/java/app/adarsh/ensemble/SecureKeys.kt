@@ -57,6 +57,9 @@ class SecureKeys(private val ctx: Context) {
     /** The first saved key of a provider: base name, then _2, then _3 (Controller manages three slots). */
     fun first(base: String): String? = slots(base).firstNotNullOfOrNull { get(it) }
 
+    /** All non-empty configured slots in priority order; values stay native and encrypted at rest. */
+    fun all(base: String): List<String> = slots(base).mapNotNull { get(it) }.distinct()
+
     fun put(name: String, value: String): Boolean {
         if (name !in NAMES || value.isBlank()) return false
         return prefs.edit().putString(name, value.trim()).commit()

@@ -110,7 +110,7 @@ const News = (() => {
       'Verification status: ' + ((VER[it.verified] || [0, 'check nahi hua'])[1]) + (it.state_media ? ' · SARKARI DAAVA (state media)' : '')];
     const article = safeExternalUrl(it.url);
     if (article) lines.push('Article URL: ' + article);
-    const refs = (it.sources || []).map(s => ({ title: str(s && s.title, 160), publisher: str(s && s.publisher, 80), url: safeExternalUrl(s && s.url) }))
+    const refs = (it.sources || []).map(s => ({ title: str(s && s.title, 160), publisher: str(s && s.publisher, 80), url: safeSourceUrl(s && s.url) }))
       .filter(s => s.url).slice(0, 8);
     if (refs.length) {
       lines.push('Related source links:');
@@ -210,7 +210,7 @@ const News = (() => {
         if (d.state_media && d.verified === 'state-only') kids.push(h('p', { class: 'muted' }, 'Sirf sarkari media ka daava.'));
         if (d.sources.length) {
           kids.push(h('div', { class: 'nw-sh' }, 'SOURCES'));
-          d.sources.forEach((s) => { const u = safeExternalUrl(s.url); kids.push(h('div', { class: 'nw-s' }, u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, s.title || s.publisher || u) : h('span', {}, s.title || s.publisher), s.publisher && s.title ? h('small', {}, ' ' + s.publisher) : null, s.state_media ? h('span', { class: 'pill warn' }, 'SARKARI') : null)); });
+          d.sources.forEach((s) => { const u = safeSourceUrl(s.url); kids.push(h('div', { class: 'nw-s' }, u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, s.title || s.publisher || u) : h('span', {}, s.title || s.publisher), s.publisher && s.title ? h('small', {}, ' ' + s.publisher) : null, s.state_media ? h('span', { class: 'pill warn' }, 'SARKARI') : null)); });
         }
         extra.replaceChildren(...kids);
       });

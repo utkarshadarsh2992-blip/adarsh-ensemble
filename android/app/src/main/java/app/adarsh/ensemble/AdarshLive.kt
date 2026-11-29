@@ -129,6 +129,9 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
     private var client: OkHttpClient? = null
     @Volatile private var ws: WebSocket? = null
     private var key = ""
+    private var keySlots: List<String> = emptyList()
+    private var keyIndex = 0
+    private val keyRotationPending = AtomicBoolean(false)
     @Volatile private var model = ROLE_MODEL.getValue("main")
     private var resumeHandle: String? = null
     private var lastGood: Variant? = null
@@ -144,6 +147,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
     private var plans: List<Triple<Variant, String, Int>> = emptyList()
     private var step = 0
     @Volatile private var gotSetup = false
+    @Volatile private var interactionInProgress = false
     private var lastWhy = ""
     @Volatile private var dnsDone = false
     @Volatile private var setupSent = false
@@ -205,6 +209,12 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         stopAudio()
         val k = cfg.optString("key").trim()
         if (k.isEmpty()) return JSONObject().put("ok", false).put("state", "error").put("message", "Gemini API key nahi mili.")
+        val configuredKeys = cfg.optJSONArray("keys")
+        keySlots = if (configuredKeys == null) listOf(k) else
+            (0 until configuredKeys.length()).map { configuredKeys.optString(it).trim() }
+                .filter { it.isNotEmpty() }.distinct().ifEmpty { listOf(k) }
+        keyIndex = 0
+        keyRotationPending.set(false)
         val asked = cfg.optString("model", "auto").removePrefix("models/")
         val model = if (asked.isBlank() || asked == "auto") ROLE_MODEL.getValue("main") else asked
         if (model !in MODELS) return JSONObject().put("ok", false).put("state", "error").put("message", "Live model id galat hai: $model")
@@ -222,6 +232,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         plans = selectedOnly(VARIANTS[0], model)
         step = 0
         gotSetup = false
+        interactionInProgress = false
         lastWhy = ""
         trace.clear()
         closed.set(false)
@@ -279,9 +290,12 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
             .put("inputAudioTranscription", JSONObject())
             .put("outputAudioTranscription", JSONObject())
         // responseModalities belongs inside generationConfig; at the top of setup the server closes with 1007.
-        setup.put("generationConfig", JSONObject()
+        val generation = JSONObject()
             .put("responseModalities", JSONArray().put("AUDIO"))
-            .put("speechConfig", speech))
+            .put("speechConfig", speech)
+        // Gemini's extended-thinking Live model requires an explicit level; ordinary Live payloads must omit it.
+        if (role == "think") generation.put("thinkingConfig", JSONObject().put("thinkingLevel", "HIGH"))
+        setup.put("generationConfig", generation)
         // Resumption handles are asked for on the dialogue models; translate/transcribe sessions are short-lived.
         val handle = resumeHandle
         setup.put("sessionResumption", if (handle != null) JSONObject().put("handle", handle) else JSONObject())
@@ -292,6 +306,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
             val gpt120b = JSONObject()
                 .put("name", "ask_gpt120b")
                 .put("description", "Use only when a factual answer needs extra verification or a complex question materially benefits from the app's Groq-only GPT-120B research route. Do not call for greetings or every simple turn. Send only the current question; never send private profile, history, keys, or unrelated details.")
+                .put("behavior", "NON_BLOCKING")
                 .put("parameters", JSONObject()
                     .put("type", "OBJECT")
                     .put("properties", JSONObject().put("question", JSONObject()
@@ -373,6 +388,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
     private fun reconnect(target: String) {
         cancelPendingGptCalls()
         gotSetup = false
+        interactionInProgress = false
         main.removeCallbacks(setupTimeout)
         val old = ws
         ws = null
@@ -430,9 +446,45 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         stopAudio()
         try { ws?.close(1000, "bye") } catch (_: Exception) { }
         ws = null
-        val detail = message ?: if (trace.isEmpty()) (lastWhy.ifBlank { "koi jawab nahi aaya" })
-        else trace.takeLast(3).joinToString(" | ")
-        say(JSONObject().put("type", "error").put("message", "Live nahi chala — " + detail.take(600)))
+        val detail = listOfNotNull(message, lastWhy, trace.takeLast(3).joinToString(" ")).joinToString(" ").lowercase()
+        val userMessage = when {
+            Regex("\\b429\\b|quota|resource[_ ]exhausted|billing|rate limit").containsMatchIn(detail) ->
+                "Gemini Live ka quota ya billing limit hit hua. Sab configured keys try ho chuki hain; Controller mein Gemini key/quota check karein."
+            "thinking level must be specified" in detail || "thinkingconfig" in detail ->
+                "Adarsh Live model setup compatible nahi hai. App ko latest build par update karke dobara try karein."
+            "api key" in detail || "api_key" in detail || "unauthenticated" in detail || Regex("\\b401\\b").containsMatchIn(detail) ->
+                "Gemini Live key accept nahi hui. Controller ke Keys & settings mein Gemini key check karein."
+            "internet" in detail || "dns" in detail || "network" in detail || "timeout" in detail ->
+                "Internet connection stable nahi hai. Connection check karke Live dobara try karein."
+            "model" in detail && ("not found" in detail || "unsupported" in detail || Regex("\\b404\\b").containsMatchIn(detail)) ->
+                "Selected Gemini Live model abhi available nahi hai. Compatible Live model select karke dobara try karein."
+            else -> "Adarsh Live abhi connect nahi hua. Internet aur Gemini Live settings check karke dobara try karein."
+        }
+        say(JSONObject().put("type", "error").put("message", userMessage))
+    }
+
+    private fun isQuotaFailure(detail: String): Boolean =
+        Regex("\\b429\\b|quota|resource[_ ]exhausted|billing|rate limit", RegexOption.IGNORE_CASE).containsMatchIn(detail)
+
+    /** Rotate only to another configured Gemini key, without changing the selected Live model. */
+    private fun retryWithNextKey(): Boolean {
+        if (!isQuotaFailure(lastWhy)) return false
+        if (!keyRotationPending.compareAndSet(false, true)) return true
+        val nextIndex = keyIndex + 1
+        if (nextIndex !in keySlots.indices) {
+            keyRotationPending.set(false)
+            main.post { if (!closed.get()) finish() }
+            return true
+        }
+        main.post {
+            if (closed.get()) { keyRotationPending.set(false); return@post }
+            keyIndex = nextIndex
+            key = keySlots[nextIndex]
+            keyRotationPending.set(false)
+            say(JSONObject().put("type", "notice").put("message", "Gemini Live key limit mila; agla configured key try kar raha hoon…"))
+            reconnect(model)
+        }
+        return true
     }
 
     private val listener = object : WebSocketListener() {
@@ -457,7 +509,8 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (closed.get() || webSocket !== ws) return
-            lastWhy = (t.message ?: "network").take(160)
+            lastWhy = ((response?.code?.takeIf { it > 0 }?.let { "HTTP $it " } ?: "") + (t.message ?: "network")).take(160)
+            if (retryWithNextKey()) return
             // no endpoint can help when the network itself is down: say it now instead of timing out five more times
             if ((response == null || response.code <= 0) && isNetwork(t)) {
                 main.post { if (!closed.get()) fail("Internet/DNS theek nahi — " + lastWhy.take(90) + ". Net check karke dobara try karein.") }
@@ -482,6 +535,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             if (closed.get() || webSocket !== ws) return
             if (reason.isNotBlank()) lastWhy = reason.take(300)
+            if (retryWithNextKey()) return
             if (!gotSetup) { next(); return }
             finish()
         }
@@ -508,6 +562,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         if (obj.has("setupComplete")) {
             main.removeCallbacks(setupTimeout)
             gotSetup = true
+            interactionInProgress = false
             lastGood = plans.getOrNull(step)?.first ?: lastGood
             val model = plans.getOrNull(step)?.second ?: ""
             say(JSONObject().put("type", "role").put("role", roleOf(model)).put("label", ROLE_LABEL[roleOf(model)] ?: "").put("model", model))
@@ -517,8 +572,9 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
             return
         }
         obj.optJSONObject("error")?.let { err ->
-            lastWhy = (err.optString("message").ifBlank { err.toString() }).take(300)
+            lastWhy = err.toString().take(300)
             note("error " + lastWhy.take(80))
+            if (retryWithNextKey()) return
             if (!gotSetup) next() else finish()
             return
         }
@@ -529,6 +585,17 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         obj.optJSONObject("toolCallCancellation")?.let { cancelToolCalls(it) }
         obj.optJSONObject("toolCall")?.let { routeToolCalls(it) }
         val sc = obj.optJSONObject("serverContent") ?: JSONObject()
+        val interactionStatus = obj.optString("interactionStatus").ifBlank { sc.optString("interactionStatus") }
+        when (interactionStatus.uppercase()) {
+            "IN_PROGRESS" -> if (!interactionInProgress) {
+                interactionInProgress = true
+                say(JSONObject().put("type", "state").put("state", "thinking").put("model", model))
+            }
+            "IDLE" -> if (interactionInProgress) {
+                interactionInProgress = false
+                if (!turnCompletePending) say(JSONObject().put("type", "state").put("state", "listening").put("model", model))
+            }
+        }
         if (sc.length() == 0) { publishGroundingSources(obj, sc); return }
         if (sc.optBoolean("interrupted")) flushPlayback()
         sc.optJSONObject("inputTranscription")?.optString("text")?.takeIf { it.isNotBlank() }?.let {
@@ -754,7 +821,8 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
             playbackStarted = false
             micGateUntil = System.currentTimeMillis() + ECHO_TAIL_MS
         }
-        say(JSONObject().put("type", "state").put("state", "listening"))
+        // Extended thinking can emit filler audio with turnComplete before it reaches IDLE.
+        say(JSONObject().put("type", "state").put("state", if (interactionInProgress) "thinking" else "listening"))
         synchronized(playbackLock) { playbackLock.notifyAll() }
     }
 
