@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-FK3wM9c4EXSIAh1cyKyVbaCSyWE/DKY8UufX0ke1Zjs='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-iqMjocZgxQfRXOi2Qq53FW+RMuBsEY4YPuQ6mkRXsLE='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,7 +15,7 @@
   /* tech grade: cool slate paper, ink-navy text, teal-cyan accent (AA on white), no warm/orange tones */
   --outer:#E2E8F0; --bg:#F5F8FC; --paper:#FFFFFF; --card:#EBF0F7; --card2:#DEE6F0; --code:#EEF3F9;
   --fg:#0B1324; --fg2:#2B3A52; --muted:#4F5D73; --line:#D9E1EC; --line2:#C2CEDD;
-  --accent:#0A6F8C; --accent-fg:#FFFFFF; --sel:#2563EB; --user:#E3EBF5;
+  --accent:#0A6F8C; --accent-fg:#FFFFFF; --on-accent:#FFFFFF; --sel:#2563EB; --user:#E3EBF5;
   --good:#11704A; --warn:#8A5A00; --bad:#B42335; --info:#1D5FA8;
   --sans:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
   --serif:'Newsreader','Iowan Old Style',Georgia,serif;
@@ -31,7 +31,7 @@
   :root:not([data-theme="light"]){
     --outer:#02050A; --bg:#060B13; --paper:#0C131E; --card:#101A27; --card2:#172436; --code:#09101A;
     --fg:#E6EEF8; --fg2:#C2CEDE; --muted:#8C9BB2; --line:#1A2636; --line2:#273750;
-    --accent:#22D3EE; --accent-fg:#03141A; --sel:#60A5FA; --user:#132034;
+    --accent:#22D3EE; --accent-fg:#000000; --on-accent:#000000; --sel:#60A5FA; --user:#132034;
     --good:#34D399; --warn:#FBBF24; --bad:#F87171; --info:#7DD3FC; color-scheme:dark;
     --sh1:0 1px 2px rgba(0,0,0,.5); --sh2:0 12px 36px rgba(0,0,0,.65),0 0 0 1px rgba(34,211,238,.05);
   }
@@ -39,7 +39,7 @@
 :root[data-theme="dark"]{
   --outer:#02050A; --bg:#060B13; --paper:#0C131E; --card:#101A27; --card2:#172436; --code:#09101A;
   --fg:#E6EEF8; --fg2:#C2CEDE; --muted:#8C9BB2; --line:#1A2636; --line2:#273750;
-  --accent:#22D3EE; --accent-fg:#03141A; --sel:#60A5FA; --user:#132034;
+  --accent:#22D3EE; --accent-fg:#000000; --on-accent:#000000; --sel:#60A5FA; --user:#132034;
   --good:#34D399; --warn:#FBBF24; --bad:#F87171; --info:#7DD3FC; color-scheme:dark;
   --sh1:0 1px 2px rgba(0,0,0,.5); --sh2:0 12px 36px rgba(0,0,0,.65),0 0 0 1px rgba(34,211,238,.05);
 }
@@ -817,9 +817,23 @@ button,.chip,.chipbtn,.card,.ib,.row-item,.mode-chip{transition:transform .22s v
 button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .chipbtn[aria-pressed]{transition:transform .22s var(--spring),background .3s ease,border-color .3s ease,box-shadow .35s ease,color .25s ease}
 .voice{animation:voice-in .5s var(--glide) both}
-.msg,.bubble,.m{animation:popin .38s var(--glide) both}
+.msg.enter{animation:popin .38s var(--glide) both}
 .toast{animation:rise .4s var(--spring) both}
-@media (prefers-reduced-motion:reduce){.view.on,.view.on>*,.sheet,.voice,.msg,.bubble,.m,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
+@media (prefers-reduced-motion:reduce){.view.on,.view.on>*,.sheet,.voice,.msg.enter,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
+
+/* Thinking indicator: three nodes in a tilted 3D triangle, rotating, with edges that light up in turn (connecting) */
+.dots.tri{display:inline-block;width:26px;height:24px;perspective:90px;flex:none}
+.tri-s{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;animation:triSpin 3.2s linear infinite}
+.dots.tri i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:triNode 1.5s ease-in-out infinite}
+.dots.tri i:nth-child(1){left:50%;top:14%}.dots.tri i:nth-child(2){left:16%;top:84%;animation-delay:.5s}.dots.tri i:nth-child(3){left:84%;top:84%;animation-delay:1s}
+.tri-s b{position:absolute;height:1.5px;background:linear-gradient(90deg,transparent,var(--accent),transparent);transform-origin:0 50%;opacity:.15;animation:triEdge 1.5s ease-in-out infinite}
+.tri-s .e1{left:50%;top:14%;width:44%;transform:rotate(116deg)}
+.tri-s .e2{left:16%;top:84%;width:68%;transform:rotate(0deg);animation-delay:.5s}
+.tri-s .e3{left:84%;top:84%;width:44%;transform:rotate(-116deg) ;animation-delay:1s}
+@keyframes triSpin{from{transform:rotateX(52deg) rotateZ(0)}to{transform:rotateX(52deg) rotateZ(360deg)}}
+@keyframes triNode{0%,100%{transform:scale(.7);opacity:.55}50%{transform:scale(1.25);opacity:1}}
+@keyframes triEdge{0%,100%{opacity:.12}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.tri-s{animation:none;transform:rotateX(52deg)}}
 
 /* ProductivityViews only: every selector is prefixed with pv- to keep this sheet isolated. */
 .pv-intro{display:flex;flex-direction:column;gap:3px;padding:4px 2px 0}.pv-intro b{font:500 22px/1.2 var(--serif)}.pv-intro span{color:var(--muted);font-size:14px}.pv-section{display:flex;flex-direction:column;gap:12px}.pv-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 2px 0}.pv-section-head b{font:500 18px var(--serif)}.pv-section-head small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.pv-form{display:flex;flex-direction:column;gap:11px}.pv-form-card{background:var(--card);border-radius:var(--r-l);padding:16px}.pv-field{display:flex;flex-direction:column;gap:5px;min-width:0}.pv-label{font:500 10.5px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.pv-hint{color:var(--muted);font-size:12px;line-height:1.35}.pv-input,.pv-textarea{width:100%;border:1px solid var(--line);outline:0;background:var(--paper);border-radius:12px;padding:11px 13px;min-height:44px}.pv-input:focus,.pv-textarea:focus{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 18%,transparent)}.pv-textarea{min-height:88px;resize:vertical;line-height:1.45}.pv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px}.pv-actions .btn{flex:1;min-width:132px}.pv-platform-note{margin:0;padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--fg2);font-size:13px;line-height:1.45}.pv-search-row{display:flex;gap:8px;align-items:center;margin-top:2px}.pv-search{flex:1;background:var(--card);border:0;min-height:46px}.pv-list-wrap{display:flex;flex-direction:column;gap:8px}.pv-record{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:11px 10px 11px 14px;min-width:0}.pv-record.is-complete{opacity:.72}.pv-record-main{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.pv-record-title{display:flex;align-items:center;gap:8px;min-width:0}.pv-record-title svg{color:var(--accent)}.pv-record-title b{font-weight:500;overflow-wrap:anywhere}.pv-record-main small{color:var(--muted);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}.pv-record-meta{display:flex;align-items:center;gap:8px;flex:none}.pv-record-actions{display:flex;align-items:center;gap:1px;flex:none}.pv-icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}.pv-icon-btn:active{background:var(--card2);color:var(--fg)}.pv-icon-btn.is-danger:active{color:var(--bad)}.pv-check{width:28px;height:28px;border:2px solid var(--muted);border-radius:50%;display:grid;place-items:center;color:#fff;flex:none}.pv-check[aria-checked="true"]{background:var(--good);border-color:var(--good)}.pv-check svg{width:15px;height:15px;stroke-width:3}.pv-status{font:500 10.5px/1.1 var(--mono);letter-spacing:.02em;color:var(--muted);white-space:nowrap}.pv-status.is-fired{color:var(--warn)}.pv-status.is-done{color:var(--good)}.pv-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:var(--muted);padding:34px 18px;background:var(--card);border-radius:20px}.pv-empty svg{color:var(--accent);margin-bottom:3px}.pv-empty b{font-weight:500;color:var(--fg)}.pv-empty span{font-size:13.5px;line-height:1.4;max-width:34ch}.pv-empty small{font-size:12px;line-height:1.4;max-width:35ch}.pv-timers{border-top:1px solid var(--line);padding-top:16px}.pv-note{background:var(--card);border-radius:18px;padding:15px 16px 10px}.pv-note p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.pv-note-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:var(--muted)}.pv-note-foot small{font-size:11.5px}.pv-chip{font:500 10.5px var(--mono);color:var(--muted);background:var(--card2);padding:4px 7px;border-radius:999px;white-space:nowrap}.pv-project{background:var(--card);border-radius:20px;padding:16px}.pv-project-head{display:flex;align-items:flex-start;gap:10px}.pv-project-title{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0}.pv-project-title b{font:500 19px/1.25 var(--serif);overflow-wrap:anywhere}.pv-project-goal{margin:12px 0 0;line-height:1.45;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}.pv-progress-line{display:flex;align-items:center;gap:9px;margin-top:13px}.pv-progress-bar{height:6px;flex:1;background:var(--card2);border-radius:6px;overflow:hidden}.pv-progress-bar i{display:block;height:100%;background:var(--accent);border-radius:inherit}.pv-progress-line>span{font:500 11px var(--mono);color:var(--muted);width:35px;text-align:right}.pv-project-stats{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:12.5px}.pv-project-stats b{color:var(--fg);font-weight:500}.pv-outcome{display:flex;flex-direction:column;gap:3px;margin-top:13px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--good) 9%,transparent);font-size:13px;line-height:1.4}.pv-outcome b{font:500 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--good)}.pv-outcome span{white-space:pre-wrap;overflow-wrap:anywhere}.pv-entry-details{margin-top:13px;border-top:1px solid var(--line)}.pv-entry-details>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 4px;color:var(--fg2);font-size:13.5px}.pv-entry-details>summary span{font:500 11px var(--mono);color:var(--muted)}.pv-entries{display:flex;flex-direction:column;gap:7px;margin-top:7px}.pv-entry{padding:10px 11px;background:var(--card2);border-radius:12px}.pv-entry-head{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font:500 11px var(--mono)}.pv-entry-head span{white-space:nowrap}.pv-entry p{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}.pv-entry small{display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}.pv-muted{color:var(--muted);font-size:13px;line-height:1.4}.pv-log-btn{width:100%;margin-top:13px}.pv-log-btn svg{width:17px;height:17px}@media (max-width:360px){.pv-record-meta{gap:3px}.pv-status{display:none}.pv-form-card{padding:14px}.pv-project{padding:14px}}
@@ -2297,7 +2311,7 @@ const Council = (() => {
     const lines = h('div', { class: 'tl' });
     const chv = h('button', { class: 'chv', 'aria-label': 'Lines dikhao/chhupao', on: { click: (e) => { e.stopPropagation(); el.classList.toggle('open'); lines.scrollTop = lines.scrollHeight; } } }, icon('chev', 'chev'));
     const lab = h('span', { class: 'lab' }, label);
-    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots' }, h('i'), h('i'), h('i')) : null, lab, h('span', { style: 'flex:1' }), chv);
+    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots tri', 'aria-hidden': 'true' }, h('span', { class: 'tri-s' }, h('i'), h('i'), h('i'), h('b', { class: 'e1' }), h('b', { class: 'e2' }), h('b', { class: 'e3' }))) : null, lab, h('span', { style: 'flex:1' }), chv);
     const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': 'Poora detail page kholo',
       on: { click: onOpen, keydown: (e) => { if (e.key === 'Enter') onOpen(); } } }, head, lines);
     return { el, lines, lab };
@@ -3122,6 +3136,45 @@ const Chat = (() => {
   }
 
   /* ---------- thread ---------- */
+  /* A re-render (send, Model calls toggle, status change) reuses the DOM node of every message that did not change,
+     so nothing blinks, reloads or re-animates; only a genuinely new message gets the soft entry animation. */
+  const msgCache = new WeakMap();
+  function msgSig(m) {
+    let body = '';
+    try { body = JSON.stringify(m); } catch (e) { return null; }
+    const att = (m.atts || []).map(a => (thumbs.get(a.id) ? 1 : 0)).join('');
+    return body + '|' + att;
+  }
+  /* "Is this the last message" and "Model calls on" only change small parts of a message; patch those in place
+     instead of rebuilding (a rebuild re-runs markdown, images and layout, which is the visible flash). */
+  function patchMsg(m, node, isLast) {
+    const r = m.reply;
+    if (!r || m.role === 'user') return;
+    const fresh = msgEl(m, isLast);
+    const swap = (sel) => {
+      const a = node.querySelector(':scope > ' + sel), b = fresh.querySelector(':scope > ' + sel);
+      if (a && b) a.replaceWith(b);
+      else if (a) a.remove();
+      else if (b) {
+        const anchor = sel === '.mcalls-msg' ? node.querySelector(':scope > .actions') : null;
+        anchor ? anchor.before(b) : node.append(b);
+      }
+    };
+    swap('.mcalls-msg');
+    swap('.actions');
+  }
+  function cachedMsgEl(m, isLast, animateNew) {
+    const sig = msgSig(m), hit = msgCache.get(m);
+    const flags = (isLast ? 1 : 0) + '|' + (callsOn() ? 1 : 0);
+    if (hit && sig !== null && hit.sig === sig) {
+      if (hit.flags !== flags) { patchMsg(m, hit.node, isLast); hit.flags = flags; }
+      return hit.node;
+    }
+    const node = msgEl(m, isLast);
+    if (!hit && animateNew) node.classList.add('enter');
+    if (sig !== null) msgCache.set(m, { sig, flags, node });
+    return node;
+  }
   function renderThread() {
     hideCopyPill();
     const c = cur();
@@ -3147,7 +3200,7 @@ const Chat = (() => {
     } else {
       col.className = 'col';
       c.msgs.forEach((m, i) => {
-        const node = msgEl(m, i === c.msgs.length - 1);
+        const node = cachedMsgEl(m, i === c.msgs.length - 1, !switching);
         col.append(node);
         const state = typedReplies.get(m);
         if (state && state.full === String((m.reply && m.reply.text) || '')) {

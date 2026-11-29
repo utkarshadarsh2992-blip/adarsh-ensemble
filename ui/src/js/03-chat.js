@@ -163,6 +163,45 @@ const Chat = (() => {
   }
 
   /* ---------- thread ---------- */
+  /* A re-render (send, Model calls toggle, status change) reuses the DOM node of every message that did not change,
+     so nothing blinks, reloads or re-animates; only a genuinely new message gets the soft entry animation. */
+  const msgCache = new WeakMap();
+  function msgSig(m) {
+    let body = '';
+    try { body = JSON.stringify(m); } catch (e) { return null; }
+    const att = (m.atts || []).map(a => (thumbs.get(a.id) ? 1 : 0)).join('');
+    return body + '|' + att;
+  }
+  /* "Is this the last message" and "Model calls on" only change small parts of a message; patch those in place
+     instead of rebuilding (a rebuild re-runs markdown, images and layout, which is the visible flash). */
+  function patchMsg(m, node, isLast) {
+    const r = m.reply;
+    if (!r || m.role === 'user') return;
+    const fresh = msgEl(m, isLast);
+    const swap = (sel) => {
+      const a = node.querySelector(':scope > ' + sel), b = fresh.querySelector(':scope > ' + sel);
+      if (a && b) a.replaceWith(b);
+      else if (a) a.remove();
+      else if (b) {
+        const anchor = sel === '.mcalls-msg' ? node.querySelector(':scope > .actions') : null;
+        anchor ? anchor.before(b) : node.append(b);
+      }
+    };
+    swap('.mcalls-msg');
+    swap('.actions');
+  }
+  function cachedMsgEl(m, isLast, animateNew) {
+    const sig = msgSig(m), hit = msgCache.get(m);
+    const flags = (isLast ? 1 : 0) + '|' + (callsOn() ? 1 : 0);
+    if (hit && sig !== null && hit.sig === sig) {
+      if (hit.flags !== flags) { patchMsg(m, hit.node, isLast); hit.flags = flags; }
+      return hit.node;
+    }
+    const node = msgEl(m, isLast);
+    if (!hit && animateNew) node.classList.add('enter');
+    if (sig !== null) msgCache.set(m, { sig, flags, node });
+    return node;
+  }
   function renderThread() {
     hideCopyPill();
     const c = cur();
@@ -188,7 +227,7 @@ const Chat = (() => {
     } else {
       col.className = 'col';
       c.msgs.forEach((m, i) => {
-        const node = msgEl(m, i === c.msgs.length - 1);
+        const node = cachedMsgEl(m, i === c.msgs.length - 1, !switching);
         col.append(node);
         const state = typedReplies.get(m);
         if (state && state.full === String((m.reply && m.reply.text) || '')) {

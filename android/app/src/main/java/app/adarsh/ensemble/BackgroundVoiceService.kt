@@ -731,7 +731,7 @@ class BackgroundVoiceService : Service() {
         private const val CHANNEL = "background_voice"
         private const val NOTIFICATION_ID = 19
         private const val SESSION_LIMIT_MS = 30 * 60 * 1000L
-        private const val CHAT_TIMEOUT_MS = 120 * 1000L
+        private const val CHAT_TIMEOUT_MS = 310 * 1000L
         private const val TTS_TIMEOUT_MS = 90 * 1000L
         private const val ACTION_TIMEOUT_MS = 8 * 1000L
         private const val MAX_TEXT_CHARS = 4000

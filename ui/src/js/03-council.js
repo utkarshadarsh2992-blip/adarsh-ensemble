@@ -65,7 +65,7 @@ const Council = (() => {
     const lines = h('div', { class: 'tl' });
     const chv = h('button', { class: 'chv', 'aria-label': 'Lines dikhao/chhupao', on: { click: (e) => { e.stopPropagation(); el.classList.toggle('open'); lines.scrollTop = lines.scrollHeight; } } }, icon('chev', 'chev'));
     const lab = h('span', { class: 'lab' }, label);
-    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots' }, h('i'), h('i'), h('i')) : null, lab, h('span', { style: 'flex:1' }), chv);
+    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots tri', 'aria-hidden': 'true' }, h('span', { class: 'tri-s' }, h('i'), h('i'), h('i'), h('b', { class: 'e1' }), h('b', { class: 'e2' }), h('b', { class: 'e3' }))) : null, lab, h('span', { style: 'flex:1' }), chv);
     const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': 'Poora detail page kholo',
       on: { click: onOpen, keydown: (e) => { if (e.key === 'Enter') onOpen(); } } }, head, lines);
     return { el, lines, lab };

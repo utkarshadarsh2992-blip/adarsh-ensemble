@@ -285,7 +285,7 @@ STANDARD_OTHER_PROVIDERS = False
 # Controller quality.standardNoFallback: only the Standard primary is called (no chain), full time budget.
 STANDARD_NO_FALLBACK = False
 # Without that switch a non-Groq Standard model that stays silent this long hands over to the next chain model.
-STANDARD_OTHER_ATTEMPT_S = float(os.getenv("STANDARD_OTHER_ATTEMPT_S", "40"))
+STANDARD_OTHER_ATTEMPT_S = float(os.getenv("STANDARD_OTHER_ATTEMPT_S", "301"))
 # fact auditor: a DIFFERENT model family from the judge (Gemini) so they do not share blind spots. Its input is only the
 # question + final answer, so it fits Groq's 8K tokens/min.
 # The same chain also runs the Manual-mode grounding check, whose input is BIG (pasted answers + claims + master answer):
@@ -488,7 +488,7 @@ TCP_KEEPALIVE_S = int(os.getenv("TCP_KEEPALIVE_S", "15"))
 # MODEL_TIMEOUT_S overrides the default per registry label (all keys of that model); MODEL_TIMEOUTS="label=secs,..."
 # adds or changes entries. A caller that passes its own short timeout (guard, grounding check, Standard agent,
 # classifier) keeps it: those steps must fail fast. Every stage still has its own total limit (PANEL_TIMEOUT_S).
-LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "120"))
+LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "301"))  # owner: every model attempt may take 301 s
 
 
 def _timeouts(raw: str) -> dict[str, float]:
@@ -514,10 +514,10 @@ DAILY_WAIT_TRUSTED = ("groq",)
 MODEL_GONE_SKIP_S = float(os.getenv("MODEL_GONE_SKIP_S", str(24 * 3600)))
 
 MODEL_TIMEOUT_S: dict[str, float] = {
-    "gemini-3.8-flash": 200.0,  # long Judge / Synthesizer / Refiner answers: 120 s cut it off while it was still writing
-    "kimi-k3.1-pro": 300.0,  # big NVIDIA reasoning model: long queue + slow writing
-    "nv-nemotron-ultra": 300.0,  # 550B on NVIDIA: same as its OpenRouter twin
-    "nemotron-ultra": 300.0,  # 550B free OpenRouter model: often queued before the first token
+    "gemini-3.8-flash": 301.0,  # long Judge / Synthesizer / Refiner answers: 120 s cut it off while it was still writing
+    "kimi-k3.1-pro": 301.0,  # big NVIDIA reasoning model: long queue + slow writing
+    "nv-nemotron-ultra": 301.0,  # 550B on NVIDIA: same as its OpenRouter twin
+    "nemotron-ultra": 301.0,  # 550B free OpenRouter model: often queued before the first token
     **_timeouts(os.getenv("MODEL_TIMEOUTS", "")),
 }
 
@@ -582,7 +582,7 @@ RL_MAX_WAIT_S = float(os.getenv("RL_MAX_WAIT_S", "12"))        # wait this long 
 RL_ROUND_WAIT_S = float(os.getenv("RL_ROUND_WAIT_S", "45"))    # if EVERY model is only rate-limited, wait up to this long once
 # Standard has no useful provider fallback: wait for a Groq key window rather than failing a healthy request.
 STANDARD_RL_MAX_WAIT_S = float(os.getenv("STANDARD_RL_MAX_WAIT_S", "60"))
-STANDARD_TIMEOUT_S = float(os.getenv("STANDARD_TIMEOUT_S", "150"))
+STANDARD_TIMEOUT_S = float(os.getenv("STANDARD_TIMEOUT_S", "300"))  # owner: Standard answer may take 300 s
 STANDARD_OUTPUT_RESERVE = int(os.getenv("STANDARD_OUTPUT_RESERVE", "1200"))
 
 # Quota saving (see health.py). Stages that may use the LAST part of a daily quota (QUOTA_RESERVE_MARGIN):

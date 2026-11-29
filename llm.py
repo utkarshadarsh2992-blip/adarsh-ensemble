@@ -603,7 +603,7 @@ async def chat(
 ) -> str:
     """budget = most seconds this whole call may take (all models together). None = no limit.
     timeout = seconds per model attempt for every model of the chain; None = each model's own value
-    (config.model_timeout: gemini-3.8-flash 200 s, kimi-k3.1-pro / nemotron-ultra 300 s, others config.LLM_TIMEOUT_S)."""
+    (config.model_timeout: every model 301 s by default, config.LLM_TIMEOUT_S)."""
     chain = expand_keys(balance(_enabled_chain(spec)))
     reasons: dict[str, str] = {}
     dead: set[str] = set()  # failed for a reason waiting will not fix: not tried again in round 2

@@ -202,7 +202,7 @@ export default function Routing({ config, onChange, editable }: Props) {
               <small>
                 {noFb
                   ? "ON — sirf primary model chalega, poora time milega (slow model jaise Kimi ke liye)"
-                  : "OFF — primary 40s chup rahe to agla model try hoga"}
+                  : "OFF — primary fail ho to agla model try hoga (har model 301s tak)"}
               </small>
             </span>
             <input
