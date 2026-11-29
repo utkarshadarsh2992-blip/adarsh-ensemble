@@ -150,7 +150,7 @@ const Learn = (() => {
       const m = h('input', { type: 'text', placeholder: 'Matlab (optional)', 'aria-label': 'Meaning', maxlength: '160' });
       const add = () => { if (!w.value.trim()) return; if (!addWord(w.value, m.value || 'manually added', 'manual')) return toast('Ye shabd pehle se hai'); save(); w.value = ''; m.value = ''; draw(); Bus.emit('vocab:changed'); };
       const st = stats(7), list = h('div', { class: 'grp lvocab' }), count = h('p', { class: 'muted' });
-      b.append(h('p', { class: 'muted' }, 'Seekhe hue shabd dobara nahi samjhaye jaate.'),
+      b.append(
         st.total ? h('div', { class: 'lstat' }, h('b', {}, st.ok + '/' + st.total), ' check questions sahi (pichhle 7 din)') : null,
         q, count, list, h('label', { class: 'l' }, 'Khud jodo'), h('div', { class: 'frow' }, w, m), h('button', { class: 'btn pri', on: { click: add } }, 'Save word'));
       function draw() {

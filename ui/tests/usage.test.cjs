@@ -181,7 +181,7 @@ test('usage history remains locally accessible without duplicate Settings naviga
     assert.match(app.Usage.brief(), /Aaj 1\.5K requests · 2\.3M tokens/);
     mode = 'demo';
     [...app.document.querySelectorAll('#v-usage .sech button')].find(b => b.textContent === 'Refresh').click();
-    await until(() => /usage nahi aata/.test(text(app.document.querySelector('#v-usage .us-load'))));
+    await until(() => /Usage abhi nahi mila/.test(text(app.document.querySelector('#v-usage .us-load'))));
     assert.equal(app.sent.filter(r => r.usage).length, 2);
   } finally { app.close(); }
 });

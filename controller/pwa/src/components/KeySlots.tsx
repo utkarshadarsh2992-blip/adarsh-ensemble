@@ -33,11 +33,6 @@ export default function KeySlots({
   const groups = keyUsageGroups(report, provider);
   return (
     <div className="key-groups">
-      <p className="help">
-        5 providers × 3 slots = 15. ID ek device-local opaque identifier hai,
-        API key ka hissa nahi. Replacement key ki usage alag rahegi; provider
-        totals mein history bhi hai.
-      </p>
       {groups.map((group) => (
         <section key={group.id} className="key-group">
           <h3>

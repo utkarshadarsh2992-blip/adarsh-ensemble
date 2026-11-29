@@ -45,8 +45,7 @@ export function Locked({ onLogin }: { onLogin: () => void }) {
     <div className="locked-note">
       <LockKeyhole size={16} />
       <span>
-        Bundled config · read-only. Live data aur changes ke liye owner login
-        karo.
+        Read-only · owner login karo.
       </span>
       <button className="text-btn" onClick={onLogin}>
         Login <ArrowUpRight size={14} />
@@ -134,7 +133,7 @@ export function Toggle({
   disabled,
 }: {
   label: string;
-  note: string;
+  note?: string;
   value: boolean | undefined;
   onChange: (v: boolean | undefined) => void;
   disabled: boolean;
@@ -143,7 +142,7 @@ export function Toggle({
     <div className="setting-row">
       <div>
         <h3>{label}</h3>
-        <p>{note}</p>
+        {note ? <p>{note}</p> : null}
       </div>
       <select
         aria-label={label}

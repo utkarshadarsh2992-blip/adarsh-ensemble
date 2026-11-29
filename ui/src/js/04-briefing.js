@@ -75,9 +75,9 @@ const Briefing = (() => {
   function privacySheet(then) {
     sheet({ title: 'Raat ki briefing · privacy', build(b, close) {
       b.append(h('div', { class: 'bp-consent' },
-        h('p', {}, 'Briefing ke liye ek chhota summary Groq (Standard mode ka AI) ko jayega:'),
+        h('p', {}, 'Groq ko jayega:'),
         h('ul', {}, ['Goals (deadline, progress) aur projects (built / learned / next)', 'Aaj ke concepts, naye shabd, check score aur galat sawaal', 'Aaj ke done / open tasks, work minutes, kal ke fixed time'].map(t => h('li', {}, t))),
-        h('p', { class: 'muted' }, 'Chats ka text nahi jata. Briefing 0–3 memory suggestions de sakti hai; sir “Yaad rakho” dabayenge tabhi phone ki Memory mein save hogi. Din mein “yaad rakho…” bolne par seedha save hoga.')),
+        h('p', { class: 'muted' }, 'Chats ka text nahi jata.')),
         h('div', { class: 'frow' },
           h('button', { class: 'btn ghost', style: 'flex:1', on: { click: () => { if (S.settings.briefingConsent) { S.settings.briefingConsent = false; save(); toast('Consent hata diya. Agli briefing par phir poochega.'); } close(); if (then) then(false); } } }, S.settings.briefingConsent ? 'Consent hatao' : 'Abhi nahi'),
           h('button', { class: 'btn pri', style: 'flex:1', on: { click: () => { S.settings.briefingConsent = true; save(); close(); if (then) then(true); } } }, S.settings.briefingConsent ? 'Theek hai' : 'Theek hai, chalao')));

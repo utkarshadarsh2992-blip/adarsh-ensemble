@@ -186,7 +186,7 @@ const Actions = (() => {
     const sensitive = (d.steps || []).filter(s => ['message.draft', 'call.dial'].includes(s.action));
     if (!sensitive.length) return;
     sheet({ title: 'Confirm karo, Sir', build(b, close) {
-      b.append(h('p', { class: 'muted' }, 'Composer/dialer khulega; final Send/Call aap dabayenge.'));
+      b.append(h('p', { class: 'muted' }, 'Final Send/Call aap dabayenge.'));
       sensitive.forEach(s => b.append(h('div', { class: 'kvr' }, h('b', {}, LABEL[s.action][0]), h('span', {}, s.detail || s.pending))));
       b.append(h('div', { class: 'card-btns' }, h('button', { class: 'btn ghost', on: { click: () => { close(); cancel(d, c.redraw); } } }, 'Nahi'), h('button', { class: 'btn pri', on: { click: () => { close(); execute(d, true, c.redraw); } } }, 'Haan, karo')));
     } });
@@ -220,7 +220,6 @@ const Actions = (() => {
       if (!i) { b.append(h('p', {}, 'Alerts sirf app khula rehne par.')); return; }
       b.append(h('p', {}, 'Notifications: ' + (i.notify ? 'On' : 'Off')), h('p', {}, 'Exact alarms: ' + (i.exact ? 'Allowed' : 'Not allowed — Android alert late kar sakta hai.')));
       if (!i.notify) b.append(h('button', { class: 'btn pri', on: { click: () => { N().setNotify(true); close(); toast('Android permission mein Allow karo.'); } } }, 'Allow notifications'));
-      b.append(h('p', { class: 'muted' }, 'App band ho to notifications Android par chalte hain. Force stop/battery restrictions delivery rok sakti hain.'));
     } });
   }
   function notesSheet() { App.show('notes'); }

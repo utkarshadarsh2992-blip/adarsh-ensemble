@@ -274,10 +274,6 @@ export default function Models({ config, onChange, editable }: Props) {
       <div className="toolbar">
         <div>
           <h1 className="page-title">Models &amp; providers</h1>
-          <p className="muted">
-            Registry ke labels, provider IDs aur HTTPS endpoints manage karo.
-            Changes draft mein rahenge.
-          </p>
         </div>
         {editable && (
           <button className="btn primary" onClick={() => openModelEditor()}>
@@ -290,10 +286,6 @@ export default function Models({ config, onChange, editable }: Props) {
         <div className="toolbar">
           <div>
             <h2>Provider endpoints</h2>
-            <p className="help">
-              Sirf fixed provider host par HTTPS base URL supported hai. Custom
-              protocol, arbitrary host, headers ya API keys nahi.
-            </p>
           </div>
         </div>
         <div className="grid">
@@ -326,10 +318,6 @@ export default function Models({ config, onChange, editable }: Props) {
               Model registry{" "}
               <span className="badge">{config.models.length}</span>
             </h2>
-            <p className="muted">
-              Sirf yahan listed provider models routing mein select ho sakte
-              hain.
-            </p>
           </div>
           <div className="toolbar">
             <label className="field">
@@ -382,7 +370,7 @@ export default function Models({ config, onChange, editable }: Props) {
                 : "Registry khaali hai"}
             </h3>
             <p>
-              Search/filter badlo ya permitted model ID ke saath model add karo.
+              Koi model nahi mila.
             </p>
           </div>
         ) : layout === "cards" ? (
@@ -415,8 +403,7 @@ export default function Models({ config, onChange, editable }: Props) {
                   {refs.length > 0 && (
                     <p className="warning">
                       Active route references: {refs.join(" · ")}.
-                      Remove/Disable dabane par ye model in routes se apne aap
-                      hat jayega.
+                      
                     </p>
                   )}
                   {editable && (
@@ -604,8 +591,7 @@ export default function Models({ config, onChange, editable }: Props) {
               </label>
             </fieldset>
             <p className="help">
-              Arbitrary tools, custom JSON, headers aur credentials supported
-              nahi.{" "}
+              
               {modelIssue && (
                 <span role="alert" className="warning">
                   {modelIssue}
@@ -641,8 +627,7 @@ export default function Models({ config, onChange, editable }: Props) {
               <p className="help">
                 Allowed exact host:{" "}
                 <strong className="mono">{HOSTS[endpointProvider]}</strong>.
-                HTTPS base URL only; path/query/credentials/port restrictions
-                apply. Cloudflare URL mein literal{" "}
+                Cloudflare URL mein literal{" "}
                 <code>{"{CLOUDFLARE_ACCOUNT_ID}"}</code> rakho.
               </p>
               <label className="field">
@@ -662,10 +647,6 @@ export default function Models({ config, onChange, editable }: Props) {
                   {endpointIssue}
                 </p>
               )}
-              <p className="help">
-                Keys kabhi yahan enter/send nahi hote; arbitrary protocol ya
-                host supported nahi.
-              </p>
               <div className="form-actions">
                 <button
                   type="button"
@@ -682,15 +663,12 @@ export default function Models({ config, onChange, editable }: Props) {
           ) : (
             <div>
               <p>
-                Is endpoint ko draft config mein stage karna confirm karo.{" "}
+                
                 <strong>
                   Host: <span className="mono">{HOSTS[endpointProvider]}</span>
                 </strong>
               </p>
               <p className="mono">{endpointRaw.trim()}</p>
-              <p className="help">
-                Koi key ya request provider ko nahi bheji jayegi.
-              </p>
               <div className="form-actions">
                 <button
                   className="btn secondary"
@@ -722,17 +700,12 @@ export default function Models({ config, onChange, editable }: Props) {
               <>
                 <p>
                   <strong>{pendingAction.label}</strong> ke liye{" "}
-                  <strong>{pendingAction.action}</strong> action draft mein
-                  stage hoga; parent Save ke baad hi persist hoga.
+                  <strong>{pendingAction.action}</strong> · Save ke baad apply hoga.
                 </p>
                 {blocked && (
                   <div className="warning">
                     <p>
-                      Ye model in routes mein use ho raha hai. Neeche wala button
-                      isse har route se hata dega; jahan chain ka koi zaroori
-                      provider (Groq, OpenRouter, Gemini) kam padega wahan
-                      same provider ka dusra enabled model jod dega. Save aap
-                      khud karoge.
+                      Ye model in routes mein hai:
                     </p>
                     <ul>
                       {refs.map((ref) => (

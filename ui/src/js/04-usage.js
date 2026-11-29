@@ -45,7 +45,7 @@ const Usage = (() => {
     const B = window.ADARSH_BACKEND;
     const r = await (B && B.usage ? B.usage() : Backend.send({ usage: true }, {}));
     const d = Array.isArray(r) ? r[0] : r;
-    if (!d || d.type !== 'usage' || !d.usage || typeof d.usage !== 'object') throw new Error('Is backend se usage nahi aata (demo mode ya purana backend).');
+    if (!d || d.type !== 'usage' || !d.usage || typeof d.usage !== 'object') throw new Error('Usage abhi nahi mila.');
     last = d.usage;
     return last;
   }
@@ -66,7 +66,6 @@ const Usage = (() => {
     };
     group('Jawab kitna pakka', LEVELS, level, v => { S.settings.truthLevel = v; }, LEVEL_NOTE);
     group('Fact-check (Standard)', CHECKS, check, v => { S.settings.factCheck = v; }, CHECK_NOTE);
-    wrap.append(h('p', { class: 'muted us-note' }, 'Council modes (Physics, Math, Business, Coding, Verified) mein apna audit + revise pehle se chalta hai; wahan sirf ye niyam prompt mein jodte hain. Koi AI 100% sach nahi hota: zaroori cheez source se bhi dekho.'));
     return wrap;
   }
   function truthSheet(onChange) {

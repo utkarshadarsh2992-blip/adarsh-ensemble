@@ -198,7 +198,10 @@ const Chat = (() => {
       return hit.node;
     }
     const node = msgEl(m, isLast);
-    if (!hit && animateNew) node.classList.add('enter');
+    if (!hit && animateNew) {
+      node.classList.add('enter');
+      node.addEventListener('animationend', (e) => { if (e.target === node) node.classList.remove('enter'); }, { once: true });
+    }
     if (sig !== null) msgCache.set(m, { sig, flags, node });
     return node;
   }
@@ -214,8 +217,9 @@ const Chat = (() => {
     const last = c && c.msgs[c.msgs.length - 1], typing = last && typedReplies.get(last);
     const near = switching || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 260 ||
       !!(typing && typing.follow && answerDestination() - priorTop < 260);
-    col.textContent = '';
     const has = !!(c && c.msgs.length);
+    /* Reused message nodes stay attached: detaching and re-adding a node restarts its CSS animations (a visible blink). */
+    if (!has || col.classList.contains('empty')) col.textContent = '';
     titleEl.className = has ? '' : 'wm'; titleEl.textContent = has ? (c.title || 'New chat') : 'ADARSH';
     if (!has) {
       const m = Modes.current();
@@ -226,9 +230,13 @@ const Chat = (() => {
         h('div', { class: 'starters' }, m.starters.map(st => h('button', { class: 'starter', on: { click: () => useStarter(st) } }, icon(st.ic || m.ic, 's'), h('span', {}, st.t))))));
     } else {
       col.className = 'col';
+      const want = [];
+      c.msgs.forEach((m, i) => want.push(cachedMsgEl(m, i === c.msgs.length - 1, !switching)));
+      if (busy && thinkEl) want.push(thinkEl);
+      want.forEach((node, i) => { if (col.children[i] !== node) col.insertBefore(node, col.children[i] || null); });
+      while (col.children.length > want.length) col.lastChild.remove();
       c.msgs.forEach((m, i) => {
-        const node = cachedMsgEl(m, i === c.msgs.length - 1, !switching);
-        col.append(node);
+        const node = want[i];
         const state = typedReplies.get(m);
         if (state && state.full === String((m.reply && m.reply.text) || '')) {
           state.follow = near && App.view === 'chat';
@@ -236,7 +244,7 @@ const Chat = (() => {
         }
       });
     }
-    if (busy && thinkEl) col.append(thinkEl);
+    if (busy && thinkEl && !has) col.append(thinkEl);
     if (App.view === 'chat') displayedChatId = nextChatId;
     /* Clearing the column clamps scrollTop to 0; put it back before any paint, so a re-render never
        flashes the top of the chat and glides down again. A freshly opened chat lands on its end directly. */
@@ -303,7 +311,10 @@ const Chat = (() => {
     const typed = typedReplies.get(m);
     const answerDone = !typed || typed.visible === typed.full;
     const wrap = h('div', { class: 'msg', 'data-id': m.id });
-    const ctx = { msg: m, redraw: () => { wrap.replaceWith(msgEl(m, isLast)); } };
+    const ctx = { msg: m, redraw: () => {
+      const n = msgEl(m, isLast); wrap.replaceWith(n);
+      const sg = msgSig(m); if (sg !== null) msgCache.set(m, { sig: sg, flags: (isLast ? 1 : 0) + '|' + (callsOn() ? 1 : 0), node: n });
+    } };
     const r = m.reply;
     const thought = Council.done(r);
     if (thought) wrap.append(thought);
@@ -510,7 +521,7 @@ const Chat = (() => {
       const note = h('p', { class: 'muted' }, kind === 'image'
         ? 'FLUX makes one 1024×1024 JPEG. NVIDIA API limits apply.'
         : 'Cosmos3 makes a 480p, 24 fps MP4. Agar aapke NVIDIA account par Cosmos3 band hai to backup Cosmos 1.0 ek 5 second 704p video banata hai. It may take several minutes; the request can be stopped.');
-      const disclosure = h('p', { class: 'muted' }, 'Prompt NVIDIA ko bheja jayega; private info mat likho. Stop app request ko locally cancel karta hai, lekin NVIDIA ke accepted generation ya billing ko rokne ki guarantee nahi hai.');
+      const disclosure = h('p', { class: 'muted' }, 'Prompt NVIDIA ko jayega · private info mat likho.');
       const go = h('button', { class: 'btn pri', style: 'width:100%', on: { click: () => {
         const text = prompt.value.trim();
         if (!text) { toast('Prompt likho.'); prompt.focus(); return; }

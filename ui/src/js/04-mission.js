@@ -253,10 +253,8 @@ const Mission = (() => {
     }
     st.append(h('div', { class: 'sech' }, 'Goals', h('button', { on: { click: () => goalSheet() } }, '+ Goal')));
     if (goals().length) goals().forEach(g => st.append(goalCard(g, redraw)));
-    else st.append(h('p', { class: 'muted' }, 'Goal = kya haasil karna hai, kab tak. Deadline se din baaki ginte hain.'));
     st.append(h('div', { class: 'sech' }, 'Projects · build → learn → upgrade', h('button', { on: { click: () => projectSheet() } }, '+ Project')));
     if (projects().length) projects().forEach(p => st.append(projectCard(p, redraw)));
-    else st.append(h('p', { class: 'muted' }, 'Project banao, usse seekho, phir upgrade karo. Har version ka built / learned / next yahan rahega, aur raat ki briefing har project par baat karegi.'));
   }
 
   /* ---------- Today card ---------- */

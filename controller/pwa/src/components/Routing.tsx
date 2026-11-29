@@ -152,30 +152,10 @@ export default function Routing({ config, onChange, editable }: Props) {
       <div className="toolbar">
         <div>
           <h1 className="page-title">Routing</h1>
-          <p className="muted">
-            Sirf explicit overrides dikh rahe hain. Missing override par bundled
-            fallback runtime mein current registry se resolve hota hai; bundled
-            chain yahan assume/display nahi ki jaati.
-          </p>
         </div>
-      </div>
-      <div className="warning">
-        <strong>Validation:</strong> Har role/utility chain mein enabled models
-        chahiye. Bundled routes ke provider-coverage/fallback invariants retain
-        karne hain. Direct Standard chat default mein sirf Groq use karta hai
-        (<code> utility:quick </code> ke Groq entries); neeche "Doosre providers"
-        on karne par poori chain order mein use hoti hai.
-        <code> mode:standard:* </code> council-role routes alag hain; unhe
-        badalne se direct Standard multi-provider nahi banega.
       </div>
       <section className="card" aria-labelledby="standard-model-title">
         <h2 id="standard-model-title">Standard mode model</h2>
-        <p className="help">
-          {otherOn
-            ? "Standard ab kisi bhi enabled provider ka model use kar sakta hai. Primary fail ho to chain ke agle provider par jayega. Groq ke bahar browser web search nahi hota; Wikipedia context milta hai."
-            : "Direct Standard chat abhi sirf Groq model call karta hai. Primary choose karo; baaki Groq models usi order mein fallback rahenge."}{" "}
-          Save ke baad app agle sync par naya model use karega.
-        </p>
         <label className="settings-check-row std-other-row">
           <span>
             <b>Doosre providers par jaane do</b>
@@ -255,11 +235,6 @@ export default function Routing({ config, onChange, editable }: Props) {
             Bundled fallback · {available.length} supported routes without an
             explicit override
           </summary>
-          <p className="help">
-            In keys par koi override nahi hai. Runtime current registry se
-            bundled chain resolve karta hai; yahan us chain ka order assume nahi
-            hota.
-          </p>
           {byGroup(available).map((group) => (
             <section key={group.group}>
               <h3>{group.group}</h3>
@@ -279,10 +254,6 @@ export default function Routing({ config, onChange, editable }: Props) {
       {editable && (
         <section className="card">
           <h2>Override add karo</h2>
-          <p className="help">
-            Supported contract keys mein se select karo. Existing key ki jagah
-            bundled fallback use hota hai.
-          </p>
           <div className="toolbar">
             <label className="field">
               <span className="sr-only">Supported route key</span>
@@ -316,8 +287,7 @@ export default function Routing({ config, onChange, editable }: Props) {
         <div className="empty">
           <h2>Koi explicit override nahi</h2>
           <p>
-            App ke bundled fallback defaults as-is rahenge. Koi bundled route ya
-            model chain fabricate nahi ki gayi.
+            Bundled defaults chalenge.
           </p>
         </div>
       ) : (
@@ -345,8 +315,7 @@ export default function Routing({ config, onChange, editable }: Props) {
                   )}
                 </div>
                 <div className="help">
-                  Order = primary se fallback sequence. Disabled model is chain
-                  mein valid nahi hai.
+                  Order = primary → fallback.
                 </div>
                 {chain.length === 0 ? (
                   <div className="warning">
@@ -471,8 +440,7 @@ export default function Routing({ config, onChange, editable }: Props) {
         <section className="card">
           <h2>Unsupported stored route keys</h2>
           <p className="warning">
-            Contract mein nahi hone wale keys is editor mein modify nahi kiye
-            jaate; existing draft data preserve hai.
+            Ye keys yahan edit nahi hote.
           </p>
           <ul>
             {Object.keys(config.routes)
@@ -497,8 +465,7 @@ export default function Routing({ config, onChange, editable }: Props) {
               {ROUTE_OPTIONS.find((option) => option.key === showReset)
                 ?.title ?? showReset}
             </strong>{" "}
-            ka explicit override draft se delete hoga. Parent Save se pehle
-            change local draft hi rahega; default chain yahan display nahi hoti.
+            ka override hat jayega.
           </p>
           <div className="form-actions">
             <button

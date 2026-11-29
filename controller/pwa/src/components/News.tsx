@@ -159,7 +159,7 @@ export default function News({
       {!data || !b ? (
         <Card>
           <Empty title="News data abhi nahi aaya">
-            Owner login ke baad Refresh dabao. Backend naya deploy hona chahiye.
+            Refresh dabao.
           </Empty>
         </Card>
       ) : (
@@ -178,10 +178,6 @@ export default function News({
               </h2>
               <span className="mono muted">NEWS BACKEND</span>
             </div>
-            <p className="help">
-              Notification limit poore din ke alerts rokti hai (Telegram + app, ek alert ek ginti). Tavily quota
-              khatam hone par news score hoti rehti hai par verify nahi hoti, isliye naye alert band rehte hain.
-            </p>
             {FIELDS.map((f) => (
               <div className="setting-row" key={f.key}>
                 <div>

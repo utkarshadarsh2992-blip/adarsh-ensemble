@@ -117,10 +117,6 @@ export default function Login({ onClose }: { onClose: () => void }) {
         <ShieldCheck size={36} />
       </div>
       <h3>Private by design.</h3>
-      <p className="muted">
-        Supabase mein registered account aur controller ki private owner allowlist
-        dono required hain.
-      </p>
       <div className="login-methods" role="group" aria-label="Login method">
         <button
           type="button"
@@ -210,8 +206,7 @@ export default function Login({ onClose }: { onClose: () => void }) {
       </form>
       {method === "password" ? (
         <p className="help">
-          Email request nahi bhejega. Sirf apne existing verified Supabase Auth
-          account ka password use karo; signup ya password app mein save nahi hota.
+          Apne Supabase account ka password.
         </p>
       ) : sent ? (
         <>
@@ -233,15 +228,9 @@ export default function Login({ onClose }: { onClose: () => void }) {
         </>
       ) : (
         <p className="help">
-          OTP email bhejna rate-limited ho sakta hai. Agar Supabase email limit
-          aaye to retry na karo; Password option use karo.
+          Email limit aaye to Password use karo.
         </p>
       )}
-      <div className="notice">
-        Password ya code se sign-in ke baad bhi controller ki server-side owner
-        allowlist check hoti hai. Public signup aur automatic admin access disabled
-        hain.
-      </div>
     </Dialog>
   );
 }

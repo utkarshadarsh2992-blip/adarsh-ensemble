@@ -58,3 +58,7 @@
 .nw-note2{line-height:1.5;font-size:12.5px}
 .nw-setup .k{margin-bottom:6px}
 .nw-bbox .card{padding:12px 14px}
+
+/* refresh keeps the old cards visible, just quieter, until the new list lands */
+.nw-list{transition:opacity .25s ease}
+.nw-list.nw-loading{opacity:.55}

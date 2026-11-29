@@ -160,8 +160,7 @@ export default function Overview({
             <ShieldCheck className="orange" size={25} />
             <h2>Trust, with safeguards.</h2>
             <p className="muted">
-              Fact-check, grounding aur research ko control karo. Koi setting
-              accuracy ki guarantee nahi deti.
+              Fact-check, grounding, research.
             </p>
             <button className="text-btn" onClick={() => navigate("quality")}>
               Quality controls <ArrowRight size={16} />
@@ -171,8 +170,7 @@ export default function Overview({
             <CircleHelp size={20} />
             <h3>No hidden balance claims.</h3>
             <p>
-              Available tokens configured cap aur observed usage ka estimate
-              hoga. Provider ka official remaining balance alag ho sakta hai.
+              Cap aur usage ka estimate.
             </p>
             <button className="text-btn" onClick={() => navigate("usage")}>
               Usage details <ArrowUpRight size={15} />

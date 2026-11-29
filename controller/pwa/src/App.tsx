@@ -350,8 +350,7 @@ export default function App() {
           {state?.next_cursor && (
             <div className="notice warning" role="status">
               <span>
-                Report partial hai: aur devices, usage ya change history baaki
-                hai. Totals sirf loaded snapshots ke hain.
+                Report partial hai.
               </span>
               <button
                 className="btn secondary"
@@ -449,8 +448,7 @@ export default function App() {
           }}
         >
           <p>
-            Revision {state?.revision} ke against config save hogi. Conflict
-            aaye to refresh karke dobara review karo.
+            Revision {state?.revision} par save hoga.
           </p>
           <div className="review-summary">
             <span>
@@ -459,12 +457,6 @@ export default function App() {
             <span>{Object.keys(draft.routes).length} routing overrides</span>
             <span>{Object.keys(draft.quality).length} quality overrides</span>
           </div>
-          <p className="warning help">
-            Endpoint change sirf same provider ke allowed host par apply hoga.
-            Existing encrypted API keys na expose hongi na overwrite. Model
-            ID/provider format compatibility app ke supported adapter par depend
-            karti hai.
-          </p>
           <label className="field">
             Change reason
             <textarea

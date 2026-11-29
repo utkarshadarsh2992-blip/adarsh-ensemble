@@ -480,8 +480,7 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
           </div>
         ) : (
           <p className="help">
-            Slot metadata abhi nahi mila; koi credential value display nahi
-            hoti.
+            Slot data abhi nahi mila.
           </p>
         )}
         <label className="field">
@@ -561,10 +560,6 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
           <h1>
             Keys & settings<span className="orange">.</span>
           </h1>
-          <p>
-            Owner-managed, write-only credentials and News delivery controls.
-            Values are never read back.
-          </p>
         </div>
         <button
           className="btn secondary"
@@ -575,15 +570,6 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
         </button>
       </div>
 
-      <div className="notice keys-security-note" role="note">
-        <ShieldCheck size={17} />
-        <span>
-          Owner API se encrypted Vault storage. Keys/setup secrets sirf save
-          request mein jaate hain; browser unhe store ya reveal nahi karta. App
-          Tavily aur News Tavily independent slots hain—koi shared fallback
-          nahi.
-        </span>
-      </div>
       {!online && (
         <div className="notice warning">
           Offline · secure writes unavailable. Sensitive fields save nahi hongi.
@@ -598,17 +584,13 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
       {loading && !metadata ? (
         <Card>
           <Empty title="Owner metadata load ho raha hai">
-            Secret values fetch nahi ki jaati; sirf slot/status metadata load
-            hota hai.
+            …
           </Empty>
         </Card>
       ) : unavailable || !metadata ? (
         <Card className="keys-unavailable">
           <Empty title="Secure settings backend unavailable">
-            `credentials_state` metadata API available nahi hai ya response
-            contract se match nahi karta. Secret controls fail-safe disabled
-            hain; existing models, routes, usage aur News views alag se
-            available rahenge. Backend update ke baad Refresh metadata karo.
+            Backend update ke baad Refresh karo.
           </Empty>
           <div className="form-actions">
             <button
@@ -642,17 +624,7 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
               </h2>
               <span className="mono muted">WRITE-ONLY · VAULT</span>
             </div>
-            <p className="help">
-              Har slot ka secret alag submit/delete hota hai. Save ke baad sirf
-              configured status, generation aur update time dikhte hain; key
-              dobara fetch ya reveal nahi hoti. Untouched phone keys retain
-              rahti hain; Delete se purani local slot bhi clear hogi.
-            </p>
             <div className="keys-open-toolbar">
-              <span className="help">
-                Provider par tap karo · uske saare slots ek saath khulenge aur
-                khule rahenge.
-              </span>
               <button
                 type="button"
                 className="text-btn"
@@ -746,10 +718,6 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
               </h2>
               <span className="mono muted">PAIRED DEVICE</span>
             </div>
-            <p className="help">
-              Controller se briefing behavior set hota hai. Privacy consent aur
-              phone permissions device par hi manage honge.
-            </p>
             {!settingsDraft ? (
               <p className="help">Device setting metadata unavailable.</p>
             ) : (
@@ -774,7 +742,7 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
                 <div className="setting-row">
                   <div>
                     <h3>Briefing time</h3>
-                    <p>Device schedule time; server validates HH:MM.</p>
+                    <p>HH:MM</p>
                   </div>
                   <input
                     className="settings-time"
@@ -849,8 +817,7 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
               </span>
             </div>
             <p className="help">
-              Groq/Tavily key-specific suppression agle daily reset tak rahegi.
-              Reset time editable hai; timezone fixed Asia/Kolkata hai.
+              Timezone: Asia/Kolkata.
             </p>
             <div className="keys-reset-row">
               <label className="field">
@@ -883,10 +850,6 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
                 {metadata.setup_status.news ? "Configured" : "Missing"}
               </Badge>
             </div>
-            <p className="help">
-              News URL aur APP_SECRET write-only set/delete hain. Secret browser
-              se News operations ko nahi bheja jaata.
-            </p>
             <label className="field">
               News service URL
               <input
@@ -945,11 +908,6 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
                 {metadata.setup_status.firebase ? "Configured" : "Missing"}
               </Badge>
             </div>
-            <p className="help">
-              Google services file optional hai. Browser selected file ko
-              locally parse karta hai; file upload nahi hoti. `apiKey` bhi
-              write-only field hai.
-            </p>
             <label className="field firebase-file-field">
               Optional google-services.json
               <input
@@ -1051,10 +1009,6 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
               </h2>
               <span className="mono muted">PROTECTED NEWS API</span>
             </div>
-            <p className="help">
-              Requests owner-authenticated Controller API ke through jaati hain.
-              APP_SECRET browser payload mein nahi jaata.
-            </p>
             <div className="operation-grid">
               {OPERATIONS.map(({ operation, label, icon: Icon, success }) => (
                 <button

@@ -207,7 +207,7 @@ const News = (() => {
         detailItem = Object.assign({}, it, d);
         const kids = [];
         if (d.why) kids.push(h('p', { class: 'nw-why' }, h('b', {}, 'Reviewer: '), d.why));
-        if (d.state_media && d.verified === 'state-only') kids.push(h('p', { class: 'muted' }, 'Sirf sarkari media ne ye kaha hai. Isko daava samjho, confirmed khabar nahi.'));
+        if (d.state_media && d.verified === 'state-only') kids.push(h('p', { class: 'muted' }, 'Sirf sarkari media ka daava.'));
         if (d.sources.length) {
           kids.push(h('div', { class: 'nw-sh' }, 'SOURCES'));
           d.sources.forEach((s) => { const u = safeExternalUrl(s.url); kids.push(h('div', { class: 'nw-s' }, u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, s.title || s.publisher || u) : h('span', {}, s.title || s.publisher), s.publisher && s.title ? h('small', {}, ' ' + s.publisher) : null, s.state_media ? h('span', { class: 'pill warn' }, 'SARKARI') : null)); });
@@ -247,11 +247,12 @@ const News = (() => {
     const paintModes = () => modes.replaceChildren(...[['feed', 'Feed'], ['patterns', 'Patterns']].map(([v, l]) => h('button', { class: 'nw-mode' + (V.mode === v ? ' on' : ''), role: 'tab', 'aria-selected': String(V.mode === v), on: { click: () => { V.mode = v; paintModes(); paint(); if (v === 'patterns') loadPatterns(false); else refresh(); } } }, l)));
     const paintChips = () => chips.replaceChildren(...FILTERS.map(([v, l]) => h('button', { class: 'nw-chip' + (V.filter === v ? ' on' : ''), role: 'tab', 'aria-selected': String(V.filter === v), on: { click: () => { V.filter = v; paintChips(); refresh(); } } }, l)));
     const paint = () => {
+      V.lastPaintFilter = V.filter;
       if (V.mode === 'patterns') {
         const p = V.patterns;
         list.replaceChildren(...(p ? p.patterns.map(x => patternCard(x, paint)) : []));
         if (p && p.generated_at) list.prepend(h('p', { class: 'muted nw-pattern-meta' }, 'Generated ' + ago(p.generated_at) + (p.cached ? ' · cache' : '')));
-        if (p && !p.patterns.length) list.append(h('p', { class: 'muted nw-empty' }, V.patternBusy ? 'Patterns nikaal raha hoon…' : 'Abhi 2 regions ko jodne wala pattern nahi mila.'));
+        if (p && !p.patterns.length) list.append(h('p', { class: 'muted nw-empty' }, V.patternBusy ? 'Patterns nikaal raha hoon…' : 'Abhi koi pattern nahi.'));
         if (!p && V.patternBusy) list.append(h('p', { class: 'muted nw-empty' }, 'Patterns nikaal raha hoon…'));
         more.hidden = true; chips.hidden = true; patternRefresh.hidden = false; patternRefresh.disabled = V.patternBusy;
         strip.replaceChildren();
@@ -271,8 +272,8 @@ const News = (() => {
       V.patternBusy = false;
       if (r && r.ok !== false) { V.patterns = { generated_at: str(r.generated_at, 40), cached: !!r.cached, reason: str(r.reason, 80), patterns: normPatterns(r.patterns) }; }
       else { note.hidden = false; note.textContent = (r && r.error) || 'Patterns nahi aaye.'; }
-      if (r && r.reason === 'throttled') { note.hidden = false; note.textContent = 'Pattern refresh 30 minute mein ek baar. Purana cache dikha raha hoon.'; }
-      if (r && r.reason === 'budget-stopped') { note.hidden = false; note.textContent = 'News AI ka aaj ka budget ruk gaya hai; purana cache dikha raha hoon.'; }
+      if (r && r.reason === 'throttled') { note.hidden = false; note.textContent = '30 min mein ek baar · purana cache.'; }
+      if (r && r.reason === 'budget-stopped') { note.hidden = false; note.textContent = 'Aaj ka budget khatam · purana cache.'; }
       if (r && r.reason === 'generation-failed') { note.hidden = false; note.textContent = 'Naye patterns nahi ban paaye; purana cache dikha raha hoon.'; }
       // Background generation may take longer than one poll. Check every 15 s, at most four times;
       // this uses cache reads only and stops once the fresh result arrives or the screen is left.
@@ -284,7 +285,7 @@ const News = (() => {
             V.patternRepoll = setTimeout(() => { V.patternRepoll = 0; if (V.mode === 'patterns') loadPatterns(false); else V.patternPollCount = 0; }, 15000);
           }
         } else {
-          note.hidden = false; note.textContent = 'Pattern refresh me der ho rahi hai; purana cache dikha raha hoon. Refresh patterns dabakar baad mein dobara try karein.';
+          note.hidden = false; note.textContent = 'Pattern late hai · purana cache.';
           V.patternPollCount = 0;
         }
       } else {
@@ -298,7 +299,9 @@ const News = (() => {
       if (V.mode === 'patterns') return loadPatterns(false);
       if (V.busy) return;
       V.busy = true; note.hidden = true;
-      if (!append) { V.items = []; paint(); }
+      /* keep the current cards on screen (dimmed) while the new list loads, so a refresh or a filter tap never blanks the screen */
+      const prevSig = append ? '' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      if (!append) { list.classList.add('nw-loading'); if (!V.items.length) paint(); }
       const before = append && V.items.length ? V.items[V.items.length - 1].created_at : undefined;
       const r = await call('list', { filter: V.filter, limit: 20, before });
       V.busy = false;
@@ -311,12 +314,15 @@ const News = (() => {
         if (!append && V.filter === 'all') { V.items = loadCache(); V.offline = V.items.length > 0; }
         note.hidden = false; note.textContent = (r && r.error) || 'News nahi aayi.'; if (V.offline) note.textContent += ' Purani list dikha raha hoon.';
       }
-      paint();
+      list.classList.remove('nw-loading');
+      const nextSig = append ? '-' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      if (nextSig !== prevSig || V.lastPaintFilter !== V.filter) paint();
+      else more.hidden = !V.more;
     };
     more.addEventListener('click', () => refresh(true));
     if (!configured()) {
       st.append(h('div', { class: 'card nw-setup' }, h('div', { class: 'k' }, 'NEWS'),
-        h('p', {}, 'News dekhne ke liye phone ko ADARSH Controller se pair karein aur News setup wahan complete karein.')));
+        h('p', {}, 'Controller se pair karein.')));
       return;
     }
     paintModes();

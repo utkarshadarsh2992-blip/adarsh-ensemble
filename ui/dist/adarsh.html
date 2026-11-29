@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-iqMjocZgxQfRXOi2Qq53FW+RMuBsEY4YPuQ6mkRXsLE='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-KcSr+vx8b8DW6PJXOc3x6uUM8dcc6P/5/gTxMDyUJlY='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -67,8 +67,8 @@ details[open]>summary svg.i.chev{transform:rotate(90deg)}
 .view{position:absolute;inset:0;display:none;flex-direction:column;min-height:0}
 .view.on{display:flex}
 /* screen change: the new screen glides in (forward from the right, back from the left) instead of popping */
-.view.on{animation:view-fwd .34s var(--ease) both}
-[data-nav="back"] .view.on{animation-name:view-back}
+.view.nav-in{animation:view-fwd .34s var(--ease) both}
+[data-nav="back"] .view.nav-in{animation-name:view-back}
 @keyframes view-fwd{from{opacity:0;transform:translateX(22px) scale(.992)}to{opacity:1;transform:none}}
 @keyframes view-back{from{opacity:0;transform:translateX(-22px) scale(.992)}to{opacity:1;transform:none}}
 /* theme / grade switch: colours cross-fade for a moment instead of flashing */
@@ -801,12 +801,12 @@ pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5
 
 /* ---- Premium motion layer: spring-eased screen changes, staggered content, soft sheets, tactile presses ---- */
 :root{--spring:cubic-bezier(.22,1.12,.36,1);--glide:cubic-bezier(.16,1,.3,1)}
-.view.on{animation:view-fwd .46s var(--glide) both}
+.view.nav-in{animation:view-fwd .46s var(--glide) both}
 @keyframes view-fwd{0%{opacity:0;transform:translateX(34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
 @keyframes view-back{0%{opacity:0;transform:translateX(-34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
-.view.on>*{animation:rise .5s var(--glide) both}
-.view.on>*:nth-child(2){animation-delay:.04s}.view.on>*:nth-child(3){animation-delay:.08s}.view.on>*:nth-child(4){animation-delay:.12s}
-.view.on>*:nth-child(5){animation-delay:.16s}.view.on>*:nth-child(n+6){animation-delay:.2s}
+/* only on navigation (.nav-in is added by Views.show and removed when it ends) so a redraw never replays it */
+.view.nav-in>*{animation:rise .42s var(--glide) both}
+.view.nav-in>*:nth-child(2){animation-delay:.04s}.view.nav-in>*:nth-child(n+3){animation-delay:.08s}
 @keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
 .scrim,.backdrop,.sheet-wrap,.overlay{animation:fade .28s ease both}
 .sheet{animation:sheet-up .46s var(--spring) both}
@@ -819,7 +819,7 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .voice{animation:voice-in .5s var(--glide) both}
 .msg.enter{animation:popin .38s var(--glide) both}
 .toast{animation:rise .4s var(--spring) both}
-@media (prefers-reduced-motion:reduce){.view.on,.view.on>*,.sheet,.voice,.msg.enter,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
+@media (prefers-reduced-motion:reduce){.view.nav-in,.view.nav-in>*,.sheet,.voice,.msg.enter,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
 
 /* Thinking indicator: three nodes in a tilted 3D triangle, rotating, with edges that light up in turn (connecting) */
 .dots.tri{display:inline-block;width:26px;height:24px;perspective:90px;flex:none}
@@ -1217,6 +1217,10 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .nw-note2{line-height:1.5;font-size:12.5px}
 .nw-setup .k{margin-bottom:6px}
 .nw-bbox .card{padding:12px 14px}
+
+/* refresh keeps the old cards visible, just quieter, until the new list lands */
+.nw-list{transition:opacity .25s ease}
+.nw-list.nw-loading{opacity:.55}
 
 </style></head><body><!-- Startup animation (css/boot.css, js/07-splash.js). First paint, so the chat never flashes before it. -->
 <div class="boot" id="boot" aria-hidden="true">
@@ -2347,7 +2351,7 @@ const Council = (() => {
       h('div', { class: 'scroll pad' }, stack));
     $('#phone').append(page);
     if (rec) render(stack, rec);
-    else if (wasRecorded) stack.append(h('p', { class: 'muted' }, 'Is jawab ka poora record ab nahi hai: phone par sirf pichhle ' + KEEP + ' jawab ka detail rakha jaata hai (ya storage bhar gaya tha). Neeche jawab ke waqt ki lines hain.'),
+    else if (wasRecorded) stack.append(h('p', { class: 'muted' }, 'Is jawab ka detail ab nahi hai.'),
       h('div', { class: 'tl big' }, (steps || []).map(t => h('div', { class: 'tline' }, t))));
     else renderLive(stack, steps || []);
   }
@@ -2355,7 +2359,7 @@ const Council = (() => {
 
   function renderLive(stack, steps) {
     const box = h('div', { class: 'tl big' }, steps.map(t => h('div', { class: 'tline' }, t)));
-    stack.append(h('p', { class: 'muted' }, 'Engine abhi kaam kar raha hai. Jawab aate hi yahan har role ka poora detail (prompt, draft, kya hataya gaya) milega. Tab tak lines live dikh rahi hain.'), box);
+    stack.append(box);
     sink = (t) => { box.append(h('div', { class: 'tline' }, t)); box.scrollTop = box.scrollHeight; };
   }
 
@@ -2450,7 +2454,7 @@ const Council = (() => {
         R.plan ? fold('Architect ka plan', md(R.plan), true) : null,
         one('architect') ? callCard(one('architect')) : null,
         h('div', { class: 'ccard' }, h('div', { class: 'ch' }, h('b', {}, 'Research'), pill(src.length + ' sources', src.length ? 'good' : 'mute')),
-          (R.queries || []).length ? row('Search', (R.queries || []).join(' · ')) : h('p', { class: 'muted' }, 'Architect ne search ki zaroorat nahi samjhi (ya research band hai).'),
+          (R.queries || []).length ? row('Search', (R.queries || []).join(' · ')) : h('p', { class: 'muted' }, 'Search nahi hui.'),
           src.length ? h('ol', {}, src.map(x => h('li', {}, '[S' + x.n + '] ', linkEl(x), x.via ? h('span', { class: 'muted' }, ' · ' + x.via) : null))) : null),
         R.skeptic ? fold('Skeptic ke shak', md(R.skeptic)) : null,
         one('skeptic') ? callCard(one('skeptic')) : null,
@@ -2487,7 +2491,7 @@ const Council = (() => {
       if (c.stage === 'panel:pattern_finder' && p.named) bits.push('Pattern: ' + p.named);
       panelKids.push(callCard(c, bits.length ? h('div', { class: 'ml' }, bits.join(' · ')) : null));
     });
-    if (master) panelKids.push(h('p', { class: 'muted' }, 'Manual mode me panel ke models nahi chalte. Master answer sirf upar ke paste kiye answers se bana.'));
+    
     stack.append(sec('panel', master ? 'Tumhare paste kiye answers' : 'Panel: har role ne kya kiya', 'Har role ko alag soch ka brief mila. Neeche uska prompt, kaun sa model chala, aur poora jawab hai.', panelKids));
 
     /* ---- patterns */
@@ -2539,7 +2543,7 @@ const Council = (() => {
     stack.append(sec('repair', 'Format repair', 'Judge ne zaroori section chhod diya to jawab dikhane se pehle dobara likhwaya gaya.',
       rp.length ? rp.map(r => h('div', { class: 'ccard' }, h('div', { class: 'ch' }, h('b', {}, 'Koshish ' + r.attempt), pill('gayab: ' + (r.missing || []).join(', '), 'bad')),
         fold('Pehle (adhoora)', md(r.before)), r.after ? fold('Baad me (dobara likha)', md(r.after)) : h('p', { class: 'warn' }, 'Dobara likhwane par bhi jawab nahi aaya.')))
-        : h('p', { class: 'muted' }, 'Zaroorat nahi padi, judge ka jawab pehli baar me sahi format me tha.'),
+        : h('p', { class: 'muted' }, 'Zaroorat nahi padi.'),
       byStage('repair').map(c => callCard(c))));
 
     /* ---- audit */
@@ -2565,7 +2569,7 @@ const Council = (() => {
       stack.append(sec('lessons', 'Lessons: pichhli galtiyon se seekha', 'Model ke weights nahi badalte. Rules ki ek chhoti list har master prompt me jaati hai. Jo rule tootta hai uska wazan badhta hai.',
         used.length ? used.map(x => h('div', { class: 'ccard' }, h('div', { class: 'ch' }, h('b', {}, x.title || 'Tumhara rule'), pill(x.origin === 'user' ? 'tumhara' : 'auto', x.origin === 'user' ? 'info' : 'mute'),
           pill(rep.has(x.id) ? 'phir toota' : 'nibhaya', rep.has(x.id) ? 'bad' : 'good')), h('p', {}, x.text)))
-          : h('p', { class: 'muted' }, 'Abhi koi lesson nahi tha. Galti pakdi gayi to yahan judega.'),
+          : h('p', { class: 'muted' }, 'Koi lesson nahi.'),
         (ls.learned || []).length ? h('div', {}, h('span', { class: 'k' }, 'Is baar naya seekha'), h('ul', {}, ls.learned.map(x => h('li', {}, x.kind + (x.new ? ' (naya rule)' : ' (rule majboot)'))))) : null));
     }
 
@@ -2579,7 +2583,7 @@ const Council = (() => {
           h('div', { class: 'bar' }, h('span', {}, nm(n)), h('i', { style: 'width:' + Math.round(100 * c / total) + '%' }), h('b', {}, c + ' vaakya')))) : null,
         fold('Final jawab ke vaakya aur unka source', pv.final_sentences.map(s => h('div', { class: 'ps' }, h('span', { class: 'k' }, s.from ? nm(s.from) + ' · ' + s.score : 'naya (kisi draft se nahi mila)'), s.text))),
         dropped.length ? h('div', {}, h('span', { class: 'k' }, 'Drafts ki ye baatein final me nahi aayin'), dropped.map(([n, list]) =>
-          fold(nm(n) + ' · ' + list.length, h('ul', {}, list.map(x => h('li', {}, x)))))) : h('p', { class: 'muted' }, 'Drafts ki koi bada hissa chhoota nahi mila.')));
+          fold(nm(n) + ' · ' + list.length, h('ul', {}, list.map(x => h('li', {}, x)))))) : h('p', { class: 'muted' }, 'Kuch nahi chhoota.')));
     }
 
     /* ---- problems + final */
@@ -2608,7 +2612,7 @@ const Lessons = (() => {
   function feedbackSheet() {
     sheet({ title: 'Kya galat tha?', build(b, close) {
       const ta = h('textarea', { rows: '3', maxlength: '300', placeholder: 'Ek line me likho, jaise: "Kaise socha me apna andaza mat likho"', 'aria-label': 'Kya galat tha', style: 'width:100%;background:var(--card);border:0;border-radius:14px;padding:12px;color:var(--fg);resize:none' });
-      b.append(h('p', {}, 'Ye line ek rule ban kar agle master answer ke prompt me jaayegi. Khali chhodo to bas 👎 darj hoga.'),
+      b.append(h('p', {}, 'Agle master answer ka rule. Khali = sirf 👎.'),
         h('div', { class: 'chips' }, HINTS.map(([l, t]) => h('button', { class: 'sbtn', on: { click: () => { ta.value = t; ta.focus(); } } }, l))), ta,
         h('div', { class: 'frow' },
           h('button', { class: 'btn ghost', style: 'flex:1', on: { click: close } }, 'Rehne do'),
@@ -2658,8 +2662,7 @@ const Lessons = (() => {
         addBtn.disabled = false;
         if (r && r.ok) { ta.value = ''; toast('Lesson jud gaya'); paint(r); } else toast((r && r.error) || 'Save nahi hua');
       } } }, 'Lesson jodo');
-      b.append(h('p', {}, 'Sirf Manual mode ka master answer inhe padhta hai. Auto aur Hybrid inhe nahi dekhte. Model ke weights nahi badalte: ye rules prompt me jaate hain aur jo tootte hain unka wazan badhta hai.'),
-        h('div', { class: 'ccard', style: 'display:flex;flex-direction:column;gap:8px' }, h('b', {}, 'Naya lesson khud likho'), ta, addBtn), wrap);
+      b.append(h('div', { class: 'ccard', style: 'display:flex;flex-direction:column;gap:8px' }, h('b', {}, 'Naya lesson khud likho'), ta, addBtn), wrap);
       wrap.append(h('p', { class: 'muted' }, 'Khul raha hai…'));
       call({ op: 'list' }).then(paint);
     } });
@@ -2830,7 +2833,7 @@ const Learn = (() => {
       const m = h('input', { type: 'text', placeholder: 'Matlab (optional)', 'aria-label': 'Meaning', maxlength: '160' });
       const add = () => { if (!w.value.trim()) return; if (!addWord(w.value, m.value || 'manually added', 'manual')) return toast('Ye shabd pehle se hai'); save(); w.value = ''; m.value = ''; draw(); Bus.emit('vocab:changed'); };
       const st = stats(7), list = h('div', { class: 'grp lvocab' }), count = h('p', { class: 'muted' });
-      b.append(h('p', { class: 'muted' }, 'Seekhe hue shabd dobara nahi samjhaye jaate.'),
+      b.append(
         st.total ? h('div', { class: 'lstat' }, h('b', {}, st.ok + '/' + st.total), ' check questions sahi (pichhle 7 din)') : null,
         q, count, list, h('label', { class: 'l' }, 'Khud jodo'), h('div', { class: 'frow' }, w, m), h('button', { class: 'btn pri', on: { click: add } }, 'Save word'));
       function draw() {
@@ -3171,7 +3174,10 @@ const Chat = (() => {
       return hit.node;
     }
     const node = msgEl(m, isLast);
-    if (!hit && animateNew) node.classList.add('enter');
+    if (!hit && animateNew) {
+      node.classList.add('enter');
+      node.addEventListener('animationend', (e) => { if (e.target === node) node.classList.remove('enter'); }, { once: true });
+    }
     if (sig !== null) msgCache.set(m, { sig, flags, node });
     return node;
   }
@@ -3187,8 +3193,9 @@ const Chat = (() => {
     const last = c && c.msgs[c.msgs.length - 1], typing = last && typedReplies.get(last);
     const near = switching || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 260 ||
       !!(typing && typing.follow && answerDestination() - priorTop < 260);
-    col.textContent = '';
     const has = !!(c && c.msgs.length);
+    /* Reused message nodes stay attached: detaching and re-adding a node restarts its CSS animations (a visible blink). */
+    if (!has || col.classList.contains('empty')) col.textContent = '';
     titleEl.className = has ? '' : 'wm'; titleEl.textContent = has ? (c.title || 'New chat') : 'ADARSH';
     if (!has) {
       const m = Modes.current();
@@ -3199,9 +3206,13 @@ const Chat = (() => {
         h('div', { class: 'starters' }, m.starters.map(st => h('button', { class: 'starter', on: { click: () => useStarter(st) } }, icon(st.ic || m.ic, 's'), h('span', {}, st.t))))));
     } else {
       col.className = 'col';
+      const want = [];
+      c.msgs.forEach((m, i) => want.push(cachedMsgEl(m, i === c.msgs.length - 1, !switching)));
+      if (busy && thinkEl) want.push(thinkEl);
+      want.forEach((node, i) => { if (col.children[i] !== node) col.insertBefore(node, col.children[i] || null); });
+      while (col.children.length > want.length) col.lastChild.remove();
       c.msgs.forEach((m, i) => {
-        const node = cachedMsgEl(m, i === c.msgs.length - 1, !switching);
-        col.append(node);
+        const node = want[i];
         const state = typedReplies.get(m);
         if (state && state.full === String((m.reply && m.reply.text) || '')) {
           state.follow = near && App.view === 'chat';
@@ -3209,7 +3220,7 @@ const Chat = (() => {
         }
       });
     }
-    if (busy && thinkEl) col.append(thinkEl);
+    if (busy && thinkEl && !has) col.append(thinkEl);
     if (App.view === 'chat') displayedChatId = nextChatId;
     /* Clearing the column clamps scrollTop to 0; put it back before any paint, so a re-render never
        flashes the top of the chat and glides down again. A freshly opened chat lands on its end directly. */
@@ -3276,7 +3287,10 @@ const Chat = (() => {
     const typed = typedReplies.get(m);
     const answerDone = !typed || typed.visible === typed.full;
     const wrap = h('div', { class: 'msg', 'data-id': m.id });
-    const ctx = { msg: m, redraw: () => { wrap.replaceWith(msgEl(m, isLast)); } };
+    const ctx = { msg: m, redraw: () => {
+      const n = msgEl(m, isLast); wrap.replaceWith(n);
+      const sg = msgSig(m); if (sg !== null) msgCache.set(m, { sig: sg, flags: (isLast ? 1 : 0) + '|' + (callsOn() ? 1 : 0), node: n });
+    } };
     const r = m.reply;
     const thought = Council.done(r);
     if (thought) wrap.append(thought);
@@ -3483,7 +3497,7 @@ const Chat = (() => {
       const note = h('p', { class: 'muted' }, kind === 'image'
         ? 'FLUX makes one 1024×1024 JPEG. NVIDIA API limits apply.'
         : 'Cosmos3 makes a 480p, 24 fps MP4. Agar aapke NVIDIA account par Cosmos3 band hai to backup Cosmos 1.0 ek 5 second 704p video banata hai. It may take several minutes; the request can be stopped.');
-      const disclosure = h('p', { class: 'muted' }, 'Prompt NVIDIA ko bheja jayega; private info mat likho. Stop app request ko locally cancel karta hai, lekin NVIDIA ke accepted generation ya billing ko rokne ki guarantee nahi hai.');
+      const disclosure = h('p', { class: 'muted' }, 'Prompt NVIDIA ko jayega · private info mat likho.');
       const go = h('button', { class: 'btn pri', style: 'width:100%', on: { click: () => {
         const text = prompt.value.trim();
         if (!text) { toast('Prompt likho.'); prompt.focus(); return; }
@@ -4127,12 +4141,6 @@ async function productivitySync() {
   catch (e) { return { ok: false, message: e && e.message ? e.message : 'Records refresh nahi hue.' }; }
 }
 
-function nativeOrBrowserNotice() {
-  if (hasNativeRecords()) {
-    return 'Android notifications can arrive even when this screen is closed. Force-stopping the app pauses them.';
-  }
-  return 'Browser fallback runs only while this tab is open. Keep this tab open for scheduled alerts.';
-}
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function localDateTimeValue(value) {
@@ -4218,7 +4226,7 @@ async function finishDelete(id, redraw) {
 function askDelete(record, redraw) {
   confirmSheet({
     title: 'Delete this record?',
-    text: 'This deletes the record and cancels its scheduled alert. Only your manual confirmation can do this; the AI cannot delete records.',
+    text: 'Record aur uska alert delete hoga.',
     label: 'Delete',
     danger: true,
     onYes: () => { finishDelete(record.id, redraw); }
@@ -4334,7 +4342,7 @@ function scheduleView(kind, st, redraw) {
     const ok = await finishMutation(kind + '.add', { text: value, at: time }, redraw, label + ' scheduled');
     if (ok) { text.value = ''; at.value = ''; }
   };
-  st.append(h('div', { class: 'pv-intro' }, h('b', {}, label + 's'), h('span', {}, 'Set schedules yourself; nothing changes mode or runs automatically.')), h('p', { class: 'pv-platform-note' }, nativeOrBrowserNotice()), h('div', { class: 'pv-form pv-form-card' }, field(label, text), field('When', at), actionButtons('Schedule ' + label.toLowerCase(), add)));
+  st.append(h('div', { class: 'pv-intro' }, h('b', {}, label + 's')), h('div', { class: 'pv-form pv-form-card' }, field(label, text), field('When', at), actionButtons('Schedule ' + label.toLowerCase(), add)));
   const list = h('div', { class: 'pv-list-wrap' });
   const render = (query) => {
     list.textContent = '';
@@ -4363,7 +4371,7 @@ function alarmsView(st, redraw) {
     const ok = await finishMutation('timer.start', { seconds: Math.round(mins * 60), text: value }, redraw, 'Timer started');
     if (ok) { seconds.value = ''; timerText.value = ''; }
   };
-  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'), h('small', {}, 'A timer is a manual alarm, not a work-project entry.'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds, 'Positive whole or decimal minutes, up to 1440.'), field('Label', timerText), actionButtons('Start timer', start)));
+  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds, 'Positive whole or decimal minutes, up to 1440.'), field('Label', timerText), actionButtons('Start timer', start)));
   const timerList = h('div', { class: 'pv-list-wrap' });
   const renderTimers = () => {
     timerList.textContent = '';
@@ -4445,7 +4453,7 @@ function workLog(record, redraw) {
     const text = h('textarea', { class: 'pv-textarea', placeholder: 'What happened?', 'aria-label': 'Activity text' });
     const progress = h('input', { class: 'pv-input', type: 'number', min: '0', max: '100', step: '1', placeholder: 'Optional', 'aria-label': 'Progress percent' });
     const outcome = h('textarea', { class: 'pv-textarea', placeholder: 'Result or next outcome', 'aria-label': 'Activity result' });
-    body.append(field('Date', date), field('Minutes', minutes, 'Positive, up to 1440.'), field('Activity', text), field('Progress % (optional)', progress, 'Khaali chhodo to progress wahi rahega.'), field('Result', outcome), actionButtons('Log activity', async () => {
+    body.append(field('Date', date), field('Minutes', minutes), field('Activity', text), field('Progress % (optional)', progress), field('Result', outcome), actionButtons('Log activity', async () => {
       const mins = positiveNumber(minutes.value, 1440);
       const pct = progressNumber(progress.value, true);
       if (mins == null || !Number.isInteger(mins)) return toast('Minutes must be whole, positive and at most 1440.');
@@ -4463,7 +4471,7 @@ function projectCard(record, redraw) {
   const entries = Array.isArray(record.entries) ? record.entries.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
   const total = Number(record.minutes) || entries.reduce((sum, entry) => sum + (Number(entry.minutes) || 0), 0);
   const pct = Math.max(0, Math.min(100, Number(record.progress) || 0));
-  const entryList = entries.length ? h('div', { class: 'pv-entries' }, entries.map(entry => h('div', { class: 'pv-entry' }, h('div', { class: 'pv-entry-head' }, h('b', {}, entry.date || 'Undated'), h('span', {}, (Number(entry.minutes) || 0) + ' min')), h('p', {}, entry.text || ''), entry.progress == null && !entry.outcome ? null : h('small', {}, (entry.progress == null ? '' : 'Progress ' + entry.progress + '%') + (entry.progress == null || !entry.outcome ? '' : ' · ') + (entry.outcome || ''))))) : h('p', { class: 'pv-muted' }, 'No activity logged yet. Use “Log activity” for deliberate project work.');
+  const entryList = entries.length ? h('div', { class: 'pv-entries' }, entries.map(entry => h('div', { class: 'pv-entry' }, h('div', { class: 'pv-entry-head' }, h('b', {}, entry.date || 'Undated'), h('span', {}, (Number(entry.minutes) || 0) + ' min')), h('p', {}, entry.text || ''), entry.progress == null && !entry.outcome ? null : h('small', {}, (entry.progress == null ? '' : 'Progress ' + entry.progress + '%') + (entry.progress == null || !entry.outcome ? '' : ' · ') + (entry.outcome || ''))))) : h('p', { class: 'pv-muted' }, 'Abhi koi activity nahi.');
   return h('article', { class: 'pv-project' }, h('div', { class: 'pv-project-head' }, h('div', { class: 'pv-project-title' }, h('b', {}, record.title || 'Untitled project'), record.category ? h('span', { class: 'pv-chip' }, record.category) : null), h('div', { class: 'pv-record-actions' }, h('button', { class: 'pv-icon-btn', type: 'button', 'aria-label': 'Edit project', on: { click: () => workEdit(record, redraw) } }, icon('edit', 's')), h('button', { class: 'pv-icon-btn is-danger', type: 'button', 'aria-label': 'Delete project', on: { click: () => askDelete(record, redraw) } }, icon('trash', 's')))), record.goal ? h('p', { class: 'pv-project-goal' }, record.goal) : null, h('div', { class: 'pv-progress-line' }, h('div', { class: 'pv-progress-bar' }, h('i', { style: 'width:' + pct + '%' })), h('span', {}, pct + '%')), h('div', { class: 'pv-project-stats' }, h('span', {}, 'Total minutes ', h('b', {}, String(total))), h('span', {}, 'Entries ', h('b', {}, String(entries.length)))), record.outcome ? h('div', { class: 'pv-outcome' }, h('b', {}, 'Outcome'), h('span', {}, record.outcome)) : null, h('details', { class: 'pv-entry-details' }, h('summary', {}, 'Activity log', h('span', {}, entries.length ? String(entries.length) : 'empty')), entryList), h('button', { class: 'btn ghost pv-log-btn', type: 'button', on: { click: () => workLog(record, redraw) } }, icon('plus', 's'), 'Log activity'));
 }
 function workView(st, redraw) {
@@ -4477,7 +4485,7 @@ function workView(st, redraw) {
     const ok = await finishMutation('work.add', { title: name, category: category.value.trim(), goal: goal.value.trim() }, redraw, 'Project added');
     if (ok) { title.value = ''; category.value = ''; goal.value = ''; }
   };
-  st.append(h('div', { class: 'pv-intro' }, h('b', {}, 'Work projects'), h('span', {}, 'For large, explicit projects only. Completing a task never creates a project entry automatically.')), h('div', { class: 'pv-form pv-form-card' }, field('Project title', title), field('Category', category), field('Goal', goal), actionButtons('Add project', add)));
+  st.append(h('div', { class: 'pv-intro' }, h('b', {}, 'Work projects')), h('div', { class: 'pv-form pv-form-card' }, field('Project title', title), field('Category', category), field('Goal', goal), actionButtons('Add project', add)));
   const list = h('div', { class: 'pv-list-wrap' });
   const render = (query) => {
     list.textContent = '';
@@ -4756,10 +4764,8 @@ const Mission = (() => {
     }
     st.append(h('div', { class: 'sech' }, 'Goals', h('button', { on: { click: () => goalSheet() } }, '+ Goal')));
     if (goals().length) goals().forEach(g => st.append(goalCard(g, redraw)));
-    else st.append(h('p', { class: 'muted' }, 'Goal = kya haasil karna hai, kab tak. Deadline se din baaki ginte hain.'));
     st.append(h('div', { class: 'sech' }, 'Projects · build → learn → upgrade', h('button', { on: { click: () => projectSheet() } }, '+ Project')));
     if (projects().length) projects().forEach(p => st.append(projectCard(p, redraw)));
-    else st.append(h('p', { class: 'muted' }, 'Project banao, usse seekho, phir upgrade karo. Har version ka built / learned / next yahan rahega, aur raat ki briefing har project par baat karegi.'));
   }
 
   /* ---------- Today card ---------- */
@@ -4854,9 +4860,9 @@ const Briefing = (() => {
   function privacySheet(then) {
     sheet({ title: 'Raat ki briefing · privacy', build(b, close) {
       b.append(h('div', { class: 'bp-consent' },
-        h('p', {}, 'Briefing ke liye ek chhota summary Groq (Standard mode ka AI) ko jayega:'),
+        h('p', {}, 'Groq ko jayega:'),
         h('ul', {}, ['Goals (deadline, progress) aur projects (built / learned / next)', 'Aaj ke concepts, naye shabd, check score aur galat sawaal', 'Aaj ke done / open tasks, work minutes, kal ke fixed time'].map(t => h('li', {}, t))),
-        h('p', { class: 'muted' }, 'Chats ka text nahi jata. Briefing 0–3 memory suggestions de sakti hai; sir “Yaad rakho” dabayenge tabhi phone ki Memory mein save hogi. Din mein “yaad rakho…” bolne par seedha save hoga.')),
+        h('p', { class: 'muted' }, 'Chats ka text nahi jata.')),
         h('div', { class: 'frow' },
           h('button', { class: 'btn ghost', style: 'flex:1', on: { click: () => { if (S.settings.briefingConsent) { S.settings.briefingConsent = false; save(); toast('Consent hata diya. Agli briefing par phir poochega.'); } close(); if (then) then(false); } } }, S.settings.briefingConsent ? 'Consent hatao' : 'Abhi nahi'),
           h('button', { class: 'btn pri', style: 'flex:1', on: { click: () => { S.settings.briefingConsent = true; save(); close(); if (then) then(true); } } }, S.settings.briefingConsent ? 'Theek hai' : 'Theek hai, chalao')));
@@ -5068,7 +5074,7 @@ const Usage = (() => {
     const B = window.ADARSH_BACKEND;
     const r = await (B && B.usage ? B.usage() : Backend.send({ usage: true }, {}));
     const d = Array.isArray(r) ? r[0] : r;
-    if (!d || d.type !== 'usage' || !d.usage || typeof d.usage !== 'object') throw new Error('Is backend se usage nahi aata (demo mode ya purana backend).');
+    if (!d || d.type !== 'usage' || !d.usage || typeof d.usage !== 'object') throw new Error('Usage abhi nahi mila.');
     last = d.usage;
     return last;
   }
@@ -5089,7 +5095,6 @@ const Usage = (() => {
     };
     group('Jawab kitna pakka', LEVELS, level, v => { S.settings.truthLevel = v; }, LEVEL_NOTE);
     group('Fact-check (Standard)', CHECKS, check, v => { S.settings.factCheck = v; }, CHECK_NOTE);
-    wrap.append(h('p', { class: 'muted us-note' }, 'Council modes (Physics, Math, Business, Coding, Verified) mein apna audit + revise pehle se chalta hai; wahan sirf ye niyam prompt mein jodte hain. Koi AI 100% sach nahi hota: zaroori cheez source se bhi dekho.'));
     return wrap;
   }
   function truthSheet(onChange) {
@@ -5410,7 +5415,7 @@ const News = (() => {
         detailItem = Object.assign({}, it, d);
         const kids = [];
         if (d.why) kids.push(h('p', { class: 'nw-why' }, h('b', {}, 'Reviewer: '), d.why));
-        if (d.state_media && d.verified === 'state-only') kids.push(h('p', { class: 'muted' }, 'Sirf sarkari media ne ye kaha hai. Isko daava samjho, confirmed khabar nahi.'));
+        if (d.state_media && d.verified === 'state-only') kids.push(h('p', { class: 'muted' }, 'Sirf sarkari media ka daava.'));
         if (d.sources.length) {
           kids.push(h('div', { class: 'nw-sh' }, 'SOURCES'));
           d.sources.forEach((s) => { const u = safeExternalUrl(s.url); kids.push(h('div', { class: 'nw-s' }, u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, s.title || s.publisher || u) : h('span', {}, s.title || s.publisher), s.publisher && s.title ? h('small', {}, ' ' + s.publisher) : null, s.state_media ? h('span', { class: 'pill warn' }, 'SARKARI') : null)); });
@@ -5450,11 +5455,12 @@ const News = (() => {
     const paintModes = () => modes.replaceChildren(...[['feed', 'Feed'], ['patterns', 'Patterns']].map(([v, l]) => h('button', { class: 'nw-mode' + (V.mode === v ? ' on' : ''), role: 'tab', 'aria-selected': String(V.mode === v), on: { click: () => { V.mode = v; paintModes(); paint(); if (v === 'patterns') loadPatterns(false); else refresh(); } } }, l)));
     const paintChips = () => chips.replaceChildren(...FILTERS.map(([v, l]) => h('button', { class: 'nw-chip' + (V.filter === v ? ' on' : ''), role: 'tab', 'aria-selected': String(V.filter === v), on: { click: () => { V.filter = v; paintChips(); refresh(); } } }, l)));
     const paint = () => {
+      V.lastPaintFilter = V.filter;
       if (V.mode === 'patterns') {
         const p = V.patterns;
         list.replaceChildren(...(p ? p.patterns.map(x => patternCard(x, paint)) : []));
         if (p && p.generated_at) list.prepend(h('p', { class: 'muted nw-pattern-meta' }, 'Generated ' + ago(p.generated_at) + (p.cached ? ' · cache' : '')));
-        if (p && !p.patterns.length) list.append(h('p', { class: 'muted nw-empty' }, V.patternBusy ? 'Patterns nikaal raha hoon…' : 'Abhi 2 regions ko jodne wala pattern nahi mila.'));
+        if (p && !p.patterns.length) list.append(h('p', { class: 'muted nw-empty' }, V.patternBusy ? 'Patterns nikaal raha hoon…' : 'Abhi koi pattern nahi.'));
         if (!p && V.patternBusy) list.append(h('p', { class: 'muted nw-empty' }, 'Patterns nikaal raha hoon…'));
         more.hidden = true; chips.hidden = true; patternRefresh.hidden = false; patternRefresh.disabled = V.patternBusy;
         strip.replaceChildren();
@@ -5474,8 +5480,8 @@ const News = (() => {
       V.patternBusy = false;
       if (r && r.ok !== false) { V.patterns = { generated_at: str(r.generated_at, 40), cached: !!r.cached, reason: str(r.reason, 80), patterns: normPatterns(r.patterns) }; }
       else { note.hidden = false; note.textContent = (r && r.error) || 'Patterns nahi aaye.'; }
-      if (r && r.reason === 'throttled') { note.hidden = false; note.textContent = 'Pattern refresh 30 minute mein ek baar. Purana cache dikha raha hoon.'; }
-      if (r && r.reason === 'budget-stopped') { note.hidden = false; note.textContent = 'News AI ka aaj ka budget ruk gaya hai; purana cache dikha raha hoon.'; }
+      if (r && r.reason === 'throttled') { note.hidden = false; note.textContent = '30 min mein ek baar · purana cache.'; }
+      if (r && r.reason === 'budget-stopped') { note.hidden = false; note.textContent = 'Aaj ka budget khatam · purana cache.'; }
       if (r && r.reason === 'generation-failed') { note.hidden = false; note.textContent = 'Naye patterns nahi ban paaye; purana cache dikha raha hoon.'; }
       // Background generation may take longer than one poll. Check every 15 s, at most four times;
       // this uses cache reads only and stops once the fresh result arrives or the screen is left.
@@ -5487,7 +5493,7 @@ const News = (() => {
             V.patternRepoll = setTimeout(() => { V.patternRepoll = 0; if (V.mode === 'patterns') loadPatterns(false); else V.patternPollCount = 0; }, 15000);
           }
         } else {
-          note.hidden = false; note.textContent = 'Pattern refresh me der ho rahi hai; purana cache dikha raha hoon. Refresh patterns dabakar baad mein dobara try karein.';
+          note.hidden = false; note.textContent = 'Pattern late hai · purana cache.';
           V.patternPollCount = 0;
         }
       } else {
@@ -5501,7 +5507,9 @@ const News = (() => {
       if (V.mode === 'patterns') return loadPatterns(false);
       if (V.busy) return;
       V.busy = true; note.hidden = true;
-      if (!append) { V.items = []; paint(); }
+      /* keep the current cards on screen (dimmed) while the new list loads, so a refresh or a filter tap never blanks the screen */
+      const prevSig = append ? '' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      if (!append) { list.classList.add('nw-loading'); if (!V.items.length) paint(); }
       const before = append && V.items.length ? V.items[V.items.length - 1].created_at : undefined;
       const r = await call('list', { filter: V.filter, limit: 20, before });
       V.busy = false;
@@ -5514,12 +5522,15 @@ const News = (() => {
         if (!append && V.filter === 'all') { V.items = loadCache(); V.offline = V.items.length > 0; }
         note.hidden = false; note.textContent = (r && r.error) || 'News nahi aayi.'; if (V.offline) note.textContent += ' Purani list dikha raha hoon.';
       }
-      paint();
+      list.classList.remove('nw-loading');
+      const nextSig = append ? '-' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      if (nextSig !== prevSig || V.lastPaintFilter !== V.filter) paint();
+      else more.hidden = !V.more;
     };
     more.addEventListener('click', () => refresh(true));
     if (!configured()) {
       st.append(h('div', { class: 'card nw-setup' }, h('div', { class: 'k' }, 'NEWS'),
-        h('p', {}, 'News dekhne ke liye phone ko ADARSH Controller se pair karein aur News setup wahan complete karein.')));
+        h('p', {}, 'Controller se pair karein.')));
       return;
     }
     paintModes();
@@ -5611,10 +5622,19 @@ const App = (() => {
     if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t); else r.removeAttribute('data-theme');
     r.setAttribute('data-font', S.settings.font);
   }
+  /* The glide-in plays once per navigation; redraws of an open screen (a toggle, a refresh) never replay it. */
+  let navTimer = 0;
+  function navIn(el) {
+    if (!el) return;
+    $$('.view.nav-in').forEach(v => v.classList.remove('nav-in'));
+    void el.offsetWidth; el.classList.add('nav-in');
+    clearTimeout(navTimer); navTimer = setTimeout(() => el.classList.remove('nav-in'), 700);
+  }
   function show(name) {
     const prev = view; view = name;
     if (prev !== name) document.documentElement.setAttribute('data-nav', name === 'chat' ? 'back' : 'fwd');
     $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
+    if (prev !== name) navIn($('#v-' + name));
     if (name === 'settings' && BackgroundVoice.active()) BackgroundVoice.stop('Settings opened. Restart background voice after changes.');
     drawer(false); if (name !== 'chat') build(name); else Chat.renderThread();
     drawerList();
@@ -5886,7 +5906,7 @@ const App = (() => {
       const state = controllerState();
       status.textContent = state.linked
         ? 'Paired · revision ' + (state.revision || 0) + (state.config_cached ? ' · cached config ready' : '')
-        : 'Not paired. PWA > Devices & changes > Pair a device se code lo.';
+        : 'Not paired.';
       b.append(status, code, h('div', { class: 'frow' }, pairButton, syncButton));
     } });
   }
@@ -5896,7 +5916,7 @@ const App = (() => {
       Backend.send({ architecture: true, mode: Modes.current().id, access: Productivity.access() }, { onProgress: () => {} }).then(r => {
         output.replaceChildren(); const d = Array.isArray(r) ? r[0] : r;
         if (!d || !d.reference) { output.append(h('p', {}, (d && d.text) || 'Is backend mein reference available nahi hai.')); return; }
-        output.append(h('p', {}, 'Code read-only reference. Koi write, deploy ya arbitrary file access nahi.'), h('p', { class: 'muted' }, 'Selected mode: ' + Modes.current().name));
+        output.append(h('p', {}, 'Read-only.'), h('p', { class: 'muted' }, 'Selected mode: ' + Modes.current().name));
         (d.reference.modules || []).forEach(m => output.append(h('div', { class: 'item' }, h('span', { class: 't' }, h('b', {}, m.path), h('small', {}, m.purpose)))));
         output.append(h('details', {}, h('summary', {}, 'Model plans / voice / boundaries'), h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px' }, JSON.stringify(d.reference, null, 2))));
       }).catch(e => output.replaceChildren(h('p', {}, 'Reference nahi khula: ' + e.message)));
@@ -5968,13 +5988,9 @@ const App = (() => {
         on: { change: () => { S.settings.liveModel = livePick.value; save(); liveHelp.textContent = liveModelHelp(); } } },
         (typeof LIVE_MODELS !== 'undefined' ? LIVE_MODELS : []).map(([v, l]) => { const o = h('option', { value: v }, l); if ((S.settings.liveModel || 'auto') === v) o.selected = true; return o; }));
       const liveModelHelp = () => {
-        const routing = (S.settings.liveModel || 'auto') === 'auto'
-          ? 'Auto: Gemini 3.8 Live conversation; reasoning, translate aur transcription specialist models zaroorat par khud select honge.'
-          : 'Gemini 3.8 Live normal conversation ke liye; specialist models aur spoken-audio output zaroorat par automatically handle honge.';
-        return liveNative ? routing + ' Google Search Built-in web search setting se control hota hai; sources yahin clickable milenge.'
-          : routing + ' Browser preview mein UI-only; Live audio Android app mein chalta hai.';
+        return liveNative ? '' : 'Browser preview · audio sirf Android app mein.';
       };
-      const liveHelp = h('p', { class: 'muted' }, liveModelHelp());
+      const liveHelp = h('p', { class: 'muted', hidden: !liveModelHelp() }, liveModelHelp());
       const liveOut = h('p', { class: 'muted' }, liveNative ? '' : 'Sirf Android app mein');
       const liveTest = h('button', { class: 'btn ghost', on: { click: () => {
         if (!liveNative) { liveOut.textContent = 'Adarsh Live sirf Android app mein chalta hai.'; return; }
@@ -6123,7 +6139,7 @@ const App = (() => {
         if (lists.chats) lists.chats = lists.chats.filter(c => typeof c.id === 'string' && c.id.length <= 200 && (c.messages === undefined || Array.isArray(c.messages)));
         const legacy = { tasks: 'task', reminders: 'reminder', alarms: 'alarm', timers: 'timer', notes: 'note', work: 'work' };
         const records = Array.isArray(d.records) ? d.records : Object.entries(legacy).flatMap(([key, kind]) => (Array.isArray(d[key]) ? d[key].slice(0, 2000) : []).filter(isObj).map(r => ({ ...r, kind, at: r.at || r.due || 0, created: r.created || r.ts || Date.now() })));
-        confirmSheet({ title: 'Import this backup?', text: 'Chats, memory aur missions replace honge. Records merge honge. PIN aur keys wahi rahenge.', label: 'Import', onYes: () => {
+        confirmSheet({ title: 'Import this backup?', text: 'Chats aur memory replace honge.', label: 'Import', onYes: () => {
           try {
             const r = Productivity.importRecords(records); if (!r.ok) return toast(r.message || r.error || 'Records import fail hua; purana data preserve hai.');
             ['chats', 'memories', 'missions'].forEach(k => { if (Array.isArray(lists[k])) S[k] = lists[k]; });
@@ -7180,7 +7196,7 @@ const Actions = (() => {
     const sensitive = (d.steps || []).filter(s => ['message.draft', 'call.dial'].includes(s.action));
     if (!sensitive.length) return;
     sheet({ title: 'Confirm karo, Sir', build(b, close) {
-      b.append(h('p', { class: 'muted' }, 'Composer/dialer khulega; final Send/Call aap dabayenge.'));
+      b.append(h('p', { class: 'muted' }, 'Final Send/Call aap dabayenge.'));
       sensitive.forEach(s => b.append(h('div', { class: 'kvr' }, h('b', {}, LABEL[s.action][0]), h('span', {}, s.detail || s.pending))));
       b.append(h('div', { class: 'card-btns' }, h('button', { class: 'btn ghost', on: { click: () => { close(); cancel(d, c.redraw); } } }, 'Nahi'), h('button', { class: 'btn pri', on: { click: () => { close(); execute(d, true, c.redraw); } } }, 'Haan, karo')));
     } });
@@ -7214,7 +7230,6 @@ const Actions = (() => {
       if (!i) { b.append(h('p', {}, 'Alerts sirf app khula rehne par.')); return; }
       b.append(h('p', {}, 'Notifications: ' + (i.notify ? 'On' : 'Off')), h('p', {}, 'Exact alarms: ' + (i.exact ? 'Allowed' : 'Not allowed — Android alert late kar sakta hai.')));
       if (!i.notify) b.append(h('button', { class: 'btn pri', on: { click: () => { N().setNotify(true); close(); toast('Android permission mein Allow karo.'); } } }, 'Allow notifications'));
-      b.append(h('p', { class: 'muted' }, 'App band ho to notifications Android par chalte hain. Force stop/battery restrictions delivery rok sakti hain.'));
     } });
   }
   function notesSheet() { App.show('notes'); }
@@ -7577,7 +7592,7 @@ const MobileUpdates = (() => {
         b.append(h('button', { class: 'btn ghost', disabled: running, on: { click: () => check(true) } }, 'Check for updates'));
         if (state.state === 'available') b.append(h('button', { class: 'btn pri', on: { click: () => { BackgroundVoice.stop(); Voice.close(); TTS.stop(); call('updateDownload'); } } }, 'Update now'));
         if (['ready', 'permission_required'].includes(state.state)) b.append(h('button', { class: 'btn pri', on: { click: () => { BackgroundVoice.stop(); call('updateInstall'); } } }, 'Install update'));
-        b.append(h('p', { class: 'muted' }, 'Verified builds only · hash aur signature checked'), h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Later'));
+        b.append(h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Later'));
       };
       redraw = draw; draw();
       const observer = new MutationObserver(() => { if (!b.isConnected) { observer.disconnect(); if (redraw === draw) redraw = null; } });
@@ -7709,14 +7724,11 @@ const BackgroundVoice = (() => {
     const close = sheet({ title: 'Background live voice', tall: true, build(b) {
       const draw = () => {
         b.textContent = '';
-        b.append(h('p', {}, 'App ke bahar live · notification mein Stop'), h('p', { role: 'status', 'aria-live': 'polite' }, String(state.message || state.state || 'Stopped')),
+        b.append(h('p', { role: 'status', 'aria-live': 'polite' }, String(state.message || state.state || 'Stopped')),
           h('p', {}, 'Session mode: ' + (state.mode || Modes.current().name)));
         if (active()) b.append(h('button', { class: 'btn pri', on: { click: () => { close(); handedOff = false; call('backgroundVoiceStop'); sync(); setTimeout(() => Voice.open({ listen: true }), 500); } } }, 'App mein baat jaari rakho'),
           h('button', { class: 'btn ghost', on: { click: () => stop() } }, 'Stop background voice'));
-        b.append(h('p', { class: 'muted' }, 'Back/Home par apne aap · max 30 min · Auto source'),
-          h('p', { class: 'muted' }, 'Notes, tasks aur memory attach nahi hote.'),
-          h('p', { class: 'muted' }, 'Recognition online ho sakta hai · recording save nahi hoti.'),
-          h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Close controls'));
+        b.append(h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Close controls'));
       };
       redraw = draw; draw();
       const observer = new MutationObserver(() => { if (!b.isConnected) { observer.disconnect(); if (redraw === draw) redraw = null; } });

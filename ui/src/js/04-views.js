@@ -32,10 +32,19 @@ const App = (() => {
     if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t); else r.removeAttribute('data-theme');
     r.setAttribute('data-font', S.settings.font);
   }
+  /* The glide-in plays once per navigation; redraws of an open screen (a toggle, a refresh) never replay it. */
+  let navTimer = 0;
+  function navIn(el) {
+    if (!el) return;
+    $$('.view.nav-in').forEach(v => v.classList.remove('nav-in'));
+    void el.offsetWidth; el.classList.add('nav-in');
+    clearTimeout(navTimer); navTimer = setTimeout(() => el.classList.remove('nav-in'), 700);
+  }
   function show(name) {
     const prev = view; view = name;
     if (prev !== name) document.documentElement.setAttribute('data-nav', name === 'chat' ? 'back' : 'fwd');
     $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
+    if (prev !== name) navIn($('#v-' + name));
     if (name === 'settings' && BackgroundVoice.active()) BackgroundVoice.stop('Settings opened. Restart background voice after changes.');
     drawer(false); if (name !== 'chat') build(name); else Chat.renderThread();
     drawerList();
@@ -307,7 +316,7 @@ const App = (() => {
       const state = controllerState();
       status.textContent = state.linked
         ? 'Paired · revision ' + (state.revision || 0) + (state.config_cached ? ' · cached config ready' : '')
-        : 'Not paired. PWA > Devices & changes > Pair a device se code lo.';
+        : 'Not paired.';
       b.append(status, code, h('div', { class: 'frow' }, pairButton, syncButton));
     } });
   }
@@ -317,7 +326,7 @@ const App = (() => {
       Backend.send({ architecture: true, mode: Modes.current().id, access: Productivity.access() }, { onProgress: () => {} }).then(r => {
         output.replaceChildren(); const d = Array.isArray(r) ? r[0] : r;
         if (!d || !d.reference) { output.append(h('p', {}, (d && d.text) || 'Is backend mein reference available nahi hai.')); return; }
-        output.append(h('p', {}, 'Code read-only reference. Koi write, deploy ya arbitrary file access nahi.'), h('p', { class: 'muted' }, 'Selected mode: ' + Modes.current().name));
+        output.append(h('p', {}, 'Read-only.'), h('p', { class: 'muted' }, 'Selected mode: ' + Modes.current().name));
         (d.reference.modules || []).forEach(m => output.append(h('div', { class: 'item' }, h('span', { class: 't' }, h('b', {}, m.path), h('small', {}, m.purpose)))));
         output.append(h('details', {}, h('summary', {}, 'Model plans / voice / boundaries'), h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px' }, JSON.stringify(d.reference, null, 2))));
       }).catch(e => output.replaceChildren(h('p', {}, 'Reference nahi khula: ' + e.message)));
@@ -389,13 +398,9 @@ const App = (() => {
         on: { change: () => { S.settings.liveModel = livePick.value; save(); liveHelp.textContent = liveModelHelp(); } } },
         (typeof LIVE_MODELS !== 'undefined' ? LIVE_MODELS : []).map(([v, l]) => { const o = h('option', { value: v }, l); if ((S.settings.liveModel || 'auto') === v) o.selected = true; return o; }));
       const liveModelHelp = () => {
-        const routing = (S.settings.liveModel || 'auto') === 'auto'
-          ? 'Auto: Gemini 3.8 Live conversation; reasoning, translate aur transcription specialist models zaroorat par khud select honge.'
-          : 'Gemini 3.8 Live normal conversation ke liye; specialist models aur spoken-audio output zaroorat par automatically handle honge.';
-        return liveNative ? routing + ' Google Search Built-in web search setting se control hota hai; sources yahin clickable milenge.'
-          : routing + ' Browser preview mein UI-only; Live audio Android app mein chalta hai.';
+        return liveNative ? '' : 'Browser preview · audio sirf Android app mein.';
       };
-      const liveHelp = h('p', { class: 'muted' }, liveModelHelp());
+      const liveHelp = h('p', { class: 'muted', hidden: !liveModelHelp() }, liveModelHelp());
       const liveOut = h('p', { class: 'muted' }, liveNative ? '' : 'Sirf Android app mein');
       const liveTest = h('button', { class: 'btn ghost', on: { click: () => {
         if (!liveNative) { liveOut.textContent = 'Adarsh Live sirf Android app mein chalta hai.'; return; }
@@ -544,7 +549,7 @@ const App = (() => {
         if (lists.chats) lists.chats = lists.chats.filter(c => typeof c.id === 'string' && c.id.length <= 200 && (c.messages === undefined || Array.isArray(c.messages)));
         const legacy = { tasks: 'task', reminders: 'reminder', alarms: 'alarm', timers: 'timer', notes: 'note', work: 'work' };
         const records = Array.isArray(d.records) ? d.records : Object.entries(legacy).flatMap(([key, kind]) => (Array.isArray(d[key]) ? d[key].slice(0, 2000) : []).filter(isObj).map(r => ({ ...r, kind, at: r.at || r.due || 0, created: r.created || r.ts || Date.now() })));
-        confirmSheet({ title: 'Import this backup?', text: 'Chats, memory aur missions replace honge. Records merge honge. PIN aur keys wahi rahenge.', label: 'Import', onYes: () => {
+        confirmSheet({ title: 'Import this backup?', text: 'Chats aur memory replace honge.', label: 'Import', onYes: () => {
           try {
             const r = Productivity.importRecords(records); if (!r.ok) return toast(r.message || r.error || 'Records import fail hua; purana data preserve hai.');
             ['chats', 'memories', 'missions'].forEach(k => { if (Array.isArray(lists[k])) S[k] = lists[k]; });

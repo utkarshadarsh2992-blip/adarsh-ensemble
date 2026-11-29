@@ -108,8 +108,7 @@ export default function Devices({
         </div>
         {!state?.devices.length ? (
           <Empty title="No paired devices yet">
-            Owner login ke baad pairing code banao. ADARSH Settings → Controller
-            mein code enter karke link karo.
+            ADARSH Settings → Controller mein code daalo.
           </Empty>
         ) : (
           state.devices.map((d) => (
@@ -130,18 +129,14 @@ export default function Devices({
                   {d.applied_revision ?? "Waiting / bundled"}
                 </code>
                 <p className="help">
-                  Last sent revision: {d.config_revision}. Applied state app ke
-                  next successful sync par acknowledge hoti hai.
+                  Sent rev {d.config_revision}
                 </p>
                 {!d.revoked_at &&
                   d.config_revision != null &&
                   (d.applied_revision ?? 0) < d.config_revision && (
                     <p className="warning" role="status">
                       Phone abhi rev {d.applied_revision ?? "bundled"} chala
-                      raha hai, rev {d.config_revision} apply nahi hua. App
-                      sync ho chuka hai to phone ne ye config reject kiya —
-                      latest APK update karke Settings → Controller → Sync
-                      karo.
+                      raha hai, rev {d.config_revision} apply nahi hua. APK update karke Sync karo.
                     </p>
                   )}
               </div>
@@ -172,14 +167,9 @@ export default function Devices({
             {state ? `REV ${state.revision}` : "NO LIVE REVISION"}
           </span>
         </div>
-        <p className="help">
-          Rollback nayi config revision banata hai. Chats, usage, phone data aur
-          News rows kabhi rollback/delete nahi hoti.
-        </p>
         {!state?.history.length ? (
           <Empty title="History login ke baad available hogi">
-            Har saved configuration ke saath revision aur change reason record
-            hoga.
+            Abhi koi history nahi.
           </Empty>
         ) : (
           state.history.map((h) => (
@@ -206,13 +196,6 @@ export default function Devices({
           ))
         )}
       </Card>
-      <div className="notice">
-        <Link2 size={18} />
-        <span>
-          Pairing aur config sirf ADARSH ke next supported app update mein
-          available honge. Is task mein APK build nahi hua hai.
-        </span>
-      </div>
       {pairOpen && (
         <Dialog
           title="Pair ADARSH app"
@@ -225,8 +208,7 @@ export default function Devices({
           {!pair ? (
             <>
               <p className="muted">
-                One-time code 10 minutes tak valid hai. API keys ya News
-                APP_SECRET yahan use mat karo.
+                Code 10 min valid.
               </p>
               <label className="field">
                 Device name
@@ -269,8 +251,7 @@ export default function Devices({
               </button>
               <p className="help">
                 Expires: {new Date(pair.expires_at).toLocaleTimeString()}.
-                ADARSH Settings → Controller mein enter karo. Ye device API
-                token nahi hai aur browser mein persist nahi hota.
+                
               </p>
               <button
                 className="text-btn"
@@ -299,14 +280,11 @@ export default function Devices({
           <p>
             {revoke ? (
               <>
-                {revoke.name} next sync par controller access kho dega. Existing
-                usage history aur local app data preserve rahenge.
+                {revoke.name} ka access hat jayega.
               </>
             ) : (
               <>
-                Revision {rollback} ko nayi revision ke roop mein restore karna
-                hai? App next successful sync/start par config apply karega;
-                existing data unchanged rahega.
+                Revision {rollback} restore karein?
               </>
             )}
           </p>

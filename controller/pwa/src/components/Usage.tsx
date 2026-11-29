@@ -39,13 +39,6 @@ export default function Usage({
         </h1>
         <p>App counters. Clear estimates. Zero prompt history.</p>
       </div>
-      <div className="notice">
-        <Info size={17} />
-        <span>
-          Report app se sync hone par hi dikhega. Doosre apps/account usage
-          ismein nahi aata. Available tokens official provider balance nahi hai.
-        </span>
-      </div>
       <div className="toolbar">
         <select
           aria-label="Provider usage filter"
@@ -78,8 +71,7 @@ export default function Usage({
       {!a.reports.length ? (
         <Card>
           <Empty title="Abhi usage report nahi aayi">
-            ADARSH app pair karo. Existing local history delete nahi hogi; next
-            sync par available aggregate days yahan dikhengi.
+            ADARSH app pair karo.
           </Empty>
         </Card>
       ) : (
@@ -187,15 +179,12 @@ export default function Usage({
           </div>
         </div>
         <p className="help">
-          Blank = unknown. Ye controller estimates hain, runtime provider quota
-          ya account balance ko change nahi karte. Reported devices combined
-          hain.
+          Blank = unknown.
         </p>
         {PROVIDERS.map((p) => (
           <div className="setting-row" key={p}>
             <div>
               <h3>{NAMES[p]}</h3>
-              <p>Observed tokens aur requests ke against estimate</p>
             </div>
             {(["daily_tokens", "daily_requests"] as const).map((field) => (
               <label className="field" key={field}>
