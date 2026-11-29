@@ -4374,7 +4374,7 @@ function alarmsView(st, redraw) {
     const ok = await finishMutation('timer.start', { seconds: Math.round(mins * 60), text: value }, redraw, 'Timer started');
     if (ok) { seconds.value = ''; timerText.value = ''; }
   };
-  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds, 'Positive whole or decimal minutes, up to 1440.'), field('Label', timerText), actionButtons('Start timer', start)));
+  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds), field('Label', timerText), actionButtons('Start timer', start)));
   const timerList = h('div', { class: 'pv-list-wrap' });
   const renderTimers = () => {
     timerList.textContent = '';

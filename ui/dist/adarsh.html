@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-KcSr+vx8b8DW6PJXOc3x6uUM8dcc6P/5/gTxMDyUJlY='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-rMDj5OuSonDYKVJjnGYFc7GhPbWb1ZvexxKbfSQu5Ak='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -4371,7 +4371,7 @@ function alarmsView(st, redraw) {
     const ok = await finishMutation('timer.start', { seconds: Math.round(mins * 60), text: value }, redraw, 'Timer started');
     if (ok) { seconds.value = ''; timerText.value = ''; }
   };
-  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds, 'Positive whole or decimal minutes, up to 1440.'), field('Label', timerText), actionButtons('Start timer', start)));
+  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds), field('Label', timerText), actionButtons('Start timer', start)));
   const timerList = h('div', { class: 'pv-list-wrap' });
   const renderTimers = () => {
     timerList.textContent = '';
