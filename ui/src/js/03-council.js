@@ -65,7 +65,7 @@ const Council = (() => {
     const lines = h('div', { class: 'tl' });
     const chv = h('button', { class: 'chv', 'aria-label': 'Lines dikhao/chhupao', on: { click: (e) => { e.stopPropagation(); el.classList.toggle('open'); lines.scrollTop = lines.scrollHeight; } } }, icon('chev', 'chev'));
     const lab = h('span', { class: 'lab' }, label);
-    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots tri', 'aria-hidden': 'true' }, h('span', { class: 'tri-s' }, h('i'), h('i'), h('i'), h('b', { class: 'e1' }), h('b', { class: 'e2' }), h('b', { class: 'e3' }))) : null, lab, h('span', { style: 'flex:1' }), chv);
+    const head = h('div', { class: 'th' }, running ? thinkOrb() : null, lab, h('span', { style: 'flex:1' }), chv);
     const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': 'Poora detail page kholo',
       on: { click: onOpen, keydown: (e) => { if (e.key === 'Enter') onOpen(); } } }, head, lines);
     return { el, lines, lab };
@@ -345,3 +345,62 @@ const Council = (() => {
 
   return { live, done, open, close, put, get, KEEP };
 })();
+
+/* Thinking orb: a small rotating sphere of dots that keeps scattering and re-forming ("solving").
+   One shared RAF loop drives every orb; detached canvases are dropped after a short grace period. */
+const ORB = { set: new Set(), raf: 0, pts: null };
+function orbPoints() {
+  if (ORB.pts) return ORB.pts;
+  const n = 20, g = Math.PI * (3 - Math.sqrt(5)), pts = [];
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i / (n - 1)) * 2, r = Math.sqrt(1 - y * y), a = g * i;
+    pts.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r, ph: Math.random() * 6.283, sp: 0.6 + Math.random() * 0.9,
+      dx: Math.random() * 2 - 1, dy: Math.random() * 2 - 1, dz: Math.random() * 2 - 1, sz: 0.75 + Math.random() * 0.6 });
+  }
+  return (ORB.pts = pts);
+}
+function orbDraw(c, t) {
+  const ctx = c.getContext('2d'); if (!ctx) return;
+  const W = c.width, H = c.height, k = W / 22;
+  if (!c._col || (t - (c._colT || 0)) > 1000) { c._col = getComputedStyle(c).color || '#fff'; c._colT = t; }
+  ctx.clearRect(0, 0, W, H); ctx.fillStyle = c._col;
+  const s = t / 1000, ay = s * 1.15, ax = 0.45 + Math.sin(s * 0.7) * 0.35;
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const cyc = (s % 2.8) / 2.8, burst = Math.pow(Math.max(0, Math.sin(cyc * Math.PI)), 3);
+  const pts = orbPoints().map((p) => {
+    const j = 0.08 * Math.sin(s * 3 * p.sp + p.ph), sc = 0.42 * burst + j;
+    let x = p.x + p.dx * sc, y = p.y + p.dy * sc, z = p.z + p.dz * sc;
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy, y1 = y * cx - z1 * sx, z2 = y * sx + z1 * cx;
+    return { x: x1, y: y1, z: z2, sz: p.sz };
+  }).sort((a, b) => a.z - b.z);
+  const R = 7.2 * k, ox = W / 2, oy = H / 2;
+  for (const p of pts) {
+    const d = (p.z + 1.4) / 2.8;
+    ctx.globalAlpha = Math.min(1, Math.max(0.18, 0.25 + d * 0.85));
+    ctx.beginPath(); ctx.arc(ox + p.x * R, oy + p.y * R, Math.max(0.5, (0.55 + d * 1.35) * p.sz * k), 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function orbLoop(t) {
+  ORB.raf = 0;
+  for (const c of ORB.set) {
+    if (c.isConnected) { c._gone = 0; orbDraw(c, t); }
+    else if (!c._gone) c._gone = t;
+    else if (t - c._gone > 1500) ORB.set.delete(c);
+  }
+  if (ORB.set.size) ORB.raf = requestAnimationFrame(orbLoop);
+}
+function thinkOrb() {
+  const c = document.createElement('canvas');
+  c.className = 'think-orb'; c.setAttribute('aria-hidden', 'true');
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  c.width = c.height = Math.round(22 * dpr);
+  let ok = false; try { ok = !!(window.CanvasRenderingContext2D && /\[native code\]/.test(String(c.getContext)) && typeof HTMLCanvasElement !== 'undefined' && !navigator.userAgent.includes('jsdom')); } catch (e) { ok = false; }
+  if (!ok) return c;
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still) { requestAnimationFrame(() => orbDraw(c, 900)); return c; }
+  ORB.set.add(c);
+  if (!ORB.raf) ORB.raf = requestAnimationFrame(orbLoop);
+  return c;
+}
+

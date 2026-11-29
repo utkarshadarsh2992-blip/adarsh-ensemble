@@ -816,15 +816,5 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 @media (prefers-reduced-motion:reduce){.view.nav-in,.view.nav-in>*,.sheet,.voice,.msg.enter,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
 
 /* Thinking indicator: three nodes in a tilted 3D triangle, rotating, with edges that light up in turn (connecting) */
-.dots.tri{display:inline-block;width:26px;height:24px;perspective:90px;flex:none}
-.tri-s{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;animation:triSpin 3.2s linear infinite}
-.dots.tri i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:triNode 1.5s ease-in-out infinite}
-.dots.tri i:nth-child(1){left:50%;top:14%}.dots.tri i:nth-child(2){left:16%;top:84%;animation-delay:.5s}.dots.tri i:nth-child(3){left:84%;top:84%;animation-delay:1s}
-.tri-s b{position:absolute;height:1.5px;background:linear-gradient(90deg,transparent,var(--accent),transparent);transform-origin:0 50%;opacity:.15;animation:triEdge 1.5s ease-in-out infinite}
-.tri-s .e1{left:50%;top:14%;width:44%;transform:rotate(116deg)}
-.tri-s .e2{left:16%;top:84%;width:68%;transform:rotate(0deg);animation-delay:.5s}
-.tri-s .e3{left:84%;top:84%;width:44%;transform:rotate(-116deg) ;animation-delay:1s}
-@keyframes triSpin{from{transform:rotateX(52deg) rotateZ(0)}to{transform:rotateX(52deg) rotateZ(360deg)}}
-@keyframes triNode{0%,100%{transform:scale(.7);opacity:.55}50%{transform:scale(1.25);opacity:1}}
-@keyframes triEdge{0%,100%{opacity:.12}50%{opacity:1}}
-@media (prefers-reduced-motion:reduce){.tri-s{animation:none;transform:rotateX(52deg)}}
+
+.think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}

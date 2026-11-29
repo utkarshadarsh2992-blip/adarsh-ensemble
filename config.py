@@ -283,7 +283,7 @@ STANDARD_CHAIN_LABELS = ("gpt-oss-120b",)
 # Controller quality.standardOtherProviders: Standard may use the non-Groq models of utility:quick, in owner order.
 STANDARD_OTHER_PROVIDERS = False
 # Controller quality.standardNoFallback: only the Standard primary is called (no chain), full time budget.
-STANDARD_NO_FALLBACK = False
+STANDARD_NO_FALLBACK = True  # always: Standard never falls back to another model
 # Without that switch a non-Groq Standard model that stays silent this long hands over to the next chain model.
 STANDARD_OTHER_ATTEMPT_S = float(os.getenv("STANDARD_OTHER_ATTEMPT_S", "301"))
 # fact auditor: a DIFFERENT model family from the judge (Gemini) so they do not share blind spots. Its input is only the

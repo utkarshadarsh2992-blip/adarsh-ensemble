@@ -207,7 +207,7 @@ test("Standard model picker keeps Groq-only Standard chain and valid quick route
   if (!r.ok) return;
   assert.deepEqual(r.config.routes["utility:quick"], ["gpt-oss-20b", "gem", "or", "gpt-oss-120b"]);
   assert.equal(routeError("utility:quick", r.config.routes["utility:quick"], r.config), null);
-  assert.deepEqual(standardChain(r.config, bundled), ["gpt-oss-20b", "gpt-oss-120b"]);
+  assert.deepEqual(standardChain(r.config, bundled), ["gpt-oss-20b"]);
   assert.equal(setStandardPrimary(config, "gem", bundled).ok, false);
   assert.equal(setStandardPrimary(config, "llama-x", bundled).ok, false);
 });
@@ -224,7 +224,7 @@ test("Standard other-provider toggle allows non-Groq primary and full chain", as
   assert.ok(on.ok);
   if (!on.ok) return;
   assert.equal(on.config.quality.standardOtherProviders, true);
-  assert.deepEqual(standardChain(on.config, bundled), ["gpt-oss-120b", "gem", "or"]);
+  assert.deepEqual(standardChain(on.config, bundled), ["gpt-oss-120b"]);
   const p = setStandardPrimary(on.config, "or", bundled);
   assert.ok(p.ok);
   if (!p.ok) return;

@@ -293,8 +293,9 @@ function quickBase(config: Config, bundled: Record<string, string[]>) {
 export function standardOtherOn(config: Config): boolean {
   return config.quality.standardOtherProviders === true;
 }
-export function standardNoFallbackOn(config: Config): boolean {
-  return config.quality.standardNoFallback === true && standardOtherOn(config);
+/** Standard never falls back to another model (always primary only). */
+export function standardNoFallbackOn(_config: Config): boolean {
+  return true;
 }
 export function setStandardNoFallback(config: Config, on: boolean): Config {
   const quality = { ...config.quality };
@@ -309,14 +310,12 @@ export function standardChain(
 ): string[] {
   const explicit = Object.hasOwn(config.routes, STANDARD_ROUTE);
   if (standardOtherOn(config) && explicit) {
-    const all = quickBase(config, bundled);
-    return standardNoFallbackOn(config) ? all.slice(0, 1) : all;
+    return quickBase(config, bundled).slice(0, 1);
   }
   const groq = (label: string) =>
     config.models.find((m) => m.label === label)?.provider === "groq";
-  const labels = quickBase(config, bundled).filter(groq);
-  // Without an explicit override the app uses only the first bundled Groq entry.
-  return explicit ? labels : labels.slice(0, 1);
+  // Standard calls only its primary Groq model; there is no fallback model.
+  return quickBase(config, bundled).filter(groq).slice(0, 1);
 }
 /** Turn "Standard may use other providers" on/off. On pins the current utility:quick chain as an override. */
 export function setStandardOtherProviders(

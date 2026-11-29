@@ -246,22 +246,18 @@ def test_replaced_then_deleted_model_is_not_union_restored(tmp_path):
     assert config.PLAN_PROBLEMS == [] and mode_plans.PLAN_PROBLEMS == []
 
 
-def test_standard_agent_uses_only_the_configured_groq_chain_without_model_calls(monkeypatch):
+def test_standard_agent_never_falls_back_to_another_model(monkeypatch):
     config.STANDARD_CHAIN_LABELS = ("groq-primary", "groq-backup")
     calls = []
-
     async def fake_one(messages, *, model_label, **kwargs):
         calls.append(model_label)
         if model_label == "groq-primary":
             raise standard_agent.StandardError("failed")
         return {"used": model_label}
-
     monkeypatch.setattr(standard_agent, "_answer_one", fake_one)
-    result = asyncio.run(standard_agent.answer([]))
-    assert result["used"] == "groq-backup"
-    assert calls == ["groq-primary", "groq-backup"]
-
-
+    with pytest.raises(standard_agent.StandardError, match="fallback band"):
+        asyncio.run(standard_agent.answer([]))
+    assert calls == ["groq-primary"]
 def _apply(doc):
     import tempfile
 
@@ -292,7 +288,6 @@ def test_standard_other_providers_flag_uses_whole_owner_ordered_quick_chain():
     assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-20b", "gpt-oss-120b") and config.STANDARD_OTHER_PROVIDERS is False
     _apply(document(routes=routes, quality={"standardOtherProviders": True}))
     assert config.STANDARD_OTHER_PROVIDERS is True
-    assert config.STANDARD_CHAIN_LABELS[0] == "gemini-3.1-flash-lite"
-    assert "gpt-oss-20b" in config.STANDARD_CHAIN_LABELS
+    assert config.STANDARD_CHAIN_LABELS == ("gemini-3.1-flash-lite",)  # primary only, never a fallback
     with pytest.raises(controller.ControllerConfigError):
         controller.validate_document(document(quality={"standardOtherProviders": "yes"}))

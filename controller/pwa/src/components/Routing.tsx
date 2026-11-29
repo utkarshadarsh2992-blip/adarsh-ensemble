@@ -5,8 +5,6 @@ import {
   setStandardOtherProviders,
   setStandardPrimary,
   standardOtherOn,
-  standardNoFallbackOn,
-  setStandardNoFallback,
   standardChain,
   STANDARD_ROUTE,
   type Config,
@@ -99,11 +97,6 @@ export default function Routing({ config, onChange, editable }: Props) {
       onChange(result.config);
     } else setStandardIssue(result.error);
   }
-  const noFb = standardNoFallbackOn(config);
-  function toggleNoFb(on: boolean) {
-    if (!editable) return;
-    onChange(setStandardNoFallback(config, on));
-  }
   function pickStandard(label: string) {
     if (!editable || !label) return;
     const result = setStandardPrimary(config, label, BUNDLED);
@@ -161,7 +154,7 @@ export default function Routing({ config, onChange, editable }: Props) {
             <b>Doosre providers par jaane do</b>
             <small>
               OpenRouter, Gemini, NVIDIA, Cloudflare ·{" "}
-              {otherOn ? "ON — poori chain use hogi" : "OFF — sirf Groq"}
+              {otherOn ? "ON — kisi bhi provider ka model" : "OFF — sirf Groq"}
               {!editable ? " · sync/login ke baad edit hoga" : ""}
             </small>
           </span>
@@ -175,27 +168,6 @@ export default function Routing({ config, onChange, editable }: Props) {
             onChange={(e) => toggleOther(e.target.checked)}
           />
         </label>
-        {otherOn && (
-          <label className="settings-check-row std-other-row">
-            <span>
-              <b>Fallback band karo (sirf primary)</b>
-              <small>
-                {noFb
-                  ? "ON — sirf primary model chalega, poora time milega (slow model jaise Kimi ke liye)"
-                  : "OFF — primary fail ho to agla model try hoga (har model 301s tak)"}
-              </small>
-            </span>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-checked={noFb}
-              aria-label="Fallback band karo"
-              disabled={!editable}
-              checked={noFb}
-              onChange={(e) => toggleNoFb(e.target.checked)}
-            />
-          </label>
-        )}
         <label className="field">
           {otherOn ? "Primary model" : "Primary Groq model"}
           <select
@@ -212,9 +184,9 @@ export default function Routing({ config, onChange, editable }: Props) {
           </select>
         </label>
         <div className="row">
-          <span className="badge">Standard chain</span>
+          <span className="badge">Standard model</span>
           <span className="mono std-chain">
-            {stdChain.length ? stdChain.join(" → ") : "Koi enabled model nahi"}
+            {stdChain[0] ?? "Koi enabled model nahi"} · fallback nahi
           </span>
         </div>
         {groqModels.length === 0 && (

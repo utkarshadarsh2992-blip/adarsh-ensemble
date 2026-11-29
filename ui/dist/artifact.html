@@ -822,18 +822,8 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 @media (prefers-reduced-motion:reduce){.view.nav-in,.view.nav-in>*,.sheet,.voice,.msg.enter,.toast{animation-duration:.01s!important;animation-delay:0s!important}}
 
 /* Thinking indicator: three nodes in a tilted 3D triangle, rotating, with edges that light up in turn (connecting) */
-.dots.tri{display:inline-block;width:26px;height:24px;perspective:90px;flex:none}
-.tri-s{position:relative;display:block;width:100%;height:100%;transform-style:preserve-3d;animation:triSpin 3.2s linear infinite}
-.dots.tri i{position:absolute;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);animation:triNode 1.5s ease-in-out infinite}
-.dots.tri i:nth-child(1){left:50%;top:14%}.dots.tri i:nth-child(2){left:16%;top:84%;animation-delay:.5s}.dots.tri i:nth-child(3){left:84%;top:84%;animation-delay:1s}
-.tri-s b{position:absolute;height:1.5px;background:linear-gradient(90deg,transparent,var(--accent),transparent);transform-origin:0 50%;opacity:.15;animation:triEdge 1.5s ease-in-out infinite}
-.tri-s .e1{left:50%;top:14%;width:44%;transform:rotate(116deg)}
-.tri-s .e2{left:16%;top:84%;width:68%;transform:rotate(0deg);animation-delay:.5s}
-.tri-s .e3{left:84%;top:84%;width:44%;transform:rotate(-116deg) ;animation-delay:1s}
-@keyframes triSpin{from{transform:rotateX(52deg) rotateZ(0)}to{transform:rotateX(52deg) rotateZ(360deg)}}
-@keyframes triNode{0%,100%{transform:scale(.7);opacity:.55}50%{transform:scale(1.25);opacity:1}}
-@keyframes triEdge{0%,100%{opacity:.12}50%{opacity:1}}
-@media (prefers-reduced-motion:reduce){.tri-s{animation:none;transform:rotateX(52deg)}}
+
+.think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
 
 /* ProductivityViews only: every selector is prefixed with pv- to keep this sheet isolated. */
 .pv-intro{display:flex;flex-direction:column;gap:3px;padding:4px 2px 0}.pv-intro b{font:500 22px/1.2 var(--serif)}.pv-intro span{color:var(--muted);font-size:14px}.pv-section{display:flex;flex-direction:column;gap:12px}.pv-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 2px 0}.pv-section-head b{font:500 18px var(--serif)}.pv-section-head small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.pv-form{display:flex;flex-direction:column;gap:11px}.pv-form-card{background:var(--card);border-radius:var(--r-l);padding:16px}.pv-field{display:flex;flex-direction:column;gap:5px;min-width:0}.pv-label{font:500 10.5px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.pv-hint{color:var(--muted);font-size:12px;line-height:1.35}.pv-input,.pv-textarea{width:100%;border:1px solid var(--line);outline:0;background:var(--paper);border-radius:12px;padding:11px 13px;min-height:44px}.pv-input:focus,.pv-textarea:focus{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 18%,transparent)}.pv-textarea{min-height:88px;resize:vertical;line-height:1.45}.pv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px}.pv-actions .btn{flex:1;min-width:132px}.pv-platform-note{margin:0;padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--fg2);font-size:13px;line-height:1.45}.pv-search-row{display:flex;gap:8px;align-items:center;margin-top:2px}.pv-search{flex:1;background:var(--card);border:0;min-height:46px}.pv-list-wrap{display:flex;flex-direction:column;gap:8px}.pv-record{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:11px 10px 11px 14px;min-width:0}.pv-record.is-complete{opacity:.72}.pv-record-main{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.pv-record-title{display:flex;align-items:center;gap:8px;min-width:0}.pv-record-title svg{color:var(--accent)}.pv-record-title b{font-weight:500;overflow-wrap:anywhere}.pv-record-main small{color:var(--muted);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}.pv-record-meta{display:flex;align-items:center;gap:8px;flex:none}.pv-record-actions{display:flex;align-items:center;gap:1px;flex:none}.pv-icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}.pv-icon-btn:active{background:var(--card2);color:var(--fg)}.pv-icon-btn.is-danger:active{color:var(--bad)}.pv-check{width:28px;height:28px;border:2px solid var(--muted);border-radius:50%;display:grid;place-items:center;color:#fff;flex:none}.pv-check[aria-checked="true"]{background:var(--good);border-color:var(--good)}.pv-check svg{width:15px;height:15px;stroke-width:3}.pv-status{font:500 10.5px/1.1 var(--mono);letter-spacing:.02em;color:var(--muted);white-space:nowrap}.pv-status.is-fired{color:var(--warn)}.pv-status.is-done{color:var(--good)}.pv-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:var(--muted);padding:34px 18px;background:var(--card);border-radius:20px}.pv-empty svg{color:var(--accent);margin-bottom:3px}.pv-empty b{font-weight:500;color:var(--fg)}.pv-empty span{font-size:13.5px;line-height:1.4;max-width:34ch}.pv-empty small{font-size:12px;line-height:1.4;max-width:35ch}.pv-timers{border-top:1px solid var(--line);padding-top:16px}.pv-note{background:var(--card);border-radius:18px;padding:15px 16px 10px}.pv-note p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.pv-note-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:var(--muted)}.pv-note-foot small{font-size:11.5px}.pv-chip{font:500 10.5px var(--mono);color:var(--muted);background:var(--card2);padding:4px 7px;border-radius:999px;white-space:nowrap}.pv-project{background:var(--card);border-radius:20px;padding:16px}.pv-project-head{display:flex;align-items:flex-start;gap:10px}.pv-project-title{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0}.pv-project-title b{font:500 19px/1.25 var(--serif);overflow-wrap:anywhere}.pv-project-goal{margin:12px 0 0;line-height:1.45;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}.pv-progress-line{display:flex;align-items:center;gap:9px;margin-top:13px}.pv-progress-bar{height:6px;flex:1;background:var(--card2);border-radius:6px;overflow:hidden}.pv-progress-bar i{display:block;height:100%;background:var(--accent);border-radius:inherit}.pv-progress-line>span{font:500 11px var(--mono);color:var(--muted);width:35px;text-align:right}.pv-project-stats{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:12.5px}.pv-project-stats b{color:var(--fg);font-weight:500}.pv-outcome{display:flex;flex-direction:column;gap:3px;margin-top:13px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--good) 9%,transparent);font-size:13px;line-height:1.4}.pv-outcome b{font:500 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--good)}.pv-outcome span{white-space:pre-wrap;overflow-wrap:anywhere}.pv-entry-details{margin-top:13px;border-top:1px solid var(--line)}.pv-entry-details>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 4px;color:var(--fg2);font-size:13.5px}.pv-entry-details>summary span{font:500 11px var(--mono);color:var(--muted)}.pv-entries{display:flex;flex-direction:column;gap:7px;margin-top:7px}.pv-entry{padding:10px 11px;background:var(--card2);border-radius:12px}.pv-entry-head{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font:500 11px var(--mono)}.pv-entry-head span{white-space:nowrap}.pv-entry p{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}.pv-entry small{display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}.pv-muted{color:var(--muted);font-size:13px;line-height:1.4}.pv-log-btn{width:100%;margin-top:13px}.pv-log-btn svg{width:17px;height:17px}@media (max-width:360px){.pv-record-meta{gap:3px}.pv-status{display:none}.pv-form-card{padding:14px}.pv-project{padding:14px}}
@@ -2318,7 +2308,7 @@ const Council = (() => {
     const lines = h('div', { class: 'tl' });
     const chv = h('button', { class: 'chv', 'aria-label': 'Lines dikhao/chhupao', on: { click: (e) => { e.stopPropagation(); el.classList.toggle('open'); lines.scrollTop = lines.scrollHeight; } } }, icon('chev', 'chev'));
     const lab = h('span', { class: 'lab' }, label);
-    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots tri', 'aria-hidden': 'true' }, h('span', { class: 'tri-s' }, h('i'), h('i'), h('i'), h('b', { class: 'e1' }), h('b', { class: 'e2' }), h('b', { class: 'e3' }))) : null, lab, h('span', { style: 'flex:1' }), chv);
+    const head = h('div', { class: 'th' }, running ? thinkOrb() : null, lab, h('span', { style: 'flex:1' }), chv);
     const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': 'Poora detail page kholo',
       on: { click: onOpen, keydown: (e) => { if (e.key === 'Enter') onOpen(); } } }, head, lines);
     return { el, lines, lab };
@@ -2598,6 +2588,65 @@ const Council = (() => {
 
   return { live, done, open, close, put, get, KEEP };
 })();
+
+/* Thinking orb: a small rotating sphere of dots that keeps scattering and re-forming ("solving").
+   One shared RAF loop drives every orb; detached canvases are dropped after a short grace period. */
+const ORB = { set: new Set(), raf: 0, pts: null };
+function orbPoints() {
+  if (ORB.pts) return ORB.pts;
+  const n = 20, g = Math.PI * (3 - Math.sqrt(5)), pts = [];
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i / (n - 1)) * 2, r = Math.sqrt(1 - y * y), a = g * i;
+    pts.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r, ph: Math.random() * 6.283, sp: 0.6 + Math.random() * 0.9,
+      dx: Math.random() * 2 - 1, dy: Math.random() * 2 - 1, dz: Math.random() * 2 - 1, sz: 0.75 + Math.random() * 0.6 });
+  }
+  return (ORB.pts = pts);
+}
+function orbDraw(c, t) {
+  const ctx = c.getContext('2d'); if (!ctx) return;
+  const W = c.width, H = c.height, k = W / 22;
+  if (!c._col || (t - (c._colT || 0)) > 1000) { c._col = getComputedStyle(c).color || '#fff'; c._colT = t; }
+  ctx.clearRect(0, 0, W, H); ctx.fillStyle = c._col;
+  const s = t / 1000, ay = s * 1.15, ax = 0.45 + Math.sin(s * 0.7) * 0.35;
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const cyc = (s % 2.8) / 2.8, burst = Math.pow(Math.max(0, Math.sin(cyc * Math.PI)), 3);
+  const pts = orbPoints().map((p) => {
+    const j = 0.08 * Math.sin(s * 3 * p.sp + p.ph), sc = 0.42 * burst + j;
+    let x = p.x + p.dx * sc, y = p.y + p.dy * sc, z = p.z + p.dz * sc;
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy, y1 = y * cx - z1 * sx, z2 = y * sx + z1 * cx;
+    return { x: x1, y: y1, z: z2, sz: p.sz };
+  }).sort((a, b) => a.z - b.z);
+  const R = 7.2 * k, ox = W / 2, oy = H / 2;
+  for (const p of pts) {
+    const d = (p.z + 1.4) / 2.8;
+    ctx.globalAlpha = Math.min(1, Math.max(0.18, 0.25 + d * 0.85));
+    ctx.beginPath(); ctx.arc(ox + p.x * R, oy + p.y * R, Math.max(0.5, (0.55 + d * 1.35) * p.sz * k), 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function orbLoop(t) {
+  ORB.raf = 0;
+  for (const c of ORB.set) {
+    if (c.isConnected) { c._gone = 0; orbDraw(c, t); }
+    else if (!c._gone) c._gone = t;
+    else if (t - c._gone > 1500) ORB.set.delete(c);
+  }
+  if (ORB.set.size) ORB.raf = requestAnimationFrame(orbLoop);
+}
+function thinkOrb() {
+  const c = document.createElement('canvas');
+  c.className = 'think-orb'; c.setAttribute('aria-hidden', 'true');
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  c.width = c.height = Math.round(22 * dpr);
+  let ok = false; try { ok = !!(window.CanvasRenderingContext2D && /\[native code\]/.test(String(c.getContext)) && typeof HTMLCanvasElement !== 'undefined' && !navigator.userAgent.includes('jsdom')); } catch (e) { ok = false; }
+  if (!ok) return c;
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still) { requestAnimationFrame(() => orbDraw(c, 900)); return c; }
+  ORB.set.add(c);
+  if (!ORB.raf) ORB.raf = requestAnimationFrame(orbLoop);
+  return c;
+}
+
 
 /* Lessons: the one-line "kya galat tha" after a thumbs-down on a MANUAL master answer, and the list of rules.
    No model is called here. The rules are stored on the device (or the server) and put into the next master prompt. */

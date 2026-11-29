@@ -88,7 +88,9 @@ def _standard_chain_labels() -> tuple[str, ...]:
     labels = getattr(config, "STANDARD_CHAIN_LABELS", (MODEL_LABEL,)) or (MODEL_LABEL,)
     labels = (labels,) if isinstance(labels, str) else tuple(labels)
     disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
-    return tuple(label for label in labels if config.base_label(str(label)) not in disabled) or labels
+    enabled = tuple(label for label in labels if config.base_label(str(label)) not in disabled) or labels
+    # Standard never falls back to another model: only the primary answers, with the full time budget.
+    return enabled[:1]
 
 
 def _base_spec(label: str | None = None) -> config.ModelSpec:
@@ -394,10 +396,9 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
                 ctx = "\n".join(f"- {h['title']} ({h['url']}): {h['text'][:600]}" for h in found)
                 msgs[user_i]["content"] = str(msgs[user_i].get("content") or "") + "\n\n[Wikipedia context]\n" + ctx
         try:
-            solo = bool(getattr(config, "STANDARD_NO_FALLBACK", False)) or len(_standard_chain_labels()) <= 1
             text = await llm.chat(client, replace(base, fallbacks=()), msgs, temperature=temperature,
                                   max_tokens=max_tokens, budget=max(5.0, budget - (time.monotonic() - t0)),
-                                  timeout=None if solo else float(getattr(config, "STANDARD_OTHER_ATTEMPT_S", 301.0)))
+                                  timeout=None)
         except llm.LLMError as exc:
             raise StandardError(f"{base.label} ({base.provider}) se jawab nahi aaya: {str(exc)[:200]}") from exc
     text = clean(text)
@@ -408,7 +409,7 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
             "evidence": evidence, "secs": round(time.monotonic() - t0, 1)}
 async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, max_tokens: int = 1500,
                  effort: str = "low", temperature: float = 0.6, budget: float | None = None) -> dict:
-    """Try the configured Standard chain in order; every member is validated as Groq-only."""
+    """Answer with the Standard primary model only (no model fallback)."""
     turn_messages = [dict(m) for m in messages]
     user_text = "\n".join(str(m.get("content") or "") for m in turn_messages if m.get("role") == "user")
     supplied_sources = await source_research.fetch_supplied_news_sources(user_text, limit=3) if tools else []
@@ -429,8 +430,7 @@ async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, 
                                      supplied_sources=supplied_sources)
         except StandardError as exc:
             failures.append(f"{label}: {str(exc)[:220]}")
-    lead = ("Standard chain ke kisi model se jawab nahi aaya. " if getattr(config, "STANDARD_OTHER_PROVIDERS", False)
-            else "Standard mode sirf Groq use karta hai. ")
+    lead = "Standard model se jawab nahi aaya (fallback band hai). "
     raise StandardError(lead + "; ".join(failures)[:700])
 
 
