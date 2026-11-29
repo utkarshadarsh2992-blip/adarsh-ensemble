@@ -504,7 +504,7 @@ const Voice = (() => {
     /* Keep the toggle visible in web preview too; only Android has the native Live socket. */
     const nativeLive = Live.native();
     glBtn = h('button', {
-      class: 'chipbtn gl', 'aria-pressed': String(S.settings.adarshLive === true),
+      class: 'chipbtn gl v-gl', type: 'button', 'aria-pressed': String(S.settings.adarshLive === true),
       'aria-label': nativeLive ? 'Google Live toggle' : 'Google Live toggle, Android app only',
       'aria-disabled': String(!nativeLive), 'data-preview-only': String(!nativeLive),
       title: nativeLive ? 'Google Gemini Live voice' : 'Available in the Android app; browser preview is UI only',
@@ -512,7 +512,7 @@ const Voice = (() => {
         if (!Live.native()) { toast('Adarsh Live Android app mein chalta hai; web preview mein sirf UI.'); return; }
         setGoogleLive(S.settings.adarshLive !== true);
       } }
-    }, 'Google Live');
+    }, icon('sparkle', 's'), 'Google Live');
     cameraBtn = h('button', {
       class: 'chipbtn camera-toggle', type: 'button', 'aria-pressed': 'false', 'aria-disabled': 'true',
       'aria-label': 'Turn camera on', disabled: true, title: 'Start Gemini Live to use the camera',
@@ -527,12 +527,13 @@ const Voice = (() => {
     sourceBox = h('div', { class: 'live-sources' }, sourceBtn, sourceList);
     showLiveSources([]);
     tagEl = h('span', { class: 'tag' }, tagText());
-    const endBtn = h('button', { class: 'v-end', type: 'button', 'aria-label': 'End call', on: { click: () => { vibe(); close(); } } }, icon('x', 's'), 'End call');
-    el.append(h('div', { class: 'v-top pad' }, tagEl, ibtn('x', 'Close voice mode', close)),
+    /* The top X is the single End call control; the dock holds Talk + the Google Live switch. */
+    const endBtn = h('button', { class: 'ib v-end', type: 'button', 'aria-label': 'End call', title: 'End call', on: { click: () => { vibe(); close(); } } }, icon('x'));
+    el.append(h('div', { class: 'v-top pad' }, tagEl, endBtn),
       h('div', { class: 'v-mid' }, orb, stateEl, cap),
-      h('div', { class: 'v-foot pad' }, h('div', { class: 'v-btns' }, hf, sp, glBtn, cameraBtn), cameraStatus, sourceBox,
+      h('div', { class: 'v-foot pad' }, h('div', { class: 'v-btns' }, hf, sp, cameraBtn), cameraStatus, sourceBox,
         h('div', { class: 'v-type' }, inp, h('button', { class: 'circ send', 'aria-label': 'Send', on: { click: typed } }, icon('send'))),
-        h('div', { class: 'v-dock' }, micBtn, endBtn)));
+        h('div', { class: 'v-dock' }, micBtn, glBtn)));
     refreshCameraControls();
   }
   const tagText = () => ((S.settings.adarshLive || wakeLive) && Live.native() ? 'ADARSH LIVE' : 'VOICE') + ' · ' + S.settings.lang + (TTS.ok() ? '' : ' · no speech output');
@@ -659,7 +660,7 @@ const Voice = (() => {
   function toggle() {
     if (liveOn) {
       if (el.dataset.state === 'speaking') { stopCamera(); liveConnected = false; Live.stop(); liveOn = false; refreshCameraControls(); setState('idle'); return; }   // interrupt, stay open
-      toast('Live chal raha hai — bas boliye. Band karne ke liye End call dabaiye.'); return;   // only End call ends the session
+      toast('Live chal raha hai — bas boliye. Band karne ke liye upar X (End call) dabaiye.'); return;   // only End call (top X) ends the session
     }
     const s = el.dataset.state;
     if (s === 'listening') return STT.stop();

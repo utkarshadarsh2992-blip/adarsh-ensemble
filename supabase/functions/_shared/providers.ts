@@ -35,6 +35,20 @@ export async function hasAvailableProviderKey(
   return (await availableKeys(store, provider, now)).length > 0;
 }
 
+/** Groq rejected the request as larger than the key's token window (HTTP 413). */
+export class GroqTooLargeError extends Error {
+  constructor() {
+    super("Groq request too large (413)");
+    this.name = "GroqTooLargeError";
+  }
+}
+export class GroqHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Groq request failed (${status})`);
+    this.name = "GroqHttpError";
+  }
+}
+
 export async function groq(
   store: Store,
   fetcher: FetchLike,
@@ -92,8 +106,24 @@ export async function groq(
         transientThisCall.add(identity);
         continue;
       }
+      if (response.status === 413) {
+        // Request bigger than the per-minute token window: the key is fine,
+        // the caller must shrink the batch.
+        throw new GroqTooLargeError();
+      }
       if (response.status === 429 || response.status === 402) {
-        await blockNewsKey(store, "groq", key, "daily", now);
+        let detail = "";
+        try {
+          detail = await response.text();
+        } catch {
+          detail = "";
+        }
+        const retryAfter = Number(response.headers.get("retry-after") || "");
+        const perMinute = response.status === 429 &&
+          (/per minute|\(TPM\)|\(RPM\)/i.test(detail) ||
+            (Number.isFinite(retryAfter) && retryAfter > 0 && retryAfter <= 120));
+        await blockNewsKey(store, "groq", key, perMinute ? "cooldown" : "daily", now);
+        if (perMinute) transientThisCall.add(identity);
         continue;
       }
       if (response.status === 401 || response.status === 403) {
@@ -106,7 +136,7 @@ export async function groq(
         continue;
       }
       if (!response.ok) {
-        throw new Error(`Groq request failed (${response.status})`);
+        throw new GroqHttpError(response.status);
       }
       let payload: any;
       try {

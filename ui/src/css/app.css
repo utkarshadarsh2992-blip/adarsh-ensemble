@@ -605,12 +605,11 @@ button.item:active{background:var(--card2)}
 .voice .v-type .circ.send{background:#22D3EE;color:#03141A;border-radius:14px;box-shadow:0 0 22px rgba(34,211,238,.25)}
 /* one control row: talk (primary) and end call (danger), equal width, always in the same place */
 .v-dock{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.v-mic,.v-end{display:flex;align-items:center;justify-content:center;gap:8px;height:52px;border-radius:16px;font:700 14px/1 var(--sans);letter-spacing:.02em;
+.v-mic,.voice .v-dock .v-gl{display:flex;align-items:center;justify-content:center;gap:8px;height:52px;border-radius:16px;font:700 14px/1 var(--sans);letter-spacing:.02em;
   transition:transform .15s ease,box-shadow .2s ease,background .2s ease,opacity .2s ease}
 .v-mic{background:linear-gradient(135deg,#22D3EE,#3B82F6);color:#03141A;box-shadow:0 8px 26px rgba(34,211,238,.22)}
 .v-mic[aria-disabled="true"]{background:rgba(34,211,238,.1);color:#67E8F9;box-shadow:inset 0 0 0 1px rgba(34,211,238,.4)}
-.v-end{background:linear-gradient(135deg,#EF4444,#B91C1C);color:#fff;box-shadow:0 8px 26px rgba(239,68,68,.25)}
-.v-mic:active,.v-end:active{transform:scale(.97)}
+.v-mic:active,.voice .v-dock .v-gl:active{transform:scale(.97)}
 .voice[data-state="listening"] .v-mic{box-shadow:0 0 0 3px rgba(34,211,238,.25),0 8px 30px rgba(34,211,238,.35)}
 .live-sources{display:flex;flex-direction:column;align-items:center;gap:7px}
 .live-sources[hidden],.live-source-list[hidden]{display:none}
@@ -779,3 +778,17 @@ pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5
 .voice.wake-mini .v-cap{flex:1;min-width:0;max-width:none;min-height:0;max-height:100px;text-align:left;font-size:13px;gap:4px}
 .voice.wake-mini .v-foot{display:none}
 @media(max-height:430px){.voice.wake-mini{height:132px}.voice.wake-mini .v-cap{max-height:62px}.voice.wake-mini .v-state{flex-basis:78px;font-size:12px}}
+
+/* Dock Google Live switch: blue neon outline when off, lit gradient when on. Top X = End call. */
+.voice .v-dock .v-gl{position:relative;width:auto;padding:0 14px;background:rgba(6,18,34,.72);color:#7DD3FC;border:1.5px solid #38BDF8;
+  text-shadow:0 0 8px rgba(56,189,248,.65);box-shadow:0 0 0 1px rgba(56,189,248,.12) inset,0 0 18px rgba(56,189,248,.35),0 0 42px rgba(59,130,246,.18);transition:background .2s,box-shadow .2s,color .2s}
+.voice .v-dock .v-gl svg{filter:drop-shadow(0 0 6px rgba(56,189,248,.8))}
+.voice .v-dock .v-gl::before{content:'';width:7px;height:7px;border-radius:50%;background:#1E3A5F;box-shadow:inset 0 0 0 1px #38BDF8;flex:none}
+.voice .v-dock .v-gl[aria-pressed="true"]{background:linear-gradient(135deg,#22D3EE,#3B82F6);color:#03141A;border-color:#A5F3FC;text-shadow:none;
+  box-shadow:0 0 0 1px rgba(165,243,252,.5) inset,0 0 24px rgba(34,211,238,.55),0 0 60px rgba(59,130,246,.35);animation:glPulse 2.4s ease-in-out infinite}
+.voice .v-dock .v-gl[aria-pressed="true"] svg{filter:none}
+.voice .v-dock .v-gl[aria-pressed="true"]::before{background:#03141A;box-shadow:0 0 0 2px rgba(3,20,26,.25)}
+.voice .v-dock .v-gl[aria-disabled="true"]{border-style:solid;opacity:.78}
+@keyframes glPulse{0%,100%{box-shadow:0 0 0 1px rgba(165,243,252,.5) inset,0 0 22px rgba(34,211,238,.5),0 0 54px rgba(59,130,246,.3)}50%{box-shadow:0 0 0 1px rgba(165,243,252,.7) inset,0 0 30px rgba(34,211,238,.7),0 0 72px rgba(59,130,246,.45)}}
+@media (prefers-reduced-motion:reduce){.voice .v-dock .v-gl[aria-pressed="true"]{animation:none}}
+.voice .v-top .v-end:hover,.voice .v-top .v-end:active{color:#FCA5A5;border-color:rgba(248,113,113,.55)}

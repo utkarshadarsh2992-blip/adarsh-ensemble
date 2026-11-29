@@ -169,14 +169,24 @@ export default function Routing({ config, onChange, editable }: Props) {
             : "Direct Standard chat abhi sirf Groq model call karta hai. Primary choose karo; baaki Groq models usi order mein fallback rahenge."}{" "}
           Save ke baad app agle sync par naya model use karega.
         </p>
-        <label className="row">
+        <label className="settings-check-row std-other-row">
+          <span>
+            <b>Doosre providers par jaane do</b>
+            <small>
+              OpenRouter, Gemini, NVIDIA, Cloudflare ·{" "}
+              {otherOn ? "ON — poori chain use hogi" : "OFF — sirf Groq"}
+              {!editable ? " · sync/login ke baad edit hoga" : ""}
+            </small>
+          </span>
           <input
             type="checkbox"
+            role="switch"
+            aria-checked={otherOn}
+            aria-label="Doosre providers par jaane do"
             disabled={!editable}
             checked={otherOn}
             onChange={(e) => toggleOther(e.target.checked)}
           />
-          Doosre providers par jaane do (OpenRouter, Gemini, NVIDIA, Cloudflare, Mistral)
         </label>
         <label className="field">
           {otherOn ? "Primary model" : "Primary Groq model"}
@@ -195,7 +205,7 @@ export default function Routing({ config, onChange, editable }: Props) {
         </label>
         <div className="row">
           <span className="badge">Standard chain</span>
-          <span className="mono">
+          <span className="mono std-chain">
             {stdChain.length ? stdChain.join(" → ") : "Koi enabled model nahi"}
           </span>
         </div>

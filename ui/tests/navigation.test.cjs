@@ -84,7 +84,7 @@ test('voice screen has an End call button that closes it', async (t) => {
   assert.equal(app.Voice.isOpen, false);
 });
 
-test('voice screen has exactly one End control, in the footer dock beside Talk', async (t) => {
+test('voice screen has exactly one End control (top X) and Google Live beside Talk in the dock', async (t) => {
   const app = mount({ settings: { bootAnim: false } });
   t.after(() => app.close());
   await settle(50);
@@ -93,8 +93,12 @@ test('voice screen has exactly one End control, in the footer dock beside Talk',
   const v = app.document.querySelector('#voice');
   assert.equal(v.querySelectorAll('.v-end').length, 1);
   assert.equal(v.querySelector('.v-mid .v-end'), null, 'no floating End over the orb');
+  assert.ok(v.querySelector('.v-top .v-end'), 'End call is the top X');
   const dock = v.querySelector('.v-foot .v-dock');
-  assert.ok(dock && dock.querySelector('.v-mic') && dock.querySelector('.v-end'));
+  assert.ok(dock && dock.querySelector('.v-mic') && dock.querySelector('.v-gl'), 'dock = Talk + Google Live');
+  assert.equal(dock.querySelector('.v-end'), null, 'no red End in the dock');
+  assert.equal(dock.querySelector('.v-gl').textContent.trim(), 'Google Live');
+  assert.equal(v.querySelectorAll('.chipbtn.gl').length, 1, 'Google Live appears once');
   const chips = [...v.querySelectorAll('.v-btns .chipbtn')].map(b => b.textContent.trim());
   assert.ok(!chips.includes('End') && !chips.includes('Talk'), 'no End/Talk chip duplicates: ' + chips.join(','));
   app.Voice.close();
