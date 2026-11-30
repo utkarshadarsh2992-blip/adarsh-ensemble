@@ -75,6 +75,7 @@ def _sem(provider: str) -> asyncio.Semaphore:
 
 _PRIVATE_OPEN = "<ADARSH_PRIVATE_CONTEXT>"
 _PRIVATE_CLOSE = "</ADARSH_PRIVATE_CONTEXT>"
+_PRIVATE_PHILOSOPHY = re.compile(r"\n\n\[User's personal philosophy:.*\Z", re.DOTALL)
 
 
 def _messages_for_provider(messages: list[dict], provider: str) -> list[dict]:
@@ -90,8 +91,20 @@ def _messages_for_provider(messages: list[dict], provider: str) -> list[dict]:
         item = dict(msg)
         content = item.get("content")
         if isinstance(content, str):
-            content = re.sub(re.escape(_PRIVATE_OPEN) + r".*?" + re.escape(_PRIVATE_CLOSE), "", content,
-                             flags=re.DOTALL)
+            while _PRIVATE_OPEN in content:
+                start = content.find(_PRIVATE_OPEN)
+                first_close = content.find(_PRIVATE_CLOSE, start + len(_PRIVATE_OPEN))
+                if first_close < 0:
+                    content = content[:start]  # malformed private region: fail closed
+                    break
+                # A second boundary makes the region ambiguous (for example, private data containing a fake close).
+                # Drop the rest of this message rather than risk sending a private suffix to an unapproved provider.
+                if (_PRIVATE_OPEN in content[start + len(_PRIVATE_OPEN):first_close]
+                        or _PRIVATE_CLOSE in content[first_close + len(_PRIVATE_CLOSE):]):
+                    content = content[:start]
+                    break
+                content = content[:start] + content[first_close + len(_PRIVATE_CLOSE):]
+            content = _PRIVATE_PHILOSOPHY.sub("", content)
             item["content"] = content.strip()
         out.append(item)
     return out

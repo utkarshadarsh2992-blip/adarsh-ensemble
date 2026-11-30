@@ -2,10 +2,11 @@ package app.adarsh.ensemble
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Log
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import java.security.GeneralSecurityException
+import java.security.UnrecoverableKeyException
 
 /** Controller-delivered provider API keys, encrypted with Android Keystore and never exposed to JavaScript. */
 class SecureKeys(private val ctx: Context) {
@@ -20,8 +21,8 @@ class SecureKeys(private val ctx: Context) {
         )
     }
 
-    /** Retry a transient Keystore failure first; if encrypted storage is unrecoverable, reset it and let the next
-     *  authenticated Controller sync restore the values without sending them through the WebView. */
+    /** Retry transient failures; reset only for an explicitly invalidated/unrecoverable key or corrupt keyset, then
+     *  let the next authenticated Controller sync restore values without sending them through the WebView. */
     private fun open(): SharedPreferences {
         var last: Exception? = null
         for (attempt in 0 until OPEN_ATTEMPTS) {
@@ -31,12 +32,17 @@ class SecureKeys(private val ctx: Context) {
                 last = e
                 Log.w(TAG, "key store open failed (attempt ${attempt + 1}): ${e.javaClass.simpleName}")
                 if (attempt + 1 < OPEN_ATTEMPTS) {
-                    try { Thread.sleep(250L * (attempt + 1)) } catch (_: InterruptedException) { break }
+                    try { Thread.sleep(250L * (attempt + 1)) } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw e
+                    }
                 }
             }
         }
         val permanent = last?.let { unreadable(it) } ?: false
-        Log.w(TAG, "key store unreadable (${last?.javaClass?.simpleName}, permanent=$permanent): starting clean")
+        Log.w(TAG, "key store unreadable (${last?.javaClass?.simpleName}, permanent=$permanent)")
+        if (!permanent) throw last ?: IllegalStateException("Encrypted key store is unavailable")
+        Log.w(TAG, "resetting encrypted key store after confirmed permanent failure")
         ctx.deleteSharedPreferences(FILE)
         return create()
     }
@@ -45,7 +51,8 @@ class SecureKeys(private val ctx: Context) {
         var c: Throwable? = e
         var depth = 0
         while (c != null && depth < 8) {
-            if (c is GeneralSecurityException || c.javaClass.name.contains("InvalidProtocolBuffer")) return true
+            if (c is KeyPermanentlyInvalidatedException || c is UnrecoverableKeyException ||
+                c.javaClass.name.contains("InvalidProtocolBuffer")) return true
             c = c.cause
             depth++
         }

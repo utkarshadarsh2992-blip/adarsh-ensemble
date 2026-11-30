@@ -31,7 +31,10 @@ export function validateNewsSettingsPatch(value: unknown): Partial<Settings> {
   if (!isObject(value)) fault(400, 'invalid_request');
   const patch: Partial<Settings> = {};
   for (const [key, raw] of Object.entries(value)) {
-    const rule = NEWS_LIMITS[key];
+    const rule = Object.prototype.hasOwnProperty.call(
+      NEWS_LIMITS,
+      key,
+    ) ? NEWS_LIMITS[key] : undefined;
     if (!rule) fault(400, 'invalid_request');
     if (typeof raw !== 'number' || !Number.isSafeInteger(raw) || raw < rule.min || raw > rule.max) fault(400, 'invalid_request');
     (patch as Record<string, number>)[key] = raw;

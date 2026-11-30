@@ -23,7 +23,8 @@ class SpeechQueue:
             return True
 
     def state(self, rid: str) -> str:
-        return self.items.get(rid, {}).get("state", "unknown")
+        with self._lock:
+            return self.items.get(rid, {}).get("state", "unknown")
 
     def alive(self, rid: str) -> bool:
         return self.state(rid) == "playing"

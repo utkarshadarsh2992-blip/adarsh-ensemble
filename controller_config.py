@@ -14,6 +14,7 @@ import re
 import tempfile
 import threading
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -131,8 +132,12 @@ def validate_document(document: Any) -> dict:
         raise ControllerConfigError("invalid rollback marker")
     if "issued_at" in doc:
         _text(doc["issued_at"], "issued_at", 40)
-        try: __import__("datetime").datetime.fromisoformat(doc["issued_at"].replace("Z", "+00:00"))
-        except ValueError as exc: raise ControllerConfigError("invalid issued_at") from exc
+        try:
+            issued_at = datetime.fromisoformat(doc["issued_at"].replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ControllerConfigError("invalid issued_at") from exc
+        if issued_at.tzinfo is None or issued_at.utcoffset() is None:
+            raise ControllerConfigError("issued_at must include a timezone")
     if type(doc.get("schema_version")) is not int or doc["schema_version"] != SCHEMA_VERSION:
         raise ControllerConfigError("unsupported schema_version")
 
@@ -173,7 +178,7 @@ def validate_document(document: Any) -> dict:
         extra = _object(extra, f"models[{i}].extra")
         _keys(extra, set(EXTRA_ENUMS), f"models[{i}].extra")
         for key, allowed in EXTRA_ENUMS.items():
-            if key in extra and extra[key] not in allowed:
+            if key in extra and (not isinstance(extra[key], str) or extra[key] not in allowed):
                 raise ControllerConfigError(f"models[{i}].extra.{key} is unsupported")
         models.append({"label": label, "provider": provider, "model": model,
                        "enabled": row["enabled"], "extra": dict(extra)})
@@ -195,7 +200,7 @@ def validate_document(document: Any) -> dict:
     quality = _object(doc.get("quality"), "quality")
     _keys(quality, set(QUALITY_ENUMS) | QUALITY_BOOLEANS, "quality")
     for key, value in quality.items():
-        if key in QUALITY_ENUMS and value not in QUALITY_ENUMS[key]:
+        if key in QUALITY_ENUMS and (not isinstance(value, str) or value not in QUALITY_ENUMS[key]):
             raise ControllerConfigError(f"quality.{key} is unsupported")
         if key in QUALITY_BOOLEANS and type(value) is not bool:
             raise ControllerConfigError(f"quality.{key} must be boolean")
@@ -507,7 +512,7 @@ def _read_candidate(path: str | None) -> tuple[dict | None, bytes | None, str | 
         return checked, raw, None
     except ControllerConfigError as exc:
         return None, None, str(exc)[:240]
-    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError, TypeError, OverflowError):
         return None, None, "config document could not be read as valid JSON"
 
 

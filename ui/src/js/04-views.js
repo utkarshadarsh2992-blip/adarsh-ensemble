@@ -412,8 +412,9 @@ const App = (() => {
           onRole: (r, l) => { if (r && l) { lines.push(l); liveOut.textContent = lines.join(' · '); } },
           onError: (m) => { lines.push('Live: ' + m); liveOut.textContent = lines.join(' · '); Live.stop(); },
           onClosed: () => {} });
+        const testGeneration = Live.generation;
         Live.probe({ onProbe: (m) => { lines.push('Key: ' + m); liveOut.textContent = lines.join(' · '); } });
-        setTimeout(() => { if (Live.isOn) { Live.stop(); if (!liveOut.textContent || /Testing/.test(liveOut.textContent)) liveOut.textContent = 'Live connected.'; } }, 8000);
+        setTimeout(() => { if (Live.isOn && Live.generation === testGeneration) { Live.stop(); if (!liveOut.textContent || /Testing/.test(liveOut.textContent)) liveOut.textContent = 'Live connected.'; } }, 8000);
       } } }, 'Test');
       const liveBlock = [
         h('div', { class: 'grp' },

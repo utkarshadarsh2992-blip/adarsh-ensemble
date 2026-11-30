@@ -62,7 +62,7 @@ app.add_middleware(
 
 @app.middleware("http")
 async def _reject_oversized_requests(request: Request, call_next):
-    """Reject declared oversized bodies before FastAPI/Pydantic materializes them."""
+    """Reject oversized bodies before FastAPI/Pydantic materializes them, including chunked requests."""
     content_length = request.headers.get("content-length")
     if content_length:
         try:
@@ -70,6 +70,15 @@ async def _reject_oversized_requests(request: Request, call_next):
                 return JSONResponse({"error": "Request body is too large"}, status_code=413)
         except ValueError:
             return JSONResponse({"error": "Invalid Content-Length"}, status_code=400)
+    if request.method == "POST" and request.url.path in {"/ask", "/api/chat"}:
+        chunks, total = [], 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > MAX_CHAT_BODY_BYTES:
+                return JSONResponse({"error": "Request body is too large"}, status_code=413)
+            chunks.append(chunk)
+        # BaseHTTPMiddleware's cached request replays this bounded body to the endpoint.
+        request._body = b"".join(chunks)
     return await call_next(request)
 
 UI_PAGE = pathlib.Path(__file__).parent / "ui" / "dist" / "adarsh.html"

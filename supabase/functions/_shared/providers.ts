@@ -8,11 +8,82 @@ import type {
 import { scoringPrompt } from "./scoring.ts";
 import { blockNewsKey, newsKeyBlocked, providerKeys } from "./news-keys.ts";
 
+const PROVIDER_TIMEOUT_MS = 20_000;
+const PROVIDER_RESPONSE_MAX_BYTES = 1_000_000;
+
+interface ProviderResponse {
+  status: number;
+  ok: boolean;
+  headers: Headers;
+  body: string;
+}
+
+async function readProviderBody(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      bytes += next.value.byteLength;
+      if (bytes > PROVIDER_RESPONSE_MAX_BYTES) {
+        try { await reader.cancel(); } catch {}
+        throw new Error("Provider response too large");
+      }
+      chunks.push(next.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body = new Uint8Array(bytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(body);
+}
+
+/** Timeout covers both response headers and consuming the bounded response body. */
+async function fetchProviderResponse(
+  fetcher: FetchLike,
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number,
+  label: string,
+): Promise<ProviderResponse> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`${label} timeout`));
+    }, timeoutMs);
+  });
+  const request = (async () => {
+    const response = await fetcher(input, { ...init, signal: controller.signal });
+    return {
+      status: response.status,
+      ok: response.ok,
+      headers: response.headers,
+      body: await readProviderBody(response),
+    };
+  })();
+  try {
+    return await Promise.race([request, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export type GroqStage = "scoring" | "review" | "patterns";
 export interface GroqOptions {
   model?: string;
   maxTokens?: number;
   fallbackModel?: string;
+  timeoutMs?: number;
 }
 
 async function availableKeys(
@@ -82,9 +153,24 @@ export async function groq(
     if (!candidates.length) break;
     for (const key of candidates) {
       const identity = `${key.slot}:${key.generation}`;
-      let response: Response;
+      const settings = await store.getSettings();
+      const reservationId = crypto.randomUUID();
+      // UTF-8 bytes are a conservative input-token ceiling; maxTokens is the
+      // configured completion ceiling, with small request-format headroom.
+      const reservedTokens = new TextEncoder().encode(prompt).byteLength + maxTokens + 256;
+      if (!(await store.claimGroqReservation(
+        reservationId,
+        now.toISOString().slice(0, 10),
+        reservedTokens,
+        settings.groq_tokens_cap,
+        settings.groq_calls_cap,
+      ))) throw new Error("Groq daily budget reached");
+      let retainReservation = false;
       try {
-        response = await fetcher(
+      let response: ProviderResponse;
+      try {
+        response = await fetchProviderResponse(
+          fetcher,
           "https://api.groq.com/openai/v1/chat/completions",
           {
             method: "POST",
@@ -100,6 +186,8 @@ export async function groq(
               temperature: .2,
             }),
           },
+          options.timeoutMs || PROVIDER_TIMEOUT_MS,
+          "Groq",
         );
       } catch {
         await blockNewsKey(store, "groq", key, "cooldown", now);
@@ -113,11 +201,7 @@ export async function groq(
       }
       if (response.status === 429 || response.status === 402) {
         let detail = "";
-        try {
-          detail = await response.text();
-        } catch {
-          detail = "";
-        }
+        detail = response.body;
         const retryAfter = Number(response.headers.get("retry-after") || "");
         const perMinute = response.status === 429 &&
           (/per minute|\(TPM\)|\(RPM\)/i.test(detail) ||
@@ -140,7 +224,7 @@ export async function groq(
       }
       let payload: any;
       try {
-        payload = await response.json();
+        payload = JSON.parse(response.body);
       } catch {
         await blockNewsKey(store, "groq", key, "cooldown", now);
         transientThisCall.add(identity);
@@ -159,6 +243,7 @@ export async function groq(
         });
       } catch {
         // The upstream call succeeded; do not retry it if usage persistence fails.
+        retainReservation = true;
         throw new Error("Groq usage accounting failed");
       }
       return {
@@ -167,6 +252,11 @@ export async function groq(
         model,
         finish: String(payload.choices?.[0]?.finish_reason || ""),
       };
+      } finally {
+        if (!retainReservation) {
+          try { await store.releaseGroqReservation(reservationId); } catch { /* Keep any uncertain reservation until day rollover. */ }
+        }
+      }
     }
   }
   throw new Error("Groq keys unavailable");
@@ -177,12 +267,13 @@ export async function tavily(
   fetcher: FetchLike,
   query: string,
   now = new Date(),
+  timeoutMs = PROVIDER_TIMEOUT_MS,
 ): Promise<any> {
   const keys = await availableKeys(store, "tavily", now);
   for (const key of keys) {
-    let response: Response;
+    let response: ProviderResponse;
     try {
-      response = await fetcher("https://api.tavily.com/search", {
+      response = await fetchProviderResponse(fetcher, "https://api.tavily.com/search", {
         method: "POST",
         headers: {
           authorization: `Bearer ${key.key}`,
@@ -194,14 +285,16 @@ export async function tavily(
           search_depth: "advanced",
           max_results: 8,
         }),
-      });
+      }, timeoutMs, "Tavily");
     } catch {
       await blockNewsKey(store, "tavily", key, "cooldown", now);
       continue;
     }
     // Tavily documents 432 (key/plan limit) and 433 (PayGo spending limit).
     if ([402, 429, 432, 433].includes(response.status)) {
-      await blockNewsKey(store, "tavily", key, "daily", now);
+      // HTTP 429 is a temporary rate limit; payment/plan limits last until the
+      // configured daily reset. Do not strand a healthy slot for the whole day.
+      await blockNewsKey(store, "tavily", key, response.status === 429 ? "cooldown" : "daily", now);
       continue;
     }
     if (response.status === 401 || response.status === 403) {
@@ -216,7 +309,7 @@ export async function tavily(
       throw new Error(`Tavily request failed (${response.status})`);
     }
     try {
-      return await response.json();
+      return JSON.parse(response.body);
     } catch {
       await blockNewsKey(store, "tavily", key, "cooldown", now);
     }
@@ -231,15 +324,43 @@ export function independentSources(
 ): number {
   let domain = "";
   try {
-    domain = new URL(original).hostname;
+    domain = registrableHost(new URL(original).hostname);
   } catch {}
   const seen = new Set<string>();
   for (const x of results || []) {
     try {
-      const d = new URL(x.url).hostname;
-      if (d !== domain && !stateDomains.some((s) => d.endsWith(s))) seen.add(d);
+      const hostname = new URL(x.url).hostname.toLowerCase().replace(/\.$/, "");
+      const d = registrableHost(hostname);
+      if (d !== domain && !stateDomains.some((s) => hostWithin(hostname, s))) seen.add(d);
     } catch {}
   }
   return seen.size;
+}
+
+// Compact public-suffix exceptions for common multi-label registries. Counting
+// a site's subdomains independently can otherwise turn one publisher into two
+// apparent confirmations (e.g. news.bbc.co.uk and world.bbc.co.uk).
+const MULTI_LABEL_SUFFIXES = new Set([
+  "ac.uk", "co.uk", "gov.uk", "org.uk", "com.au", "edu.au", "gov.au", "net.au", "org.au",
+  "co.in", "com.in", "firm.in", "net.in", "org.in", "com.br", "net.br", "org.br",
+  "com.cn", "net.cn", "org.cn", "com.hk", "com.sg", "co.jp", "ne.jp", "or.jp",
+  "co.kr", "or.kr", "com.mx", "com.my", "com.nz", "co.nz", "org.nz", "co.za", "org.za",
+  "com.ar", "com.id", "co.id", "com.ph", "com.th", "com.tr", "com.tw", "com.ua", "com.ru",
+  "com.sa", "com.ae",
+]);
+
+function registrableHost(hostname: string): string {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (host.startsWith("[") || /^\d+(?:\.\d+){3}$/.test(host)) return host;
+  const labels = host.split(".").filter(Boolean);
+  if (labels.length <= 2) return host;
+  const suffix = labels.slice(-2).join(".");
+  return MULTI_LABEL_SUFFIXES.has(suffix) ? labels.slice(-3).join(".") : suffix;
+}
+
+function hostWithin(hostname: string, domain: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  const suffix = domain.toLowerCase().replace(/^\.+|\.+$/g, "");
+  return host === suffix || host.endsWith(`.${suffix}`);
 }
 export { scoringPrompt };

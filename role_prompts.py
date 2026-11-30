@@ -5,6 +5,7 @@ The role texts below are copied from adarsh-role-prompts.md. Engine-only additio
 (ENGINE_EXTRA) so the original wording stays easy to compare and edit.
 """
 import datetime as _dt
+import re
 
 COMMON = """You are one member of a panel. Other members have other jobs; do ONLY your job and stop.
 LANGUAGE: Write the reply in the user's language (Hinglish if the question is Hinglish). Keep the section labels below in English exactly as written.
@@ -202,5 +203,11 @@ def system_for(role: str, mode: str, *, writer_hint: str = "", sources: bool = F
     return "\n\n".join(p.strip() for p in parts if p and p.strip())
 
 
+_DATA_TAGS = frozenset({"answers", "draft", "drafts", "claims", "plan", "sources", "reports", "critiques"})
+_DATA_TAG_RE = re.compile(r"<\s*/?\s*(?:" + "|".join(sorted(_DATA_TAGS)) + r")\b(?=[\s/>])", re.I)
+
+
 def tag(name: str, body: str) -> str:
-    return f"<{name}>\n{body.strip()}\n</{name}>"
+    """Wrap untrusted material without allowing it to close or forge another data-block delimiter."""
+    safe = _DATA_TAG_RE.sub(lambda match: match.group(0).replace("<", "&lt;", 1), str(body or ""))
+    return f"<{name}>\n{safe.strip()}\n</{name}>"

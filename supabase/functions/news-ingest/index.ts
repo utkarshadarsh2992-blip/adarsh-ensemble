@@ -75,48 +75,60 @@ export async function run(store: Store, fetcher: FetchLike = fetch, now = new Da
       const canonical = normalizeUrl(parsed.url);
       const hash = await sha256(canonical);
       if (!(await store.claimSeen(hash))) continue;
-      if (!relevant(parsed.title, parsed.summary, feed, watch)) {
-        summary.skipped++;
-        continue;
-      }
-
-      const state = isStateMedia(canonical, feed.state_media);
-      const source = sourceFor(parsed, feed.url, state);
-      const cluster = await findCluster(parsed.title, store, now.getTime());
-      if (cluster) {
-        const old = await store.getItem(cluster);
-        if (old) {
-          const sources = [...(old.sources || []), source];
-          const allState = sources.every((item) => item.state_media);
-          await store.updateItem(cluster, {
-            n_sources: sources.length,
-            sources,
-            state_media: allState,
-            claim_tag: sources.some((item) => item.state_media) ? 'sarkari daava' : '',
-          });
+      try {
+        if (!relevant(parsed.title, parsed.summary, feed, watch)) {
+          summary.skipped++;
           continue;
         }
-      }
 
-      try { await store.insertItem({
-        title: parsed.title,
-        title_norm: parsed.title.toLowerCase(),
-        url: parsed.url,
-        raw_summary: parsed.summary,
-        published_at: parsed.published_at,
-        source: parsed.publisher || new URL(parsed.url).hostname,
-        feed_id: feed.id,
-        tag: feedTag(feed),
-        tags: [feedTag(feed)],
-        region: feed.region,
-        kind: feed.kind === 'hf_papers' ? 'paper' : 'news',
-        state_media: state,
-        claim_tag: state ? 'sarkari daava' : '',
-        cluster_key: cluster,
-        sources: [source],
-        status: 'new',
-      });
-      summary.items++; } catch (error) { if (!(error && typeof error === 'object' && (error as any).code === '23505')) throw error; }
+        const state = isStateMedia(canonical, feed.state_media);
+        const source = sourceFor(parsed, feed.url, state);
+        const cluster = await findCluster(parsed.title, store, now.getTime());
+        if (cluster) {
+          const old = await store.getItem(cluster);
+          if (old) {
+            const sources = [...(old.sources || []), source];
+            const allState = sources.every((item) => item.state_media);
+            await store.updateItem(cluster, {
+              n_sources: sources.length,
+              sources,
+              state_media: allState,
+              claim_tag: sources.some((item) => item.state_media) ? 'sarkari daava' : '',
+            });
+            continue;
+          }
+        }
+
+        try {
+          await store.insertItem({
+            title: parsed.title,
+            title_norm: parsed.title.toLowerCase(),
+            url: parsed.url,
+            raw_summary: parsed.summary,
+            published_at: parsed.published_at,
+            source: parsed.publisher || new URL(parsed.url).hostname,
+            feed_id: feed.id,
+            tag: feedTag(feed),
+            tags: [feedTag(feed)],
+            region: feed.region,
+            kind: feed.kind === 'hf_papers' ? 'paper' : 'news',
+            state_media: state,
+            claim_tag: state ? 'sarkari daava' : '',
+            cluster_key: cluster,
+            sources: [source],
+            status: 'new',
+          });
+          summary.items++;
+        } catch (error) {
+          if (error && typeof error === 'object' && (error as any).code === '23505') continue;
+          throw error;
+        }
+      } catch (error) {
+        // `seen_news` is a claim, not a completed marker: a DB/provider failure
+        // before insert/cluster update must leave this URL eligible next poll.
+        try { await store.releaseSeen(hash); } catch { /* Preserve the original processing error. */ }
+        throw error;
+      }
     }
   }
 

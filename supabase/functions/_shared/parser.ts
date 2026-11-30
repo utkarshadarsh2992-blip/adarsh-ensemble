@@ -33,13 +33,34 @@ function safeFeedUrl(raw:string): URL | null {
   try {
     const u=new URL(raw.trim());
     if(u.protocol!=='https:'||u.username||u.password||u.port||u.hash)return null;
-    const h=u.hostname.toLowerCase();
+    // A trailing DNS root dot is equivalent to the same hostname without it;
+    // normalize it before private-host checks (e.g. localhost.).
+    const h=u.hostname.toLowerCase().replace(/\.$/,'');
     if(h==='localhost'||h.endsWith('.localhost')||h==='metadata.google.internal'||h==='metadata'||h.endsWith('.local'))return null;
     if(/^\d+$/.test(h)||/^0x[0-9a-f]+$/i.test(h)||h.includes(':'))return null;
     const parts=h.split('.').map(Number);
     if(parts.length===4&&parts.every(n=>Number.isInteger(n)&&n>=0&&n<=255))return null;
     return u;
   }catch{return null}
+}
+async function readBoundedBody(response:Response,maxBytes:number):Promise<{text:string;bytes:number}|null> {
+  const reader=response.body?.getReader();
+  if(!reader)return {text:'',bytes:0};
+  const chunks:Uint8Array[]=[];
+  let bytes=0;
+  try {
+    while(true){
+      const next=await reader.read();
+      if(next.done)break;
+      bytes+=next.value.byteLength;
+      if(bytes>maxBytes){try{await reader.cancel()}catch{};return null}
+      chunks.push(next.value);
+    }
+  } finally { reader.releaseLock(); }
+  const body=new Uint8Array(bytes);
+  let offset=0;
+  for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.byteLength}
+  return {text:new TextDecoder().decode(body),bytes};
 }
 export async function fetchFeed(feed:Feed, fetcher:FetchLike=fetch, cap=30):Promise<{items:Parsed[];status:number;bytes:number;error?:string}> {
   let url=safeFeedUrl(feed.url); if(!url)return {items:[],status:0,bytes:0,error:'Feed URL rejected'};
@@ -61,9 +82,12 @@ export async function fetchFeed(feed:Feed, fetcher:FetchLike=fetch, cap=30):Prom
     const contentType=(r.headers.get('content-type')||'').toLowerCase();
     if(!r.ok){try{await r.body?.cancel()}catch{};return {items:[],status:r.status,bytes:0,error:`HTTP ${r.status}`}}
     if(/^(image|audio|video)\//.test(contentType)){try{await r.body?.cancel()}catch{};return {items:[],status:415,bytes:0,error:'Unsupported feed content type'}}
-    const text=await r.text(); if(new TextEncoder().encode(text).byteLength>2_000_000)return {items:[],status:413,bytes:2_000_001,error:'Feed too large'};
-    if(feed.kind==='json'||feed.kind==='hf_papers')return {items:parseJsonFeed(text,cap),status:r.status,bytes:text.length};
-    return {items:parseFeed(text,cap),status:r.status,bytes:text.length};
+    const maxBytes=2_000_000,declared=Number(r.headers.get('content-length')||'');
+    if(Number.isFinite(declared)&&declared>maxBytes){try{await r.body?.cancel()}catch{};return {items:[],status:413,bytes:maxBytes+1,error:'Feed too large'}}
+    const body=await readBoundedBody(r,maxBytes);
+    if(!body)return {items:[],status:413,bytes:maxBytes+1,error:'Feed too large'};
+    if(feed.kind==='json'||feed.kind==='hf_papers')return {items:parseJsonFeed(body.text,cap),status:r.status,bytes:body.bytes};
+    return {items:parseFeed(body.text,cap),status:r.status,bytes:body.bytes};
   }catch(e){return {items:[],status:0,bytes:0,error:String(e).slice(0,180)}} finally{clearTimeout(timer)}
 }
 function parseJsonFeed(text:string,cap:number):Parsed[] { try { const j=JSON.parse(text); const rows=Array.isArray(j)?j:(j.articles||j.data||j.items||j.papers||[]); return rows.slice(0,cap).map((x:any)=>({title:clean(x.title||x.paper?.title||''),url:normalizeUrl(x.url||x.link||x.paper?.url||x.paper?.arxiv_id||''),summary:clean(x.description||x.summary||x.abstract||x.paper?.summary||''),published_at:parseDate(x.published||x.published_at||x.created_at||''),publisher:clean(x.source||x.publisher||x.paper?.authors?.[0]||''),source_url:''})).filter((x:Parsed)=>x.title&&x.url); } catch { return []; } }

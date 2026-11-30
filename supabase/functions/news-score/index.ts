@@ -17,7 +17,6 @@ import { warmPatterns } from './warm.ts';
 export const SCORE_BATCH = 12;
 const ALERT_RETRY_LIMIT = 3;
 const ALERT_RETRY_DELAYS_MS = [5 * 60_000, 15 * 60_000];
-const ALERT_RETRY_SCAN_MS = 60 * 60_000;
 
 type Scored = { items: NewsItem[]; scores: ReturnType<typeof parseScores>; tokens: number[]; failed: NewsItem[]; error?: string };
 type AlertRetry = { attempts: number; next_at: string | null };
@@ -78,7 +77,7 @@ export async function dispatchAlert(store: Store, fetcher: FetchLike, item: News
 export async function attemptAlert(store: Store, fetcher: FetchLike, item: NewsItem, settings: Settings, now: Date, priorAttempts: number): Promise<boolean> {
   const day = localDay(now, settings.tz);
   if (!canAlert(item, settings, await alertsSentToday(store, day))) return false;
-  if (!(await store.claimAlert(item.id, day))) return false;
+  if (!(await store.claimAlert(item.id, day, settings.alerts_per_day))) return false;
 
   let delivered = false;
   try {
@@ -97,7 +96,10 @@ export async function attemptAlert(store: Store, fetcher: FetchLike, item: NewsI
     attempts,
     next_at: attempts < ALERT_RETRY_LIMIT ? new Date(now.getTime() + delay).toISOString() : null,
   };
-  try { await store.setKV(retryKey(item.id), retry); } catch { /* Claim release still permits a future recovery attempt. */ }
+  try {
+    if (attempts < ALERT_RETRY_LIMIT) await store.setKV(retryKey(item.id), retry);
+    else await store.deleteKV(retryKey(item.id));
+  } catch { /* Claim release still permits a future recovery attempt. */ }
   try { await store.releaseAlert(item.id, day); } catch { /* The atomic claim expires only through explicit release; keep request isolated. */ }
   return false;
 }
@@ -106,8 +108,9 @@ export async function attemptAlert(store: Store, fetcher: FetchLike, item: NewsI
 export async function retryFailedAlerts(store: Store, fetcher: FetchLike, now = new Date(), suppliedSettings?: Settings): Promise<number> {
   const settings = suppliedSettings || await store.getSettings();
   const day = localDay(now, settings.tz);
-  const since = new Date(now.getTime() - ALERT_RETRY_SCAN_MS).toISOString();
-  const candidates = await store.listItems({ status: 'scored', since, limit: 1000 });
+  // Retry metadata is the eligibility index. Creation-time windows silently
+  // stranded old backlog items after their first transient delivery failure.
+  const candidates = await store.listAlertRetries(1000);
   let sent = 0;
 
   for (const item of candidates) {

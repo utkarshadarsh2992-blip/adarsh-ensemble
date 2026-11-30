@@ -28,15 +28,16 @@ export interface Device { device_id:string; fcm_token:string; platform:'android'
 export type NewsProvider = 'groq'|'tavily';
 export interface ProviderKey { slot:number; key:string; generation:string; }
 export interface Store {
-  listFeeds():Promise<Feed[]>; updateFeed(id:string, patch:Partial<Feed>):Promise<void>; seen(hash:string):Promise<boolean>; markSeen(hash:string):Promise<void>; claimSeen(hash:string):Promise<boolean>;
+  listFeeds():Promise<Feed[]>; updateFeed(id:string, patch:Partial<Feed>):Promise<void>; seen(hash:string):Promise<boolean>; markSeen(hash:string):Promise<void>; claimSeen(hash:string):Promise<boolean>; releaseSeen(hash:string):Promise<void>;
   insertItem(item:Partial<NewsItem>):Promise<NewsItem>; updateItem(id:string, patch:Partial<NewsItem>):Promise<void>; getItem(id:string):Promise<NewsItem|null>;
   listItems(filter?:Partial<{status:NewsStatus; since:string; limit:number}>):Promise<NewsItem[]>; claimBatch(limit:number):Promise<NewsItem[]>;
   listWatch():Promise<Watch[]>; getSettings():Promise<Settings>; setSettings(patch:Partial<Settings>):Promise<Settings>;
   bumpUsage(u:Omit<Usage,'calls'|'tokens_in'|'tokens_out'> & Partial<Pick<Usage,'calls'|'tokens_in'|'tokens_out'>>):Promise<Usage>;
   getUsage(day:string, provider:string, model:string, stage:string):Promise<Usage>;
+  claimGroqReservation(id:string,day:string,tokens:number,tokenCap:number,callCap:number):Promise<boolean>; releaseGroqReservation(id:string):Promise<void>;
   getDevices():Promise<Device[]>; upsertDevice(d:Device):Promise<void>; removeDevice(id:string):Promise<void>;
   addAlert(a:AlertLog):Promise<void>; countAlerts(day:string, kind?:AlertLog['kind']):Promise<number>; listAlerts(day:string, kind?:AlertLog['kind']):Promise<AlertLog[]>;
-  getKV(key:string):Promise<unknown>; claimDigest(day:string):Promise<boolean>; claimTavily(day:string,month:string,credits:number,dayCap:number,monthCap:number):Promise<boolean>; claimAlert(newsId:string,day:string):Promise<boolean>; releaseAlert(newsId:string,day:string):Promise<void>; setKV(key:string,value:unknown):Promise<void>; deleteKV(key:string):Promise<void>; clean():Promise<number>;
+  getKV(key:string):Promise<unknown>; claimDigest(day:string):Promise<boolean>; claimTavily(day:string,month:string,credits:number,dayCap:number,monthCap:number):Promise<boolean>; claimAlert(newsId:string,day:string,dailyCap:number):Promise<boolean>; releaseAlert(newsId:string,day:string):Promise<void>; listAlertRetries(limit:number):Promise<NewsItem[]>; setKV(key:string,value:unknown):Promise<void>; deleteKV(key:string):Promise<void>; clean():Promise<number>;
   /** News-only provider credentials; absent on older Store implementations. */
   getProviderKeys?(provider:NewsProvider):Promise<ProviderKey[]>;
 }

@@ -239,6 +239,7 @@ const Chat = (() => {
         const node = want[i];
         const state = typedReplies.get(m);
         if (state && state.full === String((m.reply && m.reply.text) || '')) {
+          if (state.needsPaint) paintTypedReply(m, state);
           state.follow = near && App.view === 'chat';
           startTypedReply(m, node, state);
         }
@@ -266,11 +267,12 @@ const Chat = (() => {
   const scroll = () => Motion.glide(thread, { to: answerDestination });
 
   function paintTypedReply(m, state) {
-    if (App.view !== 'chat') return;
+    if (App.view !== 'chat') { state.needsPaint = true; return; }
     const current = [...col.querySelectorAll('.msg[data-id]')].find(el => el.dataset.id === m.id);
-    if (!current) return;
+    if (!current) { state.needsPaint = true; return; }
     const body = [...current.children].find(el => el.classList.contains('prose'));
-    if (!body) return;
+    if (!body) { state.needsPaint = true; return; }
+    state.needsPaint = false;
     body.replaceWith(renderReply({ ...m.reply, text: state.visible }, { msg: m, redraw: () => {} }));
     if (state.visible === state.full && current.dataset.afterAnswer !== '1') {
       appendAfterAnswer(m, current, { msg: m, redraw: () => renderThread() });
@@ -670,19 +672,43 @@ const Chat = (() => {
     if (night) um.briefing = true;
     requestMeta.set(um, { source, answers });
     busy = true; // a second submission cannot race asynchronous FileReader work
+    const sendCtl = new AbortController(); ctl = sendCtl;
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
     if (textOverride == null) { ta.value = ''; pending = []; }
     drawAtts(); onInput();
-    const attachments = await Promise.all(files.map(readAtt));
-    await runBackend(c, { text, attachments, meta, source, answers, modeId });
+    sendBtn.replaceChildren(icon('stop')); sendBtn.setAttribute('aria-label', 'Stop'); onInput(); Bus.emit('busy', true);
+    let backendStarted = false;
+    try {
+      let cancelRead;
+      const cancelled = new Promise((_, reject) => {
+        cancelRead = () => reject(new DOMException('Aborted', 'AbortError'));
+        sendCtl.signal.addEventListener('abort', cancelRead, { once: true });
+      });
+      let attachments;
+      try { attachments = await Promise.race([Promise.all(files.map(readAtt)), cancelled]); }
+      finally { sendCtl.signal.removeEventListener('abort', cancelRead); }
+      if (sendCtl.signal.aborted) return;
+      backendStarted = true;
+      await runBackend(c, { text, attachments, meta, source, answers, modeId, controller: sendCtl });
+    } catch (e) {
+      if (backendStarted) throw e;
+      if (sendCtl.signal.aborted || e.name === 'AbortError') toast('Rok diya: attachment read ke dauran request band hui');
+      else { console.error(e); deliver(c, { type: 'text', text: '⚠️ Attachment padh nahi paya; dobara try karo.' }); }
+    } finally {
+      if (!backendStarted && ctl === sendCtl) {
+        settleCalls(!!sendCtl.signal.aborted);
+        busy = false; ctl = null; thinkEl = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
+        Bus.emit('busy', false);
+      }
+    }
   }
   function pushUser(c, um) {
     if (!c.msgs.length && um.text) c.title = um.text.slice(0, 42);
     c.msgs.push(um); c.ts = Date.now(); save(); Bus.emit('chats:changed'); renderThread();
   }
-  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id }) {
-    busy = true; ctl = new AbortController(); const t0 = Date.now();
+  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, controller = null }) {
+    busy = true; ctl = controller || new AbortController(); const t0 = Date.now();
     const lv = Council.live(); const steps = lv.steps; thinkEl = lv.el;
     callRows = []; drawCalls();
     const liveParts = [];  // Part k/N messages shown while the council still writes the next part
@@ -776,24 +802,34 @@ const Chat = (() => {
     if (!lastU) return;
     const previous = c.msgs[c.msgs.length - 1];
     if (previous && previous.reply && previous.reply.type === 'actions') return toast('Safe kaam repeat nahi kiye. Failed step ka naya command bolo.');
-    const extra = requestMeta.get(lastU) || { source: lastU.requestSource || srcMode(), answers: [] };
+    const extra = requestMeta.get(lastU) || lastU.retryContext || { source: lastU.requestSource || srcMode(), answers: [] };
     if (extra.source !== 'auto' && !extra.answers.length) { toast('Original pasted answers is session mein nahi hain. Dobara paste karke send karo; Auto nahi kiya.'); sourceSheet(); return; }
     while (c.msgs.length && c.msgs[c.msgs.length - 1].role === 'ai') c.msgs.pop();
     // Retry is a new request in the currently selected mode, with this message's original source/answers.
     if (lastU.briefing) { renderThread(); return runBackend(c, { text: lastU.text || '', source: 'auto', answers: [], meta: { briefing: true }, modeId: 'standard' }); }   // fresh night context
-    renderThread(); runBackend(c, { text: lastU.text || '', ...extra, modeId: c.briefing ? 'standard' : Modes.current().id });
+    renderThread(); runBackend(c, { text: extra.text != null ? extra.text : (lastU.text || ''), ...extra, modeId: c.briefing ? 'standard' : Modes.current().id });
   }
 
   /* structured-reply follow-ups */
   function onAsk({ askId, answers, skipped }) {
     const c = cur(); if (!c) return;
-    pushUser(c, { id: uid('m'), role: 'user', answer: answers, ts: Date.now() });
-    runBackend(c, { text: skipped ? '(skipped the question)' : answers.map(a => a.header + ': ' + a.answer).join('\n'), meta: { answer: { askId, answers, skipped } } });
+    const text = skipped ? '(skipped the question)' : answers.map(a => a.header + ': ' + a.answer).join('\n');
+    const meta = { answer: { askId, answers, skipped } };
+    const retryContext = { source: 'auto', answers: [], text, meta };
+    const userMsg = { id: uid('m'), role: 'user', answer: answers, ts: Date.now(), retryContext };
+    requestMeta.set(userMsg, retryContext);
+    pushUser(c, userMsg);
+    runBackend(c, { text, meta });
   }
   function onApprove({ id, decision, title }) {
     const c = cur(); if (!c) return;
-    pushUser(c, { id: uid('m'), role: 'user', decision, title, ts: Date.now() });
-    runBackend(c, { text: (decision === 'allow' ? 'Allowed: ' : 'Denied: ') + title, meta: { approval: { id, decision } } });
+    const text = (decision === 'allow' ? 'Allowed: ' : 'Denied: ') + title;
+    const meta = { approval: { id, decision } };
+    const retryContext = { source: 'auto', answers: [], text, meta };
+    const userMsg = { id: uid('m'), role: 'user', decision, title, ts: Date.now(), retryContext };
+    requestMeta.set(userMsg, retryContext);
+    pushUser(c, userMsg);
+    runBackend(c, { text, meta });
   }
   async function onMission({ id, action }) {
     try {

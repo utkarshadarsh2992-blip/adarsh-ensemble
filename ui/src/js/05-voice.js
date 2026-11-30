@@ -300,7 +300,7 @@ const LIVE_RE = {
 const LIVE_VOICES = ['Orus', 'Charon', 'Fenrir', 'Puck', 'Kore', 'Aoede', 'Leda', 'Zephyr', 'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Sadaltager'];
 const Live = (() => {
   const N = () => window.AdarshNative;
-  let on = false, handlers = null, model = '';
+  let on = false, handlers = null, model = '', generation = 0, probeHandler = null;
   const native = () => { const n = N(); return !!(n && n.liveStart); };
   const available = () => native() && S.settings.adarshLive === true;
   const liveModel = () => { const m = S.settings.liveModel; return LIVE_MODELS.some(x => x[0] === m) ? m : LIVE_DEFAULT_MODEL; };
@@ -339,30 +339,43 @@ const Live = (() => {
   }
   function start(h) {
     if (!native()) return false;
+    const id = ++generation;
     handlers = h; on = true;
     let out = {};
     try { out = JSON.parse(N().liveStart(JSON.stringify({ model: liveModel(), voice: voice(), prompt: prompt(), target: translateTarget(''), webSearch: S.settings.webSearch !== false })) || '{}'); }
     catch (e) { out = { ok: false, message: e.message }; }
-    if (out && out.ok === false) { on = false; if (h && h.onError) h.onError(out.message || 'Live start nahi hua.'); return false; }
+    if (out && out.ok === false) { if (generation === id) on = false; if (h && h.onError) h.onError(out.message || 'Live start nahi hua.'); return false; }
     model = out.model || liveModel();
     return true;
   }
   function stop() {
     role = 'main';
+    generation++;
     if (!on && !native()) return;
-    on = false; handlers = null;
+    on = false; handlers = null; probeHandler = null;
     try { N().liveStop(); } catch (e) {}
   }
-  function probe(h) { if (!native() || !N().liveProbe) return false; handlers = h; try { N().liveProbe(); return true; } catch (e) { return false; } }
+  function probe(h) {
+    if (!native() || !N().liveProbe) return false;
+    const request = { handler: h, generation };
+    probeHandler = request;
+    try { N().liveProbe(); return true; }
+    catch (e) { if (probeHandler === request) probeHandler = null; return false; }
+  }
   function send(text) { if (!on || !native()) return false; try { return !!(JSON.parse(N().liveSendText(text)).ok); } catch (e) { return false; } }
   /* Kotlin pushes every event here: state / user / model / error / closed */
   window.__adarshLive = (ev) => {
     if (!ev || typeof ev !== 'object') return;
+    if (ev.type === 'probe') {
+      const p = probeHandler; probeHandler = null;
+      const target = p ? (p.generation === generation ? p.handler : null) : handlers;
+      try { if (target && target.onProbe) target.onProbe(ev.message); } catch (e) {}
+      return;
+    }
     const h = handlers; if (!h) return;
     try {
       if (ev.type === 'state' && h.onState) h.onState(ev.state, ev.model, ev);
       else if (ev.type === 'notice' && h.onNotice) h.onNotice(ev.message);
-      else if (ev.type === 'probe' && h.onProbe) h.onProbe(ev.message);
       else if (ev.type === 'role') { role = ev.role || 'main'; if (h.onRole) h.onRole(ev.role, ev.label, ev.model); }
       else if (ev.type === 'user' && h.onUser) h.onUser(ev.text);
       else if (ev.type === 'model' && h.onModel) h.onModel(ev.text);
@@ -373,6 +386,7 @@ const Live = (() => {
     } catch (e) {}
   };
   return { available, native, start, stop, send, probe, roleFor, switch: switchTo,
+    get generation() { return generation; },
     get role() { return role; }, model: () => model, get isOn() { return on; } };
 })();
 

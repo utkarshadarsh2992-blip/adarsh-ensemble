@@ -8,6 +8,7 @@ from .providers import local_tts, android_tts
 from .speech_queue import QUEUE
 
 COOLDOWN = 120.0
+MAX_PLAN_CHARS = 12_000
 _dead: dict[str, float] = {}
 _SAFE_RESPONSE_ID = re.compile(r"^(?:[0-9a-f]{8,64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$", re.I)
 
@@ -53,6 +54,14 @@ def _chunk_snapshot(rid: str, index: int):
         return {"state": "playing", "chunk": dict(chunks[index]), "length": len(chunks)}
 
 
+def _cancelled(rid: str) -> dict | None:
+    """Do not hand a late chunk to the client after Stop, pause, interruption, or eviction."""
+    state = QUEUE.state(rid)
+    if state in {"playing", "done"}:
+        return None
+    return {"type": "cancelled", "response_id": rid, "state": state}
+
+
 def local_wav(sentence: dict, profile: cfg.VoiceProfile) -> bytes:
     """One sentence -> one WAV; Hindi/English spans use their own Piper model, joined with short silence."""
     parts, rate = [], 22050
@@ -72,6 +81,8 @@ async def speak(req: dict, remote=None) -> dict:
     (chunks generated in order so playback of #0 can start while the rest is produced by `chunk`)."""
     text = str(req.get("text") or "")
     rid = str(req.get("response_id") or uuid.uuid4().hex)
+    if len(text) > MAX_PLAN_CHARS:
+        return {"type": "error", "error": f"text too long; maximum {MAX_PLAN_CHARS} characters", "response_id": rid}
     profile = cfg.VoiceProfile.of(req.get("profile") or {"rate": req.get("rate", 1.0)})
     plan = hp.plan(text)
     if not plan:
@@ -104,22 +115,37 @@ async def chunk(req: dict, remote=None) -> dict:
     if remote and not is_dead("remote") and not req.get("offline"):
         try:
             wav, label = await asyncio.wait_for(remote(s["text"], str(req.get("voice") or "Kore")), 25)
+            cancelled = _cancelled(rid)
+            if cancelled:
+                return cancelled
             if last:
                 QUEUE.finish(rid)
             return {**base, "type": "audio_chunk", "engine": "remote:" + label, **_store(wav, rid, i)}
         except Exception as e:
+            cancelled = _cancelled(rid)
+            if cancelled:
+                return cancelled
             tried.append(f"remote: {str(e)[:80]}")
             mark_dead("remote")
     if profile.fallback and not is_dead("local"):
         try:
             wav = await asyncio.to_thread(local_wav, s, profile)
+            cancelled = _cancelled(rid)
+            if cancelled:
+                return cancelled
             if last:
                 QUEUE.finish(rid)
             return {**base, "type": "audio_chunk", "engine": "piper", "tried": tried, **_store(wav, rid, i)}
         except Exception as e:
+            cancelled = _cancelled(rid)
+            if cancelled:
+                return cancelled
             tried.append(f"piper: {str(e)[:80]}")
             if isinstance(e, local_tts.VoiceUnavailable):
                 mark_dead("local")
+    cancelled = _cancelled(rid)
+    if cancelled:
+        return cancelled
     if last:
         QUEUE.finish(rid)
     return {**base, **android_tts.directive(s["text"], s["lang"]), "type": "device_chunk", "engine": "android", "tried": tried}

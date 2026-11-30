@@ -298,13 +298,19 @@ const News = (() => {
     const refresh = async (append) => {
       if (V.mode === 'patterns') return loadPatterns(false);
       if (V.busy) return;
+      const requestedFilter = V.filter;
       V.busy = true; note.hidden = true;
       /* keep the current cards on screen (dimmed) while the new list loads, so a refresh or a filter tap never blanks the screen */
       const prevSig = append ? '' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
       if (!append) { list.classList.add('nw-loading'); if (!V.items.length) paint(); }
       const before = append && V.items.length ? V.items[V.items.length - 1].created_at : undefined;
-      const r = await call('list', { filter: V.filter, limit: 20, before });
+      const r = await call('list', { filter: requestedFilter, limit: 20, before });
       V.busy = false;
+      if (requestedFilter !== V.filter) {
+        list.classList.remove('nw-loading');
+        refresh();   // A filter tap during this request was ignored while busy; fetch the latest selection now.
+        return;
+      }
       if (r && r.ok !== false && Array.isArray(r.items)) {
         const got = normList(r.items); V.offline = false; V.more = !!r.more && got.length > 0;
         V.items = append ? V.items.concat(got) : got;

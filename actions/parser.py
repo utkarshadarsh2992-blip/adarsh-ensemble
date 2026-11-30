@@ -309,9 +309,23 @@ def one(text: str, now: int) -> dict | None:
         if panel != "dnd" and any(re.search(rf"(?<!\w){re.escape(w)}(?!\w)", t) for w in words) and re.search(r"\b(?:band|bnd|off|on|chalu|kholo|khol do|open|settings?)\b", padded):
             return _step("panel.open", panel=panel)
 
-    # Torch remains a simple safe legacy action.
+    # Torch is a real device side effect: a mention/question is not an instruction.
+    # Accept an explicit imperative ("turn off the torch") or the concise direct form
+    # ("torch on"), but let ordinary prose and status questions reach the answer model.
     if re.search(r"\b(?:torch|flashlight|flash light)\b", padded):
-        return _step("torch.set", on=not bool(re.search(r"\b(?:off|band|bnd|buza|bujha)\b", padded)))
+        on = re.search(r"\b(?:on|chalu|enable|activate)\b|चालू|जलाओ|जला दो", padded, re.I)
+        off = re.search(r"\b(?:off|band|bnd|disable|deactivate|buza|bujha)\b|बंद|बुझाओ|बुझा दो", padded, re.I)
+        imperative = re.search(
+            r"\b(?:turn|switch|set|enable|disable|activate|deactivate|karo|kar do|kr do|krdo|kardo|lagao|jalao|jalado|bujhao|bujha do)\b|चालू करो|बंद करो|जलाओ|बुझाओ",
+            padded, re.I,
+        )
+        direct = bool(re.fullmatch(
+            r"\s*(?:please\s+)?(?:torch|flashlight|flash light)\s+(?:on|off|chalu|band|bnd)\s*",
+            t, re.I,
+        ))
+        question = _is_question(t) or raw.rstrip().endswith("?")
+        if (on or off) and not question and (imperative or direct):
+            return _step("torch.set", on=not bool(off))
 
     # Timers, before productivity time expressions.
     if re.search(r"\b(?:timer|countdown)\b", padded):

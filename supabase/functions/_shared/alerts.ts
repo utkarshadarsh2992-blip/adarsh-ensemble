@@ -15,7 +15,7 @@ export function splitTelegram(s: string, max = 3800): string[] {
     rest = rest.slice(at).trimStart();
   }
   if (rest) out.push(rest);
-  return out.slice(0, 6);
+  return out;
 }
 
 export async function fetchWithTimeout(fetcher: FetchLike, input: RequestInfo | URL, init: RequestInit, timeoutMs = CHANNEL_TIMEOUT_MS, label = 'Request'): Promise<Response> {
@@ -51,6 +51,7 @@ function telegramDescription(value: unknown): string {
 export async function telegram(fetcher: FetchLike, token: string, chat: string, text: string, _now = Date.now()): Promise<{ ok: boolean; error?: string }> {
   if (!token || !chat) return { ok: false, error: 'Telegram not configured' };
   const chunks = splitTelegram(text);
+  if (chunks.length > 6) return { ok: false, error: 'Telegram message too long' };
   const deadline = Date.now() + 10_000;
   for (let i = 0; i < chunks.length; i++) {
     if (i) {

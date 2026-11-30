@@ -32,6 +32,9 @@ permissions:
 
 jobs:
   build:
+    # Non-PR branch builds execute code before signing, so require the same protected release
+    # environment approval. Fork PR checks use a separate environment and never receive secrets.
+    environment: ${{ github.event_name == 'pull_request' && 'ci' || 'release' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:

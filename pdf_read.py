@@ -15,6 +15,7 @@ import zlib
 
 MAX_CHARS = 12000
 MAX_STREAM_BYTES = 2 * 1024 * 1024
+MAX_TOTAL_STREAM_BYTES = 8 * 1024 * 1024
 MAX_STREAMS = 80
 MAX_PAGES = 40
 _OBJ = re.compile(rb"<<(.*?)>>\s*stream\r?\n", re.S)
@@ -44,8 +45,9 @@ def _unescape(s: bytes) -> str:
 def _streams(data: bytes) -> list[bytes]:
     """Decompressed content streams (or raw streams when they are not compressed)."""
     out: list[bytes] = []
+    total_bytes = 0
     for stream_no, m in enumerate(re.finditer(rb"stream\r?\n", data)):
-        if stream_no >= MAX_STREAMS:
+        if stream_no >= MAX_STREAMS or total_bytes >= MAX_TOTAL_STREAM_BYTES:
             break
         start = m.end()
         end = data.find(b"endstream", start)
@@ -56,18 +58,21 @@ def _streams(data: bytes) -> list[bytes]:
         if b"FlateDecode" in head:
             try:
                 inflater = zlib.decompressobj()
-                body = inflater.decompress(body, MAX_STREAM_BYTES + 1)
-                if len(body) > MAX_STREAM_BYTES or inflater.unconsumed_tail:
+                limit = min(MAX_STREAM_BYTES, MAX_TOTAL_STREAM_BYTES - total_bytes)
+                body = inflater.decompress(body, limit + 1)
+                if len(body) > limit or inflater.unconsumed_tail:
                     continue
-                remaining = MAX_STREAM_BYTES - len(body)
-                body += inflater.flush(remaining)
-                if len(body) > MAX_STREAM_BYTES:
+                remaining = limit - len(body)
+                if remaining:
+                    body += inflater.flush(remaining)
+                if len(body) > limit:
                     continue
             except (zlib.error, ValueError, OverflowError):
                 continue
-        if len(body) > MAX_STREAM_BYTES:
+        if len(body) > MAX_STREAM_BYTES or total_bytes + len(body) > MAX_TOTAL_STREAM_BYTES:
             continue
         out.append(body)
+        total_bytes += len(body)
     return out
 
 
@@ -131,6 +136,8 @@ def attachments_text(attachments) -> tuple[str, list[str]]:
     blocks, names = [], []
     budget = MAX_CHARS
     for item in attachments[:4]:
+        if budget <= 0:
+            break
         if not isinstance(item, dict):
             continue
         name = str(item.get("name") or "attachment")[:80]

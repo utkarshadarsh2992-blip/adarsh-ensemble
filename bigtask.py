@@ -152,8 +152,15 @@ async def decompose(client, text: str, errors: dict | None = None) -> list[dict]
 
 def brief(text: str, topics: list[dict], limit: int = 8000) -> str:
     """Council question: numbered sub-topic list (exact asks + key facts), then as much original text as fits."""
+    total_chunks = len(split_chunks(text))
+    analysed_chunks = min(total_chunks, max(0, BIG_MAX_CHUNKS))
     lines = [f"[Long message ({len(text):,} chars) split into {len(topics)} sub-topics. "
              "Answer EVERY sub-topic under its own heading '## k. title', in this order.]"]
+    if total_chunks > analysed_chunks:
+        omitted = total_chunks - analysed_chunks
+        lines.append(f"IMPORTANT: Only the first {analysed_chunks} of {total_chunks} input chunks were analysed; "
+                     f"the final {omitted} chunk(s) were omitted by the configured limit. Do not imply full coverage; "
+                     "tell the user to split and resend the omitted part.")
     for k, t in enumerate(topics, 1):
         lines.append(f"{k}. {t['title']}" + (f" | Ask: {t['ask']}" if t["ask"] else "")
                      + (f" | Facts: {t['context']}" if t["context"] else ""))
