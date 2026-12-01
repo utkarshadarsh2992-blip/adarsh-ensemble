@@ -3,11 +3,11 @@ import {parseFeed,decodeEntities,normalizeUrl,sha256,jaccard,relevant,isStateMed
 import {extractJson,parseScores,reviewerResult} from '../functions/_shared/scoring.ts';
 import {MemoryStore} from '../functions/_shared/store.ts';
 import {budgetState, digestDue, localDay} from '../functions/_shared/budget.ts';
-import {alertThreshold,canAlert,htmlEscape,splitTelegram} from '../functions/_shared/alerts.ts';
+import {alertThreshold,canAlert,htmlEscape,splitTelegram,telegram} from '../functions/_shared/alerts.ts';
 import {fcmPayload,serviceToken} from '../functions/_shared/fcm.ts';
 import {constantTime,handleApi} from '../functions/_shared/api.ts';
 import {run as ingest,selectDueFeeds} from '../functions/news-ingest/index.ts';
-import {run as score} from '../functions/news-score/index.ts';
+import {run as score,attemptAlert,retryFailedAlerts} from '../functions/news-score/index.ts';
 import {run as digest} from '../functions/news-digest/index.ts';
 
 Deno.test('RSS 2.0 CDATA/entities and Atom parse',async()=>{const rss=`<rss><channel><item><title><![CDATA[Nvidia &amp; chips]]></title><link>https://x.test/a?utm_source=z</link><description>Hi &amp; bye</description><pubDate>Wed, 25 Nov 2026 10:00:00 GMT</pubDate><source url="https://publisher.test">Pub</source></item></channel></rss>`;const atom=`<feed><entry><title>Rocket &amp; launch</title><link href="https://a.test/r"/><summary><![CDATA[Summary]]></summary><updated>2026-11-25T10:00:00Z</updated></entry></feed>`;const a=parseFeed(rss),b=parseFeed(atom);assertEquals(a[0].title,'Nvidia & chips');assertEquals(a[0].publisher,'Pub');assertEquals(b[0].url,'https://a.test/r');assertEquals(decodeEntities('a&nbsp;&amp;&#39;'),"a &'");assert((await sha256('x')).length===64)});
@@ -312,4 +312,103 @@ Deno.test('patterns: shared-name hints list headline words that appear in 2+ nam
   assert(!/waaree/.test(h),h);            // same region only
   assert(!/news|with/.test(h),h);
   assert(patternPrompt(items as any).includes('Shared names'));
+});
+
+
+Deno.test('ingest dedupes normalized article URLs, not shared RSS publisher source URLs', async () => {
+  const store = new MemoryStore();
+  const first = {
+    id: 'a-feed', url: 'https://feed-a.test/rss', kind: 'rss', grp: 'test', region: 'US', tag_hint: 'AI',
+    state_media: false, every_min: 5, active: true, fail_count: 0, name: 'Feed A',
+  } as any;
+  const second = { ...first, id: 'b-feed', url: 'https://feed-b.test/rss', name: 'Feed B' };
+  store.feeds = [first, second];
+  const articleOne = `<item><title>OpenAI launches a new model</title><link>https://publisher.test/story-one?utm_source=feed-a</link><description>AI model release</description><source url="https://publisher.test">Publisher</source></item>`;
+  const articleTwo = `<item><title>Nvidia announces a new AI chip</title><link>https://publisher.test/story-two</link><description>AI chip launch</description><source url="https://publisher.test">Publisher</source></item>`;
+  const fake: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url === first.url) return new Response(`<rss><channel>${articleOne}${articleTwo}</channel></rss>`, { status: 200 });
+    if (url === second.url) return new Response(`<rss><channel>${articleOne.replace('utm_source=feed-a', 'utm_campaign=feed-b')}</channel></rss>`, { status: 200 });
+    throw new Error(`Unexpected feed ${url}`);
+  };
+
+  const summary = await ingest(store, fake, new Date('2026-11-29T12:00:00.000Z'));
+  assertEquals(summary.items, 2);
+  assertEquals(store.items.length, 2);
+  assertEquals(store.items.map((item) => item.url).sort(), [
+    'https://publisher.test/story-one',
+    'https://publisher.test/story-two',
+  ]);
+  assert(store.items.every((item) => item.n_sources === 1 && item.sources.length === 1));
+});
+
+Deno.test('Telegram requires HTTP success and the JSON ok acknowledgement', async () => {
+  const rejected = await telegram(async () => new Response(JSON.stringify({ ok: false, error_code: 400, description: 'chat not found' }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  }), 'test-token', 'test-chat', 'hello');
+  assertEquals(rejected.ok, false);
+  assertEquals(rejected.error, 'Telegram API error 400: chat not found');
+
+  const accepted = await telegram(async () => new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  }), 'test-token', 'test-chat', 'hello');
+  assertEquals(accepted.ok, true);
+});
+
+Deno.test('failed alert dispatch stays unbroken and retries transient channel failures at most three times', async () => {
+  const store = new MemoryStore();
+  const firstAt = new Date('2026-11-29T12:00:00.000Z');
+  await store.setKV('telegram:chat_id', 'test-chat');
+  await store.setKV('fcm:access', { token: 'test-access-token', exp: Math.floor(Date.now() / 1000) + 3600 });
+  await store.upsertDevice({ device_id: 'test-device', fcm_token: 'test-fcm-token', platform: 'android', app_version: '', updated_at: firstAt.toISOString() });
+  const item = await store.insertItem({
+    title: 'Confirmed AI launch', points: ['Independent report confirms the launch'], score: 9,
+    verified: 'confirmed', state_media: false, status: 'scored', breaking: false,
+    created_at: firstAt.toISOString(), url: 'https://publisher.test/confirmed-ai-launch',
+  });
+  const oldTelegram = Deno.env.get('TELEGRAM_BOT_TOKEN');
+  const oldFcm = Deno.env.get('FCM_SERVICE_ACCOUNT');
+  Deno.env.set('TELEGRAM_BOT_TOKEN', 'test-telegram-token');
+  Deno.env.set('FCM_SERVICE_ACCOUNT', JSON.stringify({ project_id: 'test-project' }));
+  let telegramCalls = 0;
+  let fcmCalls = 0;
+  const fake: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.includes('api.telegram.org')) {
+      telegramCalls++;
+      return new Response(JSON.stringify({ ok: false, error_code: 400, description: 'chat not found' }), { status: 200 });
+    }
+    if (url.includes('fcm.googleapis.com')) {
+      fcmCalls++;
+      return new Response(JSON.stringify({ error: { status: 'UNAVAILABLE', message: 'private-response-detail-token-should-not-leak' } }), { status: 503 });
+    }
+    throw new Error(`Unexpected request ${url}`);
+  };
+
+  try {
+    assertEquals(await attemptAlert(store, fake, item, store.settings, firstAt, 0), false);
+    assertEquals(item.alerted_at, null);
+    assertEquals(item.breaking, false);
+    assertEquals(store.alerts.length, 2);
+    const fcmFailure = store.alerts.find((row) => row.channel === 'fcm')!;
+    assertEquals(fcmFailure.ok, false);
+    assertEquals(fcmFailure.error, 'FCM HTTP 503 (UNAVAILABLE)');
+    assertEquals(fcmFailure.error.includes('private-response-detail-token'), false);
+
+    assertEquals(await retryFailedAlerts(store, fake, new Date(firstAt.getTime() + 5 * 60_000)), 0);
+    assertEquals(fcmCalls, 2);
+    assertEquals(await retryFailedAlerts(store, fake, new Date(firstAt.getTime() + 20 * 60_000)), 0);
+    assertEquals(fcmCalls, 3);
+    assertEquals(await retryFailedAlerts(store, fake, new Date(firstAt.getTime() + 21 * 60_000)), 0);
+    assertEquals(fcmCalls, 3);
+    assertEquals(telegramCalls, 3);
+    assertEquals(store.alerts.length, 6);
+    assertEquals(item.alerted_at, null);
+    assertEquals(item.breaking, false);
+  } finally {
+    if (oldTelegram === undefined) Deno.env.delete('TELEGRAM_BOT_TOKEN'); else Deno.env.set('TELEGRAM_BOT_TOKEN', oldTelegram);
+    if (oldFcm === undefined) Deno.env.delete('FCM_SERVICE_ACCOUNT'); else Deno.env.set('FCM_SERVICE_ACCOUNT', oldFcm);
+  }
 });

@@ -342,7 +342,7 @@ extern "C" JNIEXPORT jstring JNICALL Java_app_adarsh_ensemble_OpenModelsNative_n
         g_model = llama_model_load_from_file(path.c_str(), params);
         if (!g_model) { const bool was_cancelled = cancelled(state); free_loaded_locked(); finish_request(request_id, flag); return result_json(env, result_error(was_cancelled ? "Cancelled" : "GGUF load fail hua.", was_cancelled)); }
         if (cancelled(state)) { free_loaded_locked(); finish_request(request_id, flag); return result_json(env, result_error("Cancelled", true)); }
-        llama_context_params cp = llama_context_default_params(); cp.n_ctx = static_cast<uint32_t>(context); cp.n_batch = std::min<uint32_t>(cp.n_ctx, 512); cp.n_ubatch = cp.n_batch; cp.n_threads = std::max(1, std::min(4, static_cast<int>(threads))); cp.n_threads_batch = cp.n_threads;
+        llama_context_params cp = llama_context_default_params(); cp.n_ctx = static_cast<uint32_t>(context); cp.n_batch = std::min<uint32_t>(cp.n_ctx, 512); cp.n_ubatch = std::min<uint32_t>(cp.n_batch, 128); cp.n_threads = std::max(1, std::min(4, static_cast<int>(threads))); cp.n_threads_batch = cp.n_threads;
         g_ctx = llama_init_from_model(g_model, cp);
         if (!g_ctx) { free_loaded_locked(); finish_request(request_id, flag); return result_json(env, result_error("Model context create nahi hua.")); }
         g_loaded_id = model_id; g_loaded_context = llama_n_ctx(g_ctx); g_loaded_batch = llama_n_batch(g_ctx);

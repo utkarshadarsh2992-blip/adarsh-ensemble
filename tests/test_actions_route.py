@@ -69,6 +69,17 @@ def test_normal_question_still_goes_to_model(no_models):
 
 
 @pytest.mark.parametrize("question", (
+    "Milk ka rate 25 tareek Begusarai mein",
+    "Begusarai me doodh ka rate kitna hai?",
+))
+def test_milk_price_question_is_not_interpreted_as_voice_setting(no_models, question):
+    r = ask(question)
+    r = r[0] if isinstance(r, list) else r
+    assert r["type"] == "text"
+    assert no_models and no_models[0][0] == "gpt-oss-120b"
+
+
+@pytest.mark.parametrize("question", (
     "What do cloud GPU providers charge?",
     "How much RAM does a cloud GPU provider offer?",
     "How much storage does the cloud GPU have?",

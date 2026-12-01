@@ -1020,12 +1020,14 @@ class MainActivity : AppCompatActivity() {
         fun liveStart(json: String): String = onMain {
             val a = current!!
             val cfg = try { JSONObject(json) } catch (_: Exception) { JSONObject() }
-            val key = (a.applicationContext as AdarshApp).keys.first("GEMINI_API_KEY")
+            val geminiKeys = (a.applicationContext as AdarshApp).keys.all("GEMINI_API_KEY")
+            val key = geminiKeys.firstOrNull()
             if (key.isNullOrBlank()) return@onMain JSONObject().put("ok", false).put("state", "error")
                 .put("message", "Gemini API key nahi mili. Controller > Keys & settings me daalo.").toString()
             WakeWordService.pause(a, "live")
             a.stopLiveCamera(notify = false)
             cfg.put("key", key)
+            cfg.put("keys", org.json.JSONArray(geminiKeys))
             val session = a.live ?: AdarshLive(a) { ev -> a.liveEvent(ev) }.also { a.live = it }
             if (session.active()) session.stop()
             if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

@@ -300,6 +300,12 @@ test('Qwen3 0.6B downloads only after confirmation and selects the verified nati
   app.window.__adarshResult(calls[1].id, JSON.stringify({ ok: true, models: [{ id }], loaded: id, busy: false, importing: false }), null);
   await wait(0);
   assert.equal(app.OpenModels.getState().busy, false);
+  const other = 'm_fedcba9876543210fedcba9876543210';
+  app.OpenModels.setModel(other);
+  app.OpenModels.loadModel(other);
+  app.window.__adarshResult(calls[2].id, JSON.stringify({ ok: true, models: [{ id }, { id: other }], downloaded_model: id, loaded: other, busy: false, importing: false }), null);
+  await wait(0);
+  assert.equal(app.OpenModels.snapshot().model, other, 'cached download metadata must not reselect Qwen on another model load');
 });
 
 test('switching backend clears the old catalog rather than showing API aliases as local files', async t => {

@@ -43,10 +43,13 @@ def test_generation_contract_resets_kv_and_prefills_in_bounded_batches():
     assert "std::min<size_t>(batch_capacity, prompt.size() - offset)" in cpp
     assert "llama_batch_init(capacity, 0, 1)" in cpp
     assert "struct AbortGuard" in cpp and "struct SamplerGuard" in cpp and "struct BatchGuard" in cpp
+    assert "cp.n_ubatch = std::min<uint32_t>(cp.n_batch, 128)" in cpp
     assert "Token decode failed" in cpp and '"incomplete", hit_limit' in cpp
     kotlin = KOTLIN.read_text()
     assert "loadContext != contextSize" in kotlin
     assert "busy = true" in kotlin and "activeRequests" in kotlin
+    load_code = kotlin.split("private fun load(requestId:", 1)[1].split("private fun unload()", 1)[0]
+    assert load_code.index("OpenModelsNative.unload()") < load_code.index("val memory = ActivityManager.MemoryInfo()")
 
 
 def test_jni_unicode_and_history_are_not_modified_utf8_or_content_only():

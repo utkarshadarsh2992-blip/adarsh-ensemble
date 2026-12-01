@@ -412,12 +412,48 @@ const Chat = (() => {
     const a = h('div', { class: 'actions' });
     a.append(h('button', { 'aria-label': 'Copy', on: { click: async () => { toast(await copyText(m.reply.text || speechOf(m.reply)) ? 'Copied' : 'Copy yahan available nahi'); } } }, icon('copy', 's')));
     if (TTS.ok() && !(m.localOnly && m.openModelsBackend === 'offline')) a.append(h('button', { 'aria-label': 'Read aloud', on: { click: () => { if (TTS.speaking()) { TTS.stop(); return; } toast('Bol raha hoon… dobara tap = stop'); TTS.speak(m.reply.type === 'text' ? m.reply.text : txt()); } } }, icon('speaker', 's')));
+    const sources = replySources(m.reply);
+    if (sources.length) a.append(h('button', { 'aria-label': 'Open web sources', title: 'Web sources', on: { click: () => sourceLinksSheet(sources) } }, icon('globe', 's')));
     ['up', 'dn'].forEach(k => a.append(h('button', { 'aria-label': k === 'up' ? 'Good answer' : 'Bad answer', 'aria-pressed': String(m.fb === k), on: { click: (e) => { m.fb = m.fb === k ? null : k; save(); e.currentTarget.parentNode.replaceWith(actionsEl(m, isLast)); Bus.emit('feedback', { id: m.id, fb: m.fb }); if (m.reply && m.reply.master && m.fb) { if (m.fb === 'dn') Lessons.feedbackSheet(); else Lessons.good(m); } } } }, icon(k === 'up' ? 'thumbup' : 'thumbdn', 's'))));
     if (isLast && m.reply.type !== 'actions') a.append(h('button', { 'aria-label': 'Retry', title: 'Retry', on: { click: retry } }, icon('refresh', 's')));
     const used = m.reply && m.reply.uiMode && m.reply.uiMode !== 'standard' ? Modes.get(m.reply.uiMode) : null;
     if (used) a.append(h('span', { class: 'meta', title: 'Answered in ' + used.name + ' mode' }, icon(used.ic, 's'), used.name));
     else if (m.reply && (m.reply.std === '2.9' || m.reply.std === '9.2')) a.append(h('span', { class: 'meta', title: 'Answered in Standard ' + m.reply.std }, icon('sparkle', 's'), m.reply.std));
     return a;
+  }
+  function replySources(reply) {
+    const found = [], seen = new Set();
+    const add = (raw, title = '') => {
+      const url = safeSourceUrl(String(raw || '').replace(/[.,;:!?]+$/, ''));
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      let label = String(title || '').trim();
+      if (!label || /^https?:\/\//i.test(label)) { try { label = new URL(url).hostname.replace(/^www\./, ''); } catch (_) { label = url; } }
+      found.push({ url, title: label });
+    };
+    for (const key of ['sources', 'references', 'citations']) {
+      const rows = reply && reply[key];
+      if (Array.isArray(rows)) rows.forEach(row => row && typeof row === 'object' && add(row.url || row.uri, row.title || row.publisher || row.name));
+    }
+    const parts = reply ? ['text', 'summary', 'question', 'answer', 'pro', 'con', 'verdict'].map(k => reply[k]).filter(v => typeof v === 'string') : [];
+    const re = /https?:\/\/[^\s<>()]+/ig;
+    for (const part of parts) {
+      let match;
+      while ((match = re.exec(part))) {
+        const lineStart = part.lastIndexOf('\n', match.index - 1) + 1;
+        const prefix = part.slice(lineStart, match.index).replace(/^\s*(?:[-*•]\s*)?(?:\[S\d+\]\s*)?/i, '').replace(/\s*[—–-]\s*$/, '').trim();
+        add(match[0], prefix);
+      }
+      re.lastIndex = 0;
+    }
+    return found.slice(0, 12);
+  }
+  function sourceLinksSheet(sources) {
+    sheet({ title: 'Web sources', tall: true, build(body) {
+      sources.forEach((s, i) => body.append(h('div', { class: 'source-row' },
+        h('b', {}, String(i + 1)), externalAnchor(s.url, s.title || s.url, { style: 'color:var(--fg)' }),
+        externalAnchor(s.url, icon('globe', 's'), { class: 'source-web', 'aria-label': 'Open source on web', title: 'Open source on web' }))));
+    } });
   }
 
   /* ---------- model calls: which model is being asked, and which one failed ---------- */

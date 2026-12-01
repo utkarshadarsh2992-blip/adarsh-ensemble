@@ -350,7 +350,8 @@ test('__adarshOpen routes News notifications to details without a budget-setting
   await until(() => /Reuters \+ AP dono/.test(text(m.document.querySelector('.sheet') || {})));
   const t = text(m.document.querySelector('.sheet'));
   assert.match(t, /Notification wali/); assert.match(t, /SARKARI/); assert.match(t, /Debate with AI/);
-  assert.equal([...m.document.querySelectorAll('.sheet a')].filter(x => /x\.cn/.test(x.href)).length, 0);
+  const upgradedSource = [...m.document.querySelectorAll('.sheet a')].find(x => /x\.cn/.test(x.href));
+  assert.equal(upgradedSource && upgradedSource.href, 'https://x.cn/');
   assert.ok(m.document.querySelector('#v-news.on'));
   m.close();
 });

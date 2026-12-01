@@ -106,13 +106,13 @@ test('Sources blocks collapse into a counted card with clickable links', t => {
   assert.ok(card);
   assert.equal(card.open, false);
   assert.match(text(card.querySelector('summary')), /Sources \(2\)/);
-  assert.deepEqual([...card.querySelectorAll('a')].map(a => a.href), ['https://one.example/a', 'https://two.example/b']);
+  assert.deepEqual([...card.querySelectorAll('.source-link-wrap > a:first-child')].map(a => a.href), ['https://one.example/a', 'https://two.example/b']);
   const plain = app.md('Answer.\n\nSources:\n[S1] [One](https://one.example/a)\n[S2] Two https://two.example/b');
   assert.match(text(plain.querySelector('.source-fold summary')), /Sources \(2\)/);
   const mixed = app.md('Answer.\n\nSources:\n[S1] Provider: One — https://one.example/a\n[S2] Provider: Two — https://two.example/b\n\n**Sources**\n- [One again](https://one.example/a)\n- [Unsafe](javascript:alert(1))');
   const mixedCard = mixed.querySelector('.source-fold');
   assert.match(text(mixedCard.querySelector('summary')), /Sources \(3\)/);
-  assert.deepEqual([...mixedCard.querySelectorAll('a')].map(a => a.getAttribute('href')), ['https://one.example/a', 'https://two.example/b']);
+  assert.deepEqual([...mixedCard.querySelectorAll('.source-link-wrap > a:first-child')].map(a => a.getAttribute('href')), ['https://one.example/a', 'https://two.example/b']);
   assert.equal(mixedCard.querySelectorAll('a[href^="javascript:"]').length, 0);
   assert.match(text(mixedCard), /javascript:alert\(1\)/);
   assert.equal([...mixed.querySelectorAll('p')].some(p => /Provider: One/.test(text(p))), false);
@@ -125,8 +125,34 @@ test('consulted source cards preserve sparse turn IDs without rebinding them', t
   assert.ok(card);
   assert.equal(card.open, false);
   assert.deepEqual([...card.querySelectorAll('.source-row b')].map(text), ['S2', 'S5']);
-  assert.deepEqual([...card.querySelectorAll('a')].map(a => a.href), ['https://two.example/a', 'https://five.example/b']);
+  assert.deepEqual([...card.querySelectorAll('.source-link-wrap > a:first-child')].map(a => a.href), ['https://two.example/a', 'https://five.example/b']);
   assert.match(text(card.querySelector('summary')), /Sources \(2\)/);
+});
+
+test('bare source URLs become clickable and the web action opens a source list', t => {
+  const app = mount(); t.after(() => app.close());
+  const opened = [];
+  app.window.AdarshNative = { openExternal(url) { opened.push(url); return true; } };
+  const reply = 'Gravity is a force.\n\nSources:\narXiv: Poincaré Gauge Theories for Lineal Gravity — http://arxiv.org/abs/gr-qc/9209013v2';
+  const prose = app.md(reply);
+  const sourceLink = prose.querySelector('.source-link-wrap > a:first-child');
+  assert.ok(sourceLink, 'publisher/title row is clickable');
+  assert.equal(sourceLink.href, 'https://arxiv.org/abs/gr-qc/9209013v2');
+  const bare = app.md('See https://example.org/report for details. p.').querySelector('a');
+  assert.equal(bare.href, 'https://example.org/report');
+  assert.equal(bare.nextSibling.textContent, ' for details. p.');
+
+  app.S.chats = [{ id: 'source-chat', title: 'Sources', ts: 1, msgs: [{ id: 'assistant-1', role: 'assistant', ts: 2, reply: { type: 'text', text: reply } }] }];
+  app.S.cur = 'source-chat'; app.Chat.renderThread();
+  const web = app.document.querySelector('button[aria-label="Open web sources"]');
+  assert.ok(web, 'the answer action row has a web button');
+  web.click();
+  const sheet = app.document.querySelector('.sheet[aria-label="Web sources"]');
+  assert.ok(sheet);
+  const link = sheet.querySelector('a[href="https://arxiv.org/abs/gr-qc/9209013v2"]');
+  assert.ok(link);
+  link.click();
+  assert.deepEqual(opened, ['https://arxiv.org/abs/gr-qc/9209013v2']);
 });
 
 test('normal paragraph taps do nothing, while code copy uses copyText', async t => {

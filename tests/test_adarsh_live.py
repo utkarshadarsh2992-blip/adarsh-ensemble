@@ -42,7 +42,9 @@ def test_setup_message_shape():
     assert 'optBoolean("interrupted")' in LIVE
     # the real reason arrives in the close frame, so it must reach the page (this is what looked like "connect nahi hua")
     assert 'override fun onClosing(webSocket: WebSocket, code: Int, reason: String)' in LIVE
-    assert 'put("type", "error")' in LIVE and '"Live nahi chala — "' in LIVE
+    assert 'put("type", "error").put("message", userMessage)' in LIVE
+    assert "Gemini Live ka quota ya billing limit hit hua." in LIVE
+    assert "trace.takeLast(3).joinToString(\" | \")" not in LIVE
     # a refused model falls back instead of leaving the screen on "Connecting…"
     assert "FALLBACK" not in LIVE and "next()" in LIVE
 
@@ -53,7 +55,7 @@ def test_every_endpoint_and_auth_variant_is_tried():
     assert 'Variant("v1beta", false), Variant("v1alpha", false)' in LIVE
     # each attempt is time-boxed and its outcome is kept, so the failure message says which one failed and why
     assert "SETUP_TIMEOUT_MS = 8_000L" in LIVE
-    assert 'note("timeout")' in LIVE and 'trace.takeLast(3).joinToString(" | ")' in LIVE
+    assert 'note("timeout")' in LIVE and 'trace.takeLast(3)' in LIVE
     # Settings > Test Adarsh Live checks key + network with plain HTTPS before blaming the socket
     assert 'fun probe(ctx: Context, emit: (JSONObject) -> Unit)' in LIVE
     assert "https://generativelanguage.googleapis.com/v1beta/models/" in LIVE
@@ -82,8 +84,8 @@ def test_key_is_never_placed_in_the_url_first():
     # header first, documented ?key= form only as a fallback, and the key is read on the device
     assert 'b.header("x-goog-api-key", key)' in LIVE
     assert '"?key=" + key' in LIVE
-    assert 'AdarshApp).keys.first("GEMINI_API_KEY")' in ACTIVITY
-    assert "keys.first(\"GEMINI_API_KEY\")" in ACTIVITY
+    assert 'AdarshApp).keys.all("GEMINI_API_KEY")' in ACTIVITY
+    assert 'cfg.put("keys", org.json.JSONArray(geminiKeys))' in ACTIVITY
 
 
 def test_a_dead_network_fails_fast_instead_of_burning_every_timeout():
@@ -217,3 +219,34 @@ def test_live_audio_teardown_unblocks_workers_before_join_and_restores_normal_vo
     assert handoff.index("live?.stop()") < handoff.index("BackgroundVoiceService.start")
     live_stop = ACTIVITY.split("fun liveStop(): String")[1].split("// ---- speech out")[0]
     assert live_stop.index("stopLiveCamera") < live_stop.index("a.live?.stop()")
+
+
+def test_extended_thinking_payload_and_tool_behavior_are_model_specific():
+    setup = LIVE.split("private fun setupJson(model: String, shape: Int)")[1].split("private fun preflight()")[0]
+    assert 'if (role == "think") generation.put("thinkingConfig", JSONObject().put("thinkingLevel", "HIGH"))' in setup
+    assert '.put("behavior", "NON_BLOCKING")' in setup
+    # The normal model configuration only includes response modality and speech config.
+    assert 'if (role == "think")' in setup
+
+
+def test_gemini_quota_rotates_configured_key_slots_without_model_fallback():
+    assert 'cfg.optJSONArray("keys")' in LIVE and "keySlots = if (configuredKeys == null)" in LIVE
+    assert "private fun isQuotaFailure(detail: String): Boolean" in LIVE
+    assert "private fun retryWithNextKey(): Boolean" in LIVE
+    assert "key = keySlots[nextIndex]" in LIVE and "reconnect(model)" in LIVE
+    assert "if (!isQuotaFailure(lastWhy)) return false" in LIVE
+    assert "if (nextIndex !in keySlots.indices)" in LIVE
+
+
+def test_extended_thinking_filler_turn_stays_thinking_until_idle():
+    assert 'obj.optString("interactionStatus")' in LIVE and 'sc.optString("interactionStatus")' in LIVE
+    assert '"IN_PROGRESS" -> if (!interactionInProgress)' in LIVE
+    assert '"IDLE" -> if (interactionInProgress)' in LIVE
+    playback = LIVE.split("private fun finishPlaybackTurn()")[1].split("private fun startMic()")[0]
+    assert 'if (interactionInProgress) "thinking" else "listening"' in playback
+
+
+def test_live_error_copy_does_not_show_raw_provider_details():
+    assert "const clean = String(m || 'Adarsh Live abhi connect nahi hua.').slice(0, 180);" in VOICE
+    assert "caption('', clean + ' Normal voice par ja raha hoon.');" in VOICE
+    assert "caption('', 'Adarsh Live: ' + m" not in VOICE

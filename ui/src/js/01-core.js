@@ -73,8 +73,15 @@ function safeExternalUrl(u) {
   if (!raw || raw.startsWith('//')) return null;
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'https:' ? parsed.href : null;
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : null;
   } catch (e) { return null; }
+}
+/* Explicit citations may arrive as HTTP RSS links. Upgrade those only; keep the general link policy strict. */
+function safeSourceUrl(u) {
+  if (typeof u !== 'string') return null;
+  const raw = u.trim();
+  if (!raw || raw.startsWith('//')) return null;
+  return safeExternalUrl(raw.replace(/^http:\/\//i, 'https://'));
 }
 function externalAnchor(href, label, extra = {}) {
   const safe = safeExternalUrl(href);
@@ -211,7 +218,7 @@ function inline(text) {
   const out = [];
   /* alternation order matters: code, then maths ($$x$$, \(x\), $x$), then bold, italic, links.
      `$x$` follows the usual rule so prices stay prices: no space after the opening $, none before the closing $, and the closing $ is not followed by a digit. */
-  const re = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\([^\n]*?\\\)|\$(?=[^\s$])[^$\n]*?[^\s$\\]\$(?!\d)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  const re = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\([^\n]*?\\\)|\$(?=[^\s$])[^$\n]*?[^\s$\\]\$(?!\d)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+)/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
@@ -223,8 +230,12 @@ function inline(text) {
     else if (t.startsWith('**')) out.push(h('strong', {}, t.slice(2, -2)));
     else if (t[0] === '*') out.push(h('em', {}, t.slice(1, -1)));
     else {
-      const mm = /\[([^\]]+)\]\((.+)\)/.exec(t), href = mm && safeExternalUrl(mm[2]);
-      out.push(href ? externalAnchor(href, mm[1], { style: 'color:var(--sel)' }) : t);
+      const mm = /^\[([^\]]+)\]\((.+)\)$/.exec(t);
+      const raw = mm ? mm[2] : t;
+      const url = mm ? raw : raw.replace(/[.,;:!?]+$/, '');
+      const href = safeSourceUrl(url);
+      out.push(href ? externalAnchor(href, mm ? mm[1] : href, { style: 'color:var(--sel)' }) : t);
+      if (!mm && url !== raw) out.push(raw.slice(url.length));
     }
     last = m.index + t.length;
   }
@@ -257,9 +268,9 @@ function sourceLine(raw) {
   const n = num ? num[1].toUpperCase() : '';
   if (num) line = line.slice(num[0].length).trim();
   const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(line);
-  if (link) return { n, title: link[1], url: safeExternalUrl(link[2]) };
+  if (link) return { n, title: link[1], url: safeSourceUrl(link[2]) };
   const url = /(https?:\/\/[^\s)]+)\s*\)?$/.exec(line);
-  const cleanUrl = url ? safeExternalUrl(url[1].replace(/[.,;]$/, '')) : null;
+  const cleanUrl = url ? safeSourceUrl(url[1].replace(/[.,;:!?]$/, '')) : null;
   const title = url ? line.slice(0, url.index).replace(/[\s(]+$/, '') : line;
   return { n, title: title || (cleanUrl || line), url: cleanUrl };
 }
@@ -270,7 +281,7 @@ function isSourcesHeading(line) {
 
 function isSourceLine(line) {
   const clean = String(line || '').trim();
-  return /^(?:[-*•]\s+)?(?:\[S\d+\]\s+.+|\[[^\]]+\]\([^)]*\)|https?:\/\/\S+)/i.test(clean);
+  return /^(?:[-*•]\s+)?(?:\[S\d+\]\s+.+|\[[^\]]+\]\([^)]*\)|https?:\/\/\S+|.+https?:\/\/\S+)/i.test(clean);
 }
 
 function dedupeSourceRows(rows) {
@@ -303,7 +314,7 @@ function sourcesCard(rows) {
     h('summary', {}, icon('link', 's'), 'Sources (' + rows.length + ')', h('span', { class: 'sp' }), icon('chev', 'chev')),
     h('div', { class: 'source-list' }, rows.map((s, i) => h('div', { class: 'source-row' },
       h('b', {}, s.n || '[S' + (i + 1) + ']'), s.url
-        ? externalAnchor(s.url, s.title || s.url)
+        ? h('span', { class: 'source-link-wrap' }, externalAnchor(s.url, s.title || s.url), externalAnchor(s.url, icon('globe', 's'), { class: 'source-web', 'aria-label': 'Open source on web', title: 'Open source on web' }))
         : h('span', {}, s.title)))));
 }
 

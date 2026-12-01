@@ -115,6 +115,11 @@ def _parse_settings(t: str) -> dict | None:
         m = re.search(rf"\b{re.escape(alias)}\b\s*(?:ko|is|=|:)?\s*(?:set|change|update|karo|kar do)?\s+(.+)$", t, re.I)
         if m:
             value = _clean(m.group(1))
+            # Bare "rate" means a voice setting only when followed by a numeric value.
+            # Otherwise ordinary questions such as "milk ka rate ... Begusarai mein"
+            # must reach the answer model, not the voice-speed validator.
+            if alias == "rate" and not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", value):
+                continue
             if value:
                 return _step("settings.update", key=key, value=value)
     return None
@@ -136,7 +141,7 @@ _SWITCHES = (   # (pattern naming the feature, settings key); first match wins, 
 )
 def _is_question(t: str) -> bool:
     low = re.sub(r"\s+", " ", (t or "").lower()).strip()
-    return bool(re.search(r"\b(?:kya|kaise|kyu|kyun|why|what|how|kaun|kaunsa|which|explain|samjhao|batao|baare)\b", low)) and not re.search(rf"\b{_DO}\s*$", low)
+    return bool(re.search(r"\b(?:kya|kitna|kitni|kitne|kaise|kyu|kyun|why|what|how|kaun|kaunsa|which|explain|samjhao|batao|baare)\b", low)) and not re.search(rf"\b{_DO}\s*$", low)
 def _parse_app_setting(t: str) -> dict | None:
     """Plain commands for the app's own switches and choices ("web search off karo", "physics mode on karo",
     "council deep karo"). Questions about a setting ("physics mode kya hai") are not commands."""

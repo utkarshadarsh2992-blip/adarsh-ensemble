@@ -34,7 +34,7 @@ function mount({ route } = {}) {
   w.ADARSH_BACKEND = { async send(req, o = {}) { return route ? route(req, o) : { type: 'text', text: 'ok' }; }, async ping() { return { ok: true }; } };
   const ctx = dom.getInternalVMContext();
   for (const file of ORDER) new vm.Script(fs.readFileSync(path.join(UI, 'src', file), 'utf8'), { filename: path.join(UI, 'src', file) }).runInContext(ctx);
-  new vm.Script('globalThis.TEST = { S, Chat, Council, Productivity, Backend, md, safeExternalUrl, load, saveNow };').runInContext(ctx);
+  new vm.Script('globalThis.TEST = { S, Chat, Council, Productivity, Backend, md, safeExternalUrl, safeSourceUrl, load, saveNow };').runInContext(ctx);
   return { dom, window: w, document: w.document, ...w.TEST, close: () => dom.window.close() };
 }
 
@@ -42,6 +42,9 @@ test('backend/model URLs never become unsafe anchors, while absolute HTTPS links
   const app = mount(); t.after(() => app.close());
   for (const bad of ['javascript:alert(1)', 'data:text/html,<svg>', 'vbscript:msgbox(1)', 'blob:https://evil.test/x', 'file:///etc/passwd', '//evil.test/x', 'not a URL']) assert.equal(app.safeExternalUrl(bad), null, bad);
   assert.equal(app.safeExternalUrl('https://example.com/a'), 'https://example.com/a');
+  assert.equal(app.safeExternalUrl('http://example.com/a'), null);
+  assert.equal(app.safeSourceUrl('http://example.com/a'), 'https://example.com/a');
+  assert.equal(app.safeSourceUrl('javascript:alert(1)'), null);
   const root = app.md('[bad](javascript:alert(1)) [data](data:text/html,x) [good](https://example.com/a)');
   assert.equal(root.querySelectorAll('a').length, 1);
   assert.equal(root.querySelector('a').getAttribute('href'), 'https://example.com/a');
@@ -57,8 +60,9 @@ test('research and council source URLs render unsafe values as text, not links',
   return app.Chat.submit('research this').then(async () => {
     await settle();
     const sourceLinks = [...app.document.querySelectorAll('.src a')];
-    assert.equal(sourceLinks.length, 1);
-    assert.equal(sourceLinks[0].getAttribute('href'), 'https://example.com/good');
+    assert.equal(sourceLinks.length, 2);
+    assert(sourceLinks.every(link => link.getAttribute('href') === 'https://example.com/good'));
+    assert(sourceLinks.some(link => link.getAttribute('aria-label') === 'Open source on web'));
     assert.match(text(app.document.querySelector('.src')), /javascript:alert/);
 
     app.Council.put('security-council', { question: 'q', roles: { sources: [

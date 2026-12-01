@@ -5,8 +5,10 @@ __pycache__/
 venv/
 .gradle/
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
+android/app/.cxx/
 local.properties
 *.apk
 *.aab

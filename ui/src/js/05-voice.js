@@ -487,7 +487,7 @@ const Voice = (() => {
     if (!sourceBox || !sourceBtn || !sourceList) return;
     const seen = new Set();
     const clean = (Array.isArray(rows) ? rows : []).slice(0, 12).map(s => {
-      const url = safeExternalUrl(s && s.url);
+      const url = safeSourceUrl(s && s.url);
       return url ? { url, title: String(s.title || url).slice(0, 160) } : null;
     }).filter(s => s && !seen.has(s.url) && seen.add(s.url)).slice(0, 8);
     sourceList.replaceChildren();
@@ -642,8 +642,9 @@ const Voice = (() => {
       onError: (m) => {
         if (!active(token)) return;
         stopCamera(); liveConnected = false; liveOn = false; refreshCameraControls();
-        caption('', 'Adarsh Live: ' + m + ' — normal voice par ja raha hoon.'); capNow();
-        toast('Adarsh Live off: ' + m);
+        const clean = String(m || 'Adarsh Live abhi connect nahi hua.').slice(0, 180);
+        caption('', clean + ' Normal voice par ja raha hoon.'); capNow();
+        toast(clean);
         /* a wake trigger also falls back, so "Hey Adarsh" always ends in a listening voice screen */
         setTimeout(() => { if (active(token)) { if (holdOnLiveFailure) { wakeLive = false; if (tagEl) tagEl.textContent = tagText(); } setState('idle'); listen(); } }, 900);
       },

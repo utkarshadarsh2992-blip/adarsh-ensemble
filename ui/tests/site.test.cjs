@@ -271,7 +271,8 @@ test('source safety: app CSP still forbids frames; builder files are in the page
 test('shell: Website is a standalone mode launcher and drawer entry, independent of Coding', () => {
   const modes = read('src/js/03-modes.js');
   assert.match(modes, /role: 'menuitem'.*?App\.show\('site'\)/s);
-  assert.match(modes, /Separate model route · independent of Coding/);
+  assert.match(modes, /Build, preview and export a website\./);
+  assert.doesNotMatch(modes, /class: 'pi-how'/, 'internal routing details stay out of the mode menu');
   assert.doesNotMatch(modes, /site: true|Build website/);
   const views = read('src/js/04-views.js');
   assert.match(views, /\['site', 'globe', 'Website'\]/);

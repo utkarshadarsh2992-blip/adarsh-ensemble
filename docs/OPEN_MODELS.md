@@ -41,3 +41,13 @@ Official Qwen docs confirm GGUF execution and Qwen3 support since llama.cpp b509
 - https://github.com/ggml-org/llama.cpp/tree/master/examples/llama.android
 
 No model file is bundled or automatically downloaded. Compilation/native linking and sandbox/JVM inference evidence must be distinguished from Android-device testing; no actual phone was attached for this delivery.
+
+## Delivery validation
+
+After integrating remote main `8c13cc7`, the complete Python suite passed **937 tests with 1 skipped**. The merged UI suite passed **255 tests**; after the final cached-download selection guard, the focused Open Models suite passed **14 tests**. Both tracked WebView bundles were rebuilt, all source JavaScript passed syntax checks, and `git diff --check` was clean. Controller PWA passed **35 tests** plus TypeScript; all Supabase tests passed **87 tests**, and all Edge Function entry points type-checked. No live provider inference or production database operation was used by those suites.
+
+Android NDK 27.2.12479018/CMake 3.22.1 compiled and linked the final native source for **arm64-v8a and x86_64**. Kotlin compilation passed after integrating main and the final lifecycle changes. The real Gradle CMake configuration fetched and verified the pinned source for both ABIs and declared the runtime shared-library dependencies. This is not a claim that a local signed release APK was built; the existing GitHub main workflow owns that build/sign/release.
+
+A separate Linux/JVM harness compiled the actual application JNI source against the same pinned runtime and loaded the checksum-verified official Qwen3 0.6B preset. Real inference passed arithmetic, Hindi/emoji streaming and a prompt larger than one logical batch; invalid context was rejected, callbacks were delivered, and unload completed. The physical microbatch is capped at 128; the host test reported a 77.69 MiB compute buffer instead of the earlier 310.77 MiB buffer. Those figures describe that host compute buffer only, not Android total memory or phone speed. Reload drops stale shared native weights before checking replacement capacity.
+
+No Android handset is attached, so installing the signed APK, downloading through Android's actual network stack, airplane-mode inference, thermal/performance testing and handset-specific RAM acceptance remain pending. The new Controller self-hosted-provider source is included in Git, but the separate live Controller PWA/backend is not republished by this source push. No production migration is applied.

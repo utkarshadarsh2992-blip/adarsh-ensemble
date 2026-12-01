@@ -300,12 +300,14 @@ class OpenModels(
         val f = File(root, "$id.gguf")
         if (!f.isFile) return state(error = "Offline model nahi mila", settled = true)
         val contextSize = req.intBound("context", 2048, MIN_CONTEXT, MAX_CONTEXT) ?: return state(error = "Context must be 512..4096", settled = true)
+        if (cancelled.contains(requestId) || stopped.get()) return state(error = "Cancelled", settled = true)
+        // A previous Activity may have released its facade while the shared backend remained alive.
+        // Drop any old native weights before measuring capacity for a replacement/reload.
+        OpenModelsNative.unload(); loadedId = ""; loadContext = 0
         val memory = ActivityManager.MemoryInfo().also { (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.getMemoryInfo(it) }
         val runtimeReserve = (128L * 1024 * 1024) + contextSize.toLong() * 4096L * 8L
         val required = f.length() + maxOf(runtimeReserve, f.length() / 5L)
         if (memory.availMem < required) return state(error = "Is model ke liye abhi enough free RAM nahi hai", settled = true)
-        if (cancelled.contains(requestId) || stopped.get()) return state(error = "Cancelled", settled = true)
-        if (loadedId.isNotBlank() && loadedId != id) OpenModelsNative.unload()
         if (cancelled.contains(requestId) || stopped.get()) return state(error = "Cancelled", settled = true)
         val raw = OpenModelsNative.load(requestId, id, f.absolutePath, contextSize, 4)
         val out = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
@@ -542,7 +544,17 @@ object OpenModelsNative {
     fun init(): String = synchronized(lifecycle) {
         if (!libraryLoaded && error == null) try { System.loadLibrary("adarsh_open_models"); libraryLoaded = true } catch (e: Throwable) { error = "Offline runtime unavailable: ${e.javaClass.simpleName}" }
         if (error != null) return@synchronized JSONObject().put("ok", false).put("error", error).toString()
-        try { if (!initialized) { nativeInit(""); initialized = true }; JSONObject().put("ok", true).toString() }
+        try {
+            if (!initialized) {
+                val result = JSONObject(nativeInit(""))
+                if (!result.optBoolean("ok")) {
+                    error = "Offline runtime initialization failed"
+                    return@synchronized JSONObject().put("ok", false).put("error", error).toString()
+                }
+                initialized = true
+            }
+            JSONObject().put("ok", true).toString()
+        }
         catch (_: Throwable) { error = "Offline runtime unavailable"; JSONObject().put("ok", false).put("error", error).toString() }
     }
     fun load(requestId: String, modelId: String, path: String, context: Int, threads: Int): String = if (error != null || !libraryLoaded) JSONObject().put("ok", false).put("error", error ?: "Offline runtime initializing").toString() else try { nativeLoad(requestId, modelId, path, context, threads) } catch (_: Throwable) { JSONObject().put("ok", false).put("error", "Offline runtime unavailable").toString() }

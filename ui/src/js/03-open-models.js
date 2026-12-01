@@ -92,7 +92,7 @@ const OpenModels = (() => {
       const r = await Backend.openModels({ ...op, backend: b });
       if (b !== backend()) return r;
       normalize(r, b);
-      if (r.ok && typeof r.downloaded_model === 'string' && models.some(m => m.id === r.downloaded_model)) setModel(r.downloaded_model);
+      if (op.op === 'download_qwen3_06b' && r.ok && typeof r.downloaded_model === 'string' && models.some(m => m.id === r.downloaded_model)) setModel(r.downloaded_model);
       return r;
     } catch (e) {
       const message = e && e.message ? e.message : 'Open Models operation failed.';
