@@ -1565,13 +1565,18 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
   }
 
   /* short engine jobs (natural voice): no foreground-service notification */
-  const quiet = (req, ms) => new Promise((res, rej) => {
+  const quiet = (req, ms, signal) => new Promise((res, rej) => {
     const id = 'q' + (++seq) + '_' + Date.now();
-    pending[id] = { res, rej };
-    const t = setTimeout(() => { if (pending[id]) { delete pending[id]; try { N.cancel(id); } catch (e) {} rej(new Error('timeout')); } }, ms || 30000);
-    const done = pending[id];
-    pending[id] = { res: (v) => { clearTimeout(t); done.res(v); }, rej: (e) => { clearTimeout(t); done.rej(e); } };
-    try { (N.sendQuiet || N.send).call(N, id, JSON.stringify(req)); } catch (e) { clearTimeout(t); delete pending[id]; rej(e); }
+    let t;
+    let settled = false;
+    const cleanup = () => { clearTimeout(t); if (signal) signal.removeEventListener('abort', abort); };
+    const finish = (fn, value) => { if (settled) return; settled = true; delete pending[id]; cleanup(); fn(value); };
+    const abort = () => { if (settled) return; try { N.cancel(id); } catch (e) {} finish(rej, new DOMException('Aborted', 'AbortError')); };
+    pending[id] = { res: v => finish(res, v), rej: e => finish(rej, e) };
+    t = setTimeout(() => { if (!pending[id]) return; try { N.cancel(id); } catch (e) {} finish(rej, new Error('timeout')); }, ms || 30000);
+    if (signal && signal.aborted) { abort(); return; }
+    if (signal) signal.addEventListener('abort', abort, { once: true });
+    try { (N.sendQuiet || N.send).call(N, id, JSON.stringify(req)); } catch (e) { finish(rej, e); }
   });
   const nativeJob = (method, ...args) => new Promise((res, rej) => {
     const id = 'c' + (++seq) + '_' + Date.now();
@@ -1600,7 +1605,7 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
   window.ADARSH_BACKEND = {
     native: true,
     /* {type:'audio', file} | {type:'error', error} */
-    tts(req, ms) { return quiet({ tts: req }, ms); },
+    tts(req, ms, signal) { return quiet({ tts: req }, ms, signal); },
     /* API usage screen: local counters only, no model call, no foreground service */
     usage() { return quiet({ usage: true }, 15000); },
     controllerStatus() { try { return JSON.parse(N.controllerStatus()); } catch (e) { return { linked: false, revision: 0 }; } },
@@ -3460,6 +3465,7 @@ const OpenModels = (() => {
   }
   function valid(snap = snapshot()) {
     if (!snap.model) return { ok: false, error: 'Choose an Open Model first.' };
+    if (snap.max_tokens > snap.context) return { ok: false, error: 'Output reserve cannot exceed the context size.' };
     if (snap.backend === 'offline') {
       if (!native()) return { ok: false, error: 'Offline Open Models run only in the Android app.' };
       const m = models.find(x => x.id === snap.model);
@@ -4631,19 +4637,29 @@ const Productivity = (() => {
   function browserRecord(action, a) {
     const kind = action.split('.')[0], op = action.split('.')[1];
     if (!['add', 'start', 'edit', 'done', 'log'].includes(op)) return result(false, 'Unsupported record operation.');
-    if ((a.at != null && (typeof a.at !== 'number' || !Number.isFinite(a.at) || a.at <= Date.now())) || (a.progress != null && (typeof a.progress !== 'number' || a.progress < 0 || a.progress > 100)) || (a.minutes != null && (typeof a.minutes !== 'number' || a.minutes < 0 || a.minutes > 1440))) return result(false, 'Time/progress/minutes valid nahi hain.');
+    const whole = v => typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v);
+    if ((a.at != null && (!whole(a.at) || a.at <= Date.now())) || (a.progress != null && (typeof a.progress !== 'number' || !Number.isFinite(a.progress) || a.progress < 0 || a.progress > 100)) || (a.minutes != null && (!whole(a.minutes) || a.minutes < 0 || a.minutes > 1440))) return result(false, 'Time/progress/minutes valid nahi hain.');
     let r;
     if (op === 'add' || op === 'start') {
       const title = text(a.title || a.text, kind === 'note' ? 600 : 120);
       if (!title) return result(false, 'Naam ya text chahiye.');
       if (['alarm', 'reminder'].includes(kind) && !a.at) return result(false, 'Time chahiye.');
-      if (kind === 'timer' && (typeof a.seconds !== 'number' || a.seconds < 1 || a.seconds > 86400)) return result(false, 'Timer 1 second se 24 ghante tak ho sakta hai.');
+      if (kind === 'timer' && (!whole(a.seconds) || a.seconds < 1 || a.seconds > 86400)) return result(false, 'Timer 1 second se 24 ghante tak ho sakta hai.');
       r = { id: uid(kind[0]), kind, title, text: title, created: Date.now(), updated: Date.now(), at: a.at || 0 };
       if (kind === 'task') r.done = false;
       if (kind === 'work') Object.assign(r, { category: text(a.category, 120), goal: text(a.goal), progress: 0, minutes: 0, outcome: '', entries: [] });
       if (kind === 'timer') r.at = Date.now() + a.seconds * 1000;
       list(kind).push(r);
     } else {
+      const hasChange = kind === 'task' ? (op === 'done' || a.title != null || a.at != null) :
+        ['reminder', 'alarm'].includes(kind) ? (a.text != null || a.at != null) :
+        kind === 'note' ? a.text != null : kind === 'work' ? (op === 'log' ? a.text != null : ['title', 'category', 'goal', 'progress', 'outcome'].some(k => a[k] != null)) : op === 'done';
+      if (kind === 'task' && op === 'done') {
+        if (typeof a.done !== 'boolean') return result(false, 'Done true/false chahiye.');
+      }
+      if (!hasChange) return result(false, kind + '.' + op + ' ke liye change chahiye.');
+      if (a.title != null && !text(a.title, 120)) return result(false, 'Title chahiye.');
+      if (a.text != null && !text(a.text, kind === 'note' ? 600 : 120)) return result(false, 'Text chahiye.');
       r = target(kind, a); if (!r) return result(false, 'Ek unique record ka naam ya ID batao; kuch change nahi kiya.');
       if (op === 'done') { if (typeof a.done !== 'boolean') return result(false, 'Done true/false chahiye.'); r.done = a.done; if (a.done) cancelWeb(r.id); }
       else if (op === 'log') {
@@ -6569,6 +6585,16 @@ const Site = (() => {
     return { req: copy(req), start, ok, bad, extra: extra || {}, fingerprint: fingerprint() };
   }
 
+  const transportError = (error) => {
+    const raw = error && typeof error.message === 'string' ? error.message : '';
+    const message = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+    /* Native exceptions are normally already stable, but never surface a provider/key-shaped payload. */
+    if (!message || /(?:api[_ -]?key|access[_ -]?token|password|secret|bearer\s+|(?:sk|gsk|nvapi)-[a-z0-9_-]{8,}|AIza[a-z0-9_-]{12,})/i.test(message)) {
+      return 'Could not reach the engine.';
+    }
+    return message;
+  };
+
   function validResponse(r, op) {
     if (!r || r.ok !== true) return { ok: false, code: (r && r.code) || 'error', error: (r && r.error) || 'No answer from the engine.' };
     if (op.op === 'plan' && !planOK(r.plan)) return { ok: false, code: 'bad_response', error: 'The Website model returned an invalid plan. Your draft was kept.' };
@@ -6608,7 +6634,7 @@ const Site = (() => {
       }
     } catch (e) {
       if (token !== operationToken) return;
-      dispatch({ type: bad, code: e && e.name === 'AbortError' ? 'cancelled' : 'error', error: e && e.name === 'AbortError' ? 'Stopped. Your project was not changed.' : 'Could not reach the engine.', ...extra });
+      dispatch({ type: bad, code: e && e.name === 'AbortError' ? 'cancelled' : 'error', error: e && e.name === 'AbortError' ? 'Stopped. Your project was not changed.' : transportError(e), ...extra });
     } finally {
       if (token === operationToken) aborter = null;
     }
@@ -7806,7 +7832,7 @@ const TTS = (() => {
       } catch (e) { done(false); }
     });
   }
-  const fetchClip = (text, ms) => Backend.tts({ text, voice: S.settings.voiceName || 'Orus', lang: S.settings.lang }, ms)
+  const fetchClip = (text, ms, signal) => Backend.tts({ text, voice: S.settings.voiceName || 'Orus', lang: S.settings.lang }, ms, signal)
     .then(r => (r && r.type === 'audio' ? r : Promise.reject(new Error((r && r.error) || 'no audio'))));
   /* first sentence alone (so the voice starts fast), then the rest in one piece */
   function pieces(text) {
@@ -7816,7 +7842,7 @@ const TTS = (() => {
   async function run(job, text, onStart) {
     const parts = natural() && Date.now() > naturalDown ? pieces(text) : null;
     if (parts) {
-      const clips = parts.map((p, i) => fetchClip(p, i ? 45000 : 15000));   // all requested at once: the 2nd is ready when the 1st ends
+      const clips = parts.map((p, i) => fetchClip(p, i ? 45000 : 15000, job.abort.signal));   // all requested at once: the 2nd is ready when the 1st ends
       clips.forEach(c => c.catch(() => {}));
       for (let i = 0; i < parts.length; i++) {
         let clip = null;
@@ -7847,7 +7873,7 @@ const TTS = (() => {
       const t = speakable(text);
       if (!t) { if (onEnd) onEnd(); return; }
       WakeWord.pause('tts');
-      const job = { waiting: null }; cur = job;
+      const job = { waiting: null, abort: new AbortController() }; cur = job;
       let started = false;
       const startedOnce = () => { if (started) return; started = true; if (onStart) { try { onStart(); } catch (e) {} } };
       run(job, t, startedOnce).catch(() => {}).finally(() => {
@@ -7859,6 +7885,7 @@ const TTS = (() => {
     resume() { try { if (N && N.neuralResume) N.neuralResume(); if (audio) audio.play(); } catch (e) {} },
     stop() {
       const j = cur; cur = null;
+      try { if (j && j.abort) j.abort.abort(); } catch (e) {}
       if (j && j.waiting) { const w = j.waiting; j.waiting = null; w.done(false); }
       WakeWord.resume('tts');
       try { if (N && N.ttsStop) N.ttsStop(); } catch (e) {}
@@ -9005,15 +9032,18 @@ const HttpBackend = {
     // Website storage belongs to the phone, never the configured HTTP chat backend.
     return { ok: false, code: 'local_only', error: 'Open Website Builder in the Android app. Website data is saved on your phone, not on this server.' };
   },
-  async tts(req, ms) {
+  async tts(req, ms, signal) {
     const url = connUrl(); if (!url) return { type: 'error', error: 'Backend URL must use HTTPS.' };
     const headers = backendHeaders(url);
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms || 30000);
+    const ctl = new AbortController();
+    const abort = () => ctl.abort();
+    const t = setTimeout(abort, ms || 30000);
+    if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', abort, { once: true }); }
     try {
       const r = await fetch(url, { method: 'POST', headers, signal: ctl.signal, body: JSON.stringify({ tts: req }) });
       if (!r.ok) return { type: 'error', error: 'HTTP ' + r.status };
       const j = await r.json(); return Array.isArray(j) ? j[0] : j;
-    } finally { clearTimeout(t); }
+    } finally { clearTimeout(t); if (signal) signal.removeEventListener('abort', abort); }
   },
   async ping() {
     try {
@@ -9032,7 +9062,7 @@ const Backend = (() => {
     isNative: () => !!(custom() && custom().native),
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
-    tts(req, ms) { const b = impl(); return b && b.tts ? b.tts(req, ms) : Promise.resolve(null); },
+    tts(req, ms, signal) { const b = impl(); return b && b.tts ? b.tts(req, ms, signal) : Promise.resolve(null); },
     send(req, o) {
       const open = req && req.mode === 'open_models' && req.open_models;
       if (open && open.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));

@@ -349,9 +349,9 @@ def _generation_identity_values(provider: str, slot: int, key: str, account: dic
 def _generation_identity(provider: str, slot: int) -> str | None:
     """Return a salted opaque identity; raw provider credentials are used only in this calculation."""
     prov = PROVIDERS[provider]
-    key = prov.key(slot)
-    if not key:
+    if slot not in prov.slots():
         return None
+    key = prov.key(slot)
     account = {name: prov._need(name, slot) for name in prov.needs}
     return _generation_identity_values(provider, slot, key, account)
 

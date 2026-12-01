@@ -98,7 +98,7 @@ class ControllerLink(context: Context) {
     /** Exchange a one-time code. Raw code/token are never persisted in regular preferences or returned to the page. */
     fun pair(rawCode: String): String = lock.withLock {
         val code = rawCode.trim()
-        if (code.length !in 12..128 || !code.matches(Regex("[A-Za-z0-9_-]+"))) return JSONObject()
+        if (code.length !in 16..128 || !code.matches(Regex("[A-Za-z0-9_-]+"))) return JSONObject()
             .put("ok", false).put("error", "Pairing code format sahi nahi hai.").toString()
         try {
             val body = JSONObject().put("action", "pair").put("code", code)
@@ -546,14 +546,14 @@ class ControllerLink(context: Context) {
         private const val MAX_RESPONSE_BYTES = 256 * 1024
         private const val MAX_ASSISTANT_REQUEST_BYTES = 64 * 1024
         private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
-        private val PROVIDERS = setOf("groq", "openrouter", "gemini", "nvidia", "cloudflare")
+        private val PROVIDERS = setOf("groq", "openrouter", "gemini", "nvidia", "cloudflare", "open_models_server")
         private val ASSISTANT_PAYLOAD_FIELDS = setOf("kind", "values", "expected_revision", "reason")
         private val ASSISTANT_KINDS = setOf("config", "news_settings", "briefing_settings")
         private val MODEL_FIELDS = setOf("label", "provider", "model", "enabled", "extra")
         private val MODEL_EXTRA_FIELDS = setOf("reasoning_effort", "reasoning_format")
         private val MODEL_LABEL = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$")
         private val MODEL_ID = Regex("^[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,127}$")
-        private val ROUTE_KEY = Regex("^(?:mode:(?:standard|verified|physics|math|business|coding):(?:architect|theorist|empiricist|specialist|pattern|skeptic|debater|judge|method|evidence|refiner|verifier|falsifier[123])|utility:(?:quick|auditor|master_writer|master_auditor|classifier|stripper|verifier|judge|synthesizer|guard_llm))$")
+        private val ROUTE_KEY = Regex("^(?:mode:(?:standard|verified|physics|math|business|coding):(?:architect|theorist|empiricist|specialist|pattern|skeptic|debater|judge|method|evidence|refiner|verifier|falsifier[123])|utility:(?:quick|auditor|master_writer|master_auditor|classifier|stripper|verifier|judge|synthesizer|guard_llm)|feature:website)$")
         private val TIME_24H = Regex("^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
         private val NEWS_LIMIT_RANGES = mapOf(
             "alerts_per_day" to (0L to 10L), "alert_min_score" to (1L to 10L),

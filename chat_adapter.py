@@ -229,6 +229,15 @@ def _effective_web_search(body: dict) -> bool:
     return reply.get("web") != "off"
 
 
+def _effective_research(body: dict) -> bool:
+    """Controller research policy is authoritative, then the phone/env setting is the fallback."""
+    quality = getattr(config, "REMOTE_QUALITY", {}) or {}
+    if isinstance(quality.get("research"), bool):
+        return quality["research"]
+    reply = body.get("reply") if isinstance(body.get("reply"), dict) else {}
+    return bool(getattr(config, "RESEARCH_ENABLED", True)) and reply.get("research") != "off"
+
+
 async def _casual_reply(text: str, reply_lang: str = "auto", depth: str = "normal", body: dict | None = None) -> dict | None:
     """Standard small talk: one Groq gpt-oss-120b call, no tools. None means: use the normal Standard path."""
     health.set_stage("casual")
@@ -629,6 +638,7 @@ async def handle(body: dict) -> dict | list[dict]:
     depth = rp.get("depth") if rp.get("depth") in ("simple", "normal", "detailed") else "normal"
     # Keep the stored phone setting as the pre-remote fallback, but a validated controller value always wins.
     web_search = _effective_web_search(body)
+    research_enabled = _effective_research(body)
 
     think = rp.get("think") if rp.get("think") in ("fast", "deep") else config.CHAT_MODE  # Settings > Reply style > Council
     source = body.get("source") if body.get("source") in ("auto", "manual", "hybrid") else "auto"
@@ -683,7 +693,7 @@ async def handle(body: dict) -> dict | list[dict]:
     # Only the question text goes to these APIs (never history or app records), so history is not a reason to skip.
     has_records = "[Permitted relevant app records;" in extra
     src_block, src_rows = ("", [])
-    if rp.get("research") != "off" and not has_records and len(str(text or "").split()) >= 3:
+    if research_enabled and not has_records and len(str(text or "").split()) >= 3:
         src_block, src_rows = await sources.gather(text)
     quick_standard = QUICK_STANDARD and source == "auto" and ui_mode == "standard"
     if quick_standard:
@@ -699,7 +709,7 @@ async def handle(body: dict) -> dict | list[dict]:
         # Permitted personal app records stay out of web/Wikipedia searches: research is off for those questions.
         q_text, q_extra, cut_note = _fit(text, extra)
         quick = await _quick_reply(q_text, q_extra, reply_lang, depth, bool(meta.get("voice")),
-                                   research=not has_records and rp.get("research") != "off",
+                                   research=research_enabled and not has_records,
                                    deep=bool(meta.get("deep")), web=web_search,
                                    std=learning.std_style(body), learn=learn, deeper=bool(meta.get("deeper")),
                                    truth_opts=truth_opts, live_delegate=bool(meta.get("live_delegate")),
@@ -745,7 +755,7 @@ async def handle(body: dict) -> dict | list[dict]:
             debug=False,
             record=True,
             mode=str(body.get("mode") or "standard"),
-            web_research=not private_context,
+            web_research=research_enabled and not private_context,
             topics=topics,
             learner_note=(truth.rules(truth_opts["level"], not private_context) + "\n" + learning.known_note(learn["known"])
                           + ("\n" + PDF_REQUEST_NOTE if _wants_pdf(text) else "")).strip(),

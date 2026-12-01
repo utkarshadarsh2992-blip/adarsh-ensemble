@@ -71,9 +71,11 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
             Variant("v1beta", true), Variant("v1alpha", true),
             Variant("v1beta", false), Variant("v1alpha", false)
         )
-        /** The selected model only: shape 0 (tools) then shape 1 (no tools), on one documented endpoint. */
+        /** The selected model only: shape 0 (tools) then shape 1 (no tools), across each endpoint/auth variant. */
         private fun selectedOnly(variant: Variant, model: String): List<Triple<Variant, String, Int>> =
             listOf(Triple(variant, model, 0), Triple(variant, model, 1))
+        private fun allVariants(model: String): List<Triple<Variant, String, Int>> =
+            VARIANTS.flatMap { selectedOnly(it, model) }
         /** Note the trailing dot: the service name is "google.ai.generativelanguage.<api>.GenerativeService". */
         private const val HOST_NAME = "generativelanguage.googleapis.com"
         private const val HOST = "wss://$HOST_NAME/ws/google.ai.generativelanguage."
@@ -229,7 +231,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         webSearchEnabled = cfg.optBoolean("webSearch", true)
         // Only the model the owner selected: with tools first, then the same model without tools. No silent switch to
         // another model, and a network failure ends the sweep at once.
-        plans = selectedOnly(VARIANTS[0], model)
+        plans = allVariants(model)
         step = 0
         gotSetup = false
         interactionInProgress = false

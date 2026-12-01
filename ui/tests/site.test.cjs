@@ -136,6 +136,18 @@ test('flow: engine failure surfaces the error and keeps the project', async () =
   assert.equal(Site.state.error.code, 'timeout'); assert.equal(Site.state.project.current, 1); assert.equal(Site.state.phase, 'idle');
 });
 
+test('flow: safe native transport errors remain actionable without exposing key-shaped details', async () => {
+  const { Site } = load(() => Promise.reject(new Error('Controller request timeout')));
+  Site._set({ ...Site.initial(), screen: 'brief', brief: 'robotics portfolio' });
+  await Site.flows.plan();
+  assert.equal(Site.state.error.message, 'Controller request timeout');
+
+  const { Site: unsafe } = load(() => Promise.reject(new Error('Engine error: Bearer abcdefghijklmnop')));
+  unsafe._set({ ...unsafe.initial(), screen: 'brief', brief: 'robotics portfolio' });
+  await unsafe.flows.plan();
+  assert.equal(unsafe.state.error.message, 'Could not reach the engine.');
+});
+
 test('flow: thrown/aborted call is reported as cancelled, project unchanged', async () => {
   const { Site } = load((op) => { if (op.op === 'list') return ok({ projects: [] }); const e = new Error('x'); e.name = 'AbortError'; throw e; });
   Site._set({ ...Site.initial(), screen: 'project', project: P(), instruction: 'make the header smaller' });

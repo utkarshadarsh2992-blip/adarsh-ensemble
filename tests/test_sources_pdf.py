@@ -117,7 +117,8 @@ def test_sources_and_pdf_are_wired_into_every_mode():
     # one injection point covers Standard (quick reply) and every council mode
     assert "await sources.gather(text)" in ADAPTER
     assert 'app_context.philosophy(body) + pdf_block + src_block + extra' in ADAPTER
-    assert 'if rp.get("research") != "off"' in ADAPTER
+    assert "research_enabled = _effective_research(body)" in ADAPTER
+    assert "if research_enabled and not has_records" in ADAPTER
     assert "sources.footer(src_rows)" in ADAPTER  # council paths retain their existing contract
     assert 'quick["sources"] = src_rows' not in ADAPTER  # never overwrite Standard's actual turn sources
     assert "standard_sources.footer(display_sources)" in ADAPTER

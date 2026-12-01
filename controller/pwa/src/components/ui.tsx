@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { X, ArrowUpRight, ShieldCheck, LockKeyhole } from "lucide-react";
+import { installDialogBehavior } from "../dialogBehavior";
 export function Badge({
   children,
   tone = "muted",
@@ -63,39 +64,13 @@ export function Dialog({
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement;
-    const el = ref.current!;
-    const focus = () =>
-      el.querySelector<HTMLElement>("button,input,select,textarea")?.focus();
-    focus();
-    const listener = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-      if (e.key === "Tab") {
-        const all = Array.from(
-          el.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]',
-          ),
-        );
-        const first = all[0],
-          last = all.at(-1);
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first?.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", listener);
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", listener);
-      document.body.style.overflow = "";
-      previous?.focus();
-    };
-  }, [onClose]);
+    const element = ref.current;
+    if (!element) return;
+    return installDialogBehavior(element, closeRef);
+  }, []);
   return (
     <div
       className="overlay"

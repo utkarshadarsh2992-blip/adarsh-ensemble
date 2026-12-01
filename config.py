@@ -113,7 +113,10 @@ class Provider:
     def slots(self) -> list[int]:
         """The configured key slots, in the order they are tried."""
         if self.optional_auth:
-            return [1] if self.endpoint_configured else []
+            if not self.endpoint_configured:
+                return []
+            configured = [s for s in range(1, KEY_SLOTS + 1) if self.key(s)]
+            return configured or [1]
         return [s for s in range(1, KEY_SLOTS + 1) if self.key(s)]
 
     def url_for(self, slot: int = 1) -> str:

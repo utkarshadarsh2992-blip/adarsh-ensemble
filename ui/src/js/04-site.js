@@ -302,6 +302,16 @@ const Site = (() => {
     return { req: copy(req), start, ok, bad, extra: extra || {}, fingerprint: fingerprint() };
   }
 
+  const transportError = (error) => {
+    const raw = error && typeof error.message === 'string' ? error.message : '';
+    const message = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 220);
+    /* Native exceptions are normally already stable, but never surface a provider/key-shaped payload. */
+    if (!message || /(?:api[_ -]?key|access[_ -]?token|password|secret|bearer\s+|(?:sk|gsk|nvapi)-[a-z0-9_-]{8,}|AIza[a-z0-9_-]{12,})/i.test(message)) {
+      return 'Could not reach the engine.';
+    }
+    return message;
+  };
+
   function validResponse(r, op) {
     if (!r || r.ok !== true) return { ok: false, code: (r && r.code) || 'error', error: (r && r.error) || 'No answer from the engine.' };
     if (op.op === 'plan' && !planOK(r.plan)) return { ok: false, code: 'bad_response', error: 'The Website model returned an invalid plan. Your draft was kept.' };
@@ -341,7 +351,7 @@ const Site = (() => {
       }
     } catch (e) {
       if (token !== operationToken) return;
-      dispatch({ type: bad, code: e && e.name === 'AbortError' ? 'cancelled' : 'error', error: e && e.name === 'AbortError' ? 'Stopped. Your project was not changed.' : 'Could not reach the engine.', ...extra });
+      dispatch({ type: bad, code: e && e.name === 'AbortError' ? 'cancelled' : 'error', error: e && e.name === 'AbortError' ? 'Stopped. Your project was not changed.' : transportError(e), ...extra });
     } finally {
       if (token === operationToken) aborter = null;
     }

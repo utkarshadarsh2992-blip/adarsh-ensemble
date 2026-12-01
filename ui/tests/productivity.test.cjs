@@ -420,6 +420,18 @@ test('canonical sync failure with ok:false/error preserves the existing browser 
   assert.equal(JSON.stringify(app.S.tasks.map(x => x.id)), JSON.stringify(['keep-1']));
 });
 
+test('browser productivity fallback enforces native integer time contracts and rejects no-op edits', async t => {
+  const app = makeHarness();
+  t.after(() => app.close());
+
+  assert.equal((await app.Productivity.manual('timer.start', { seconds: 1.5, text: 'fractional' })).ok, false);
+  assert.equal((await app.Productivity.manual('task.add', { title: 'Parity task' })).ok, true);
+  assert.equal((await app.Productivity.manual('task.edit', { id: app.S.tasks[0].id })).ok, false);
+  assert.equal((await app.Productivity.manual('task.edit', { id: app.S.tasks[0].id, at: Date.now() + 60000.5 })).ok, false);
+  assert.equal((await app.Productivity.manual('work.add', { title: 'Parity work' })).ok, true);
+  assert.equal((await app.Productivity.manual('work.log', { id: app.S.work[0].id, text: 'x', minutes: 1.5 })).ok, false);
+});
+
 test('browser import/export covers every productivity collection and merges without deleting local records', async t => {
   const app = makeHarness();
   t.after(() => app.close());

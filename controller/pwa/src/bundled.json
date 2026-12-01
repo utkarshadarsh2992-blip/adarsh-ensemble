@@ -202,6 +202,41 @@
       "extra": {}
     },
     {
+      "label": "cf-gpt-oss-20b",
+      "provider": "cloudflare",
+      "model": "@cf/openai/gpt-oss-20b",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "cf-glm-5.3",
+      "provider": "cloudflare",
+      "model": "@cf/zai-org/glm-5.3",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "cf-glm-4.7-flash",
+      "provider": "cloudflare",
+      "model": "@cf/zai-org/glm-4.7-flash",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "cf-llama-3.3-70b",
+      "provider": "cloudflare",
+      "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "cf-qwen3.8-27b",
+      "provider": "cloudflare",
+      "model": "@cf/qwen/qwen3.8-27b",
+      "enabled": true,
+      "extra": {}
+    },
+    {
       "label": "cf-gemma-4-26b",
       "provider": "cloudflare",
       "model": "@cf/google/gemma-4-26b-a4b-it",
@@ -209,9 +244,37 @@
       "extra": {}
     },
     {
-      "label": "mistral-large-4",
+      "label": "cf-mistral-small-3.1",
+      "provider": "cloudflare",
+      "model": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "kimi-k3.1-pro",
       "provider": "nvidia",
-      "model": "mistralai/mistral-large-4-1t-a52b",
+      "model": "moonshotai/kimi-k3.1-pro",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "nv-nemotron-ultra",
+      "provider": "nvidia",
+      "model": "nvidia/nemotron-3-ultra-550b-a55b",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "nv-nemotron-super-vl",
+      "provider": "nvidia",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "enabled": true,
+      "extra": {}
+    },
+    {
+      "label": "minimax-m3.1-flash",
+      "provider": "nvidia",
+      "model": "minimaxai/minimax-m3.1-flash",
       "enabled": true,
       "extra": {}
     },
@@ -223,9 +286,9 @@
       "extra": {}
     },
     {
-      "label": "glm-5-3-flash",
+      "label": "glm-5.3-flash",
       "provider": "nvidia",
-      "model": "z-ai/glm-5-3-flash",
+      "model": "z-ai/glm-5.3-flash",
       "enabled": true,
       "extra": {}
     },

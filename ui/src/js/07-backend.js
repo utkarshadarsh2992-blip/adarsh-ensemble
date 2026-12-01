@@ -178,15 +178,18 @@ const HttpBackend = {
     // Website storage belongs to the phone, never the configured HTTP chat backend.
     return { ok: false, code: 'local_only', error: 'Open Website Builder in the Android app. Website data is saved on your phone, not on this server.' };
   },
-  async tts(req, ms) {
+  async tts(req, ms, signal) {
     const url = connUrl(); if (!url) return { type: 'error', error: 'Backend URL must use HTTPS.' };
     const headers = backendHeaders(url);
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms || 30000);
+    const ctl = new AbortController();
+    const abort = () => ctl.abort();
+    const t = setTimeout(abort, ms || 30000);
+    if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', abort, { once: true }); }
     try {
       const r = await fetch(url, { method: 'POST', headers, signal: ctl.signal, body: JSON.stringify({ tts: req }) });
       if (!r.ok) return { type: 'error', error: 'HTTP ' + r.status };
       const j = await r.json(); return Array.isArray(j) ? j[0] : j;
-    } finally { clearTimeout(t); }
+    } finally { clearTimeout(t); if (signal) signal.removeEventListener('abort', abort); }
   },
   async ping() {
     try {
@@ -205,7 +208,7 @@ const Backend = (() => {
     isNative: () => !!(custom() && custom().native),
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
-    tts(req, ms) { const b = impl(); return b && b.tts ? b.tts(req, ms) : Promise.resolve(null); },
+    tts(req, ms, signal) { const b = impl(); return b && b.tts ? b.tts(req, ms, signal) : Promise.resolve(null); },
     send(req, o) {
       const open = req && req.mode === 'open_models' && req.open_models;
       if (open && open.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));

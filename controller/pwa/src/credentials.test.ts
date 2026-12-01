@@ -12,6 +12,7 @@ import {
   parseOpenProviders,
   parseCredentialsState,
   parseGoogleServicesJson,
+  setupSecretError,
   setupUrlError,
 } from "./credentials";
 
@@ -194,7 +195,7 @@ test("metadata time, timezone, and provider/scope combinations are validated", (
 
 test("News setup URL must be HTTPS and Firebase fields are non-empty bounded strings", () => {
   assert.equal(setupUrlError("https://news.example/api"), null);
-  assert.ok(setupUrlError("http://news.example/api"));
+  assert.ok(setupUrlError("http://news.example"));
   assert.ok(setupUrlError("https://user:pass@news.example/api"));
   assert.ok(
     firebaseFieldsError({
@@ -210,6 +211,36 @@ test("News setup URL must be HTTPS and Firebase fields are non-empty bounded str
       appId: "b",
       projectId: "c",
       senderId: "d",
+    }),
+  );
+});
+
+test("setup field limits match the backend Vault payload limits", () => {
+  assert.equal(setupSecretError("x".repeat(512), "APP_SECRET"), null);
+  assert.ok(setupSecretError("x".repeat(513), "APP_SECRET"));
+  assert.equal(
+    firebaseFieldsError({
+      apiKey: "x".repeat(512),
+      appId: "x".repeat(512),
+      projectId: "x".repeat(128),
+      senderId: "x".repeat(128),
+    }),
+    null,
+  );
+  assert.ok(
+    firebaseFieldsError({
+      apiKey: "x".repeat(513),
+      appId: "ok",
+      projectId: "ok",
+      senderId: "ok",
+    }),
+  );
+  assert.ok(
+    firebaseFieldsError({
+      apiKey: "ok",
+      appId: "ok",
+      projectId: "x".repeat(129),
+      senderId: "ok",
     }),
   );
 });

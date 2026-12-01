@@ -23,6 +23,7 @@ def steps(text, mode="standard"):
     ("update notification on karo", "updateNotify", True),
     ("notification band karo", "notif", False),
     ("model calls dikhao", "calls", True),
+    ("settings calls off", "calls", False),
     ("haptics band karo", "haptics", False),
     ("physics mode on karo", "mode", "physics"),
     ("verified mode mein jao", "mode", "v"),

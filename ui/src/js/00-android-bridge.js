@@ -57,13 +57,18 @@
   }
 
   /* short engine jobs (natural voice): no foreground-service notification */
-  const quiet = (req, ms) => new Promise((res, rej) => {
+  const quiet = (req, ms, signal) => new Promise((res, rej) => {
     const id = 'q' + (++seq) + '_' + Date.now();
-    pending[id] = { res, rej };
-    const t = setTimeout(() => { if (pending[id]) { delete pending[id]; try { N.cancel(id); } catch (e) {} rej(new Error('timeout')); } }, ms || 30000);
-    const done = pending[id];
-    pending[id] = { res: (v) => { clearTimeout(t); done.res(v); }, rej: (e) => { clearTimeout(t); done.rej(e); } };
-    try { (N.sendQuiet || N.send).call(N, id, JSON.stringify(req)); } catch (e) { clearTimeout(t); delete pending[id]; rej(e); }
+    let t;
+    let settled = false;
+    const cleanup = () => { clearTimeout(t); if (signal) signal.removeEventListener('abort', abort); };
+    const finish = (fn, value) => { if (settled) return; settled = true; delete pending[id]; cleanup(); fn(value); };
+    const abort = () => { if (settled) return; try { N.cancel(id); } catch (e) {} finish(rej, new DOMException('Aborted', 'AbortError')); };
+    pending[id] = { res: v => finish(res, v), rej: e => finish(rej, e) };
+    t = setTimeout(() => { if (!pending[id]) return; try { N.cancel(id); } catch (e) {} finish(rej, new Error('timeout')); }, ms || 30000);
+    if (signal && signal.aborted) { abort(); return; }
+    if (signal) signal.addEventListener('abort', abort, { once: true });
+    try { (N.sendQuiet || N.send).call(N, id, JSON.stringify(req)); } catch (e) { finish(rej, e); }
   });
   const nativeJob = (method, ...args) => new Promise((res, rej) => {
     const id = 'c' + (++seq) + '_' + Date.now();
@@ -92,7 +97,7 @@
   window.ADARSH_BACKEND = {
     native: true,
     /* {type:'audio', file} | {type:'error', error} */
-    tts(req, ms) { return quiet({ tts: req }, ms); },
+    tts(req, ms, signal) { return quiet({ tts: req }, ms, signal); },
     /* API usage screen: local counters only, no model call, no foreground service */
     usage() { return quiet({ usage: true }, 15000); },
     controllerStatus() { try { return JSON.parse(N.controllerStatus()); } catch (e) { return { linked: false, revision: 0 }; } },

@@ -96,7 +96,10 @@ def test_a_dead_network_fails_fast_instead_of_burning_every_timeout():
     assert "isNetwork(t)" in LIVE and "SETUP_TIMEOUT_MS = 8_000L" in LIVE
     # only the owner-selected model: with tools, then without tools; never another model
     assert "listOf(Triple(variant, model, 0), Triple(variant, model, 1))" in LIVE
-    assert "plans = selectedOnly(VARIANTS[0], model)" in LIVE and "plans = selectedOnly(lastGood ?: VARIANTS[0], target)" in LIVE
+    # Initial setup checks each documented endpoint/auth variant without switching models.
+    assert "plans = allVariants(model)" in LIVE
+    assert "VARIANTS.flatMap { selectedOnly(it, model) }" in LIVE
+    assert "plans = selectedOnly(lastGood ?: VARIANTS[0], target)" in LIVE
     # the page shows which attempt is running
     assert 'put("attempt", step + 1).put("total", plans.size)' in LIVE
     assert "onState(ev.state, ev.model, ev)" in VOICE and "'Connecting… retry'" in VOICE and "ev.total" not in VOICE

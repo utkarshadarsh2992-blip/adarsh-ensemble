@@ -208,7 +208,7 @@ export default function Devices({
           {!pair ? (
             <>
               <p className="muted">
-                Code 10 min valid.
+                Code 8 min valid.
               </p>
               <label className="field">
                 Device name

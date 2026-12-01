@@ -567,3 +567,25 @@ def test_temporal_request_to_study_is_not_a_current_fact_query(monkeypatch):
     out = run(standard_agent.answer([{"role": "user", "content": "Abhi inertia in physics samjhao"}]))
     assert len(log) == 1 and "Inertia" in out["text"] and not out["freshness"]["requested"]
     assert standard_agent.needs_live_research("Abhi kaunsa AI model achha hai")
+
+
+def test_controller_research_off_blocks_standard_prefetch_and_tools(monkeypatch):
+    seen = []
+
+    async def forbidden_gather(_text):
+        raise AssertionError("Controller research=false must not prefetch public sources")
+
+    async def fake_answer(_messages, **kw):
+        seen.append(kw)
+        return {"text": "Stable answer.", "used": "gpt-oss-120b", "searches": 0, "wiki": [],
+                "sources": [], "secs": 0.1}
+
+    monkeypatch.setattr(chat_adapter, "QUICK_STANDARD", True)
+    monkeypatch.setattr(config, "REMOTE_QUALITY", {"research": False})
+    monkeypatch.setattr(chat_adapter.sources, "gather", forbidden_gather)
+    monkeypatch.setattr(standard_agent, "answer", fake_answer)
+    out = run(chat_adapter.handle({"text": "Explain gravity physics", "mode": "standard",
+                                   "reply": {"research": "on"}}))[0]
+
+    assert out["text"] == "Stable answer."
+    assert seen and seen[0]["tools"] is False

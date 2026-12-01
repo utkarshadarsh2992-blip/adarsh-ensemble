@@ -180,6 +180,9 @@ class OpenModels(
         val contextSize = contextValue
         val maxTokens = maxValue
         val temperature = temperatureValue
+        if (maxTokens > contextSize) {
+            deliver(id, null, "Offline model settings invalid (max_tokens cannot exceed context)"); return
+        }
         if (loadedId != model) { deliver(id, null, "Load this offline model before chatting"); return }
         if (loadContext != contextSize) { deliver(id, null, "Context changed; reload the loaded offline model first"); return }
 
@@ -456,8 +459,23 @@ class OpenModels(
             val id = file.name.removeSuffix(".gguf")
             val meta = metadata(id)
             file.length() == QWEN3_BYTES && meta.optString("preset") == QWEN3_PRESET_ID &&
-                meta.optString("sha256").equals(QWEN3_SHA256, ignoreCase = true)
+                meta.optString("sha256").equals(QWEN3_SHA256, ignoreCase = true) &&
+                sha256File(file).equals(QWEN3_SHA256, ignoreCase = true)
         }?.name?.removeSuffix(".gguf")
+
+    /** Metadata is not an integrity proof: the file can be damaged after the verified download. */
+    private fun sha256File(file: File): String = try {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                if (n > 0) digest.update(buffer, 0, n)
+            }
+        }
+        hex(digest.digest())
+    } catch (_: Exception) { "" }
 
     private fun ensureDownloadActive(requestId: String, deadline: Long) {
         if (cancelled.contains(requestId) || stopped.get()) throw InterruptedException("Qwen3 download cancelled")

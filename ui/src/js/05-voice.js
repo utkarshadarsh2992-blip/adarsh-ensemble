@@ -105,7 +105,7 @@ const TTS = (() => {
       } catch (e) { done(false); }
     });
   }
-  const fetchClip = (text, ms) => Backend.tts({ text, voice: S.settings.voiceName || 'Orus', lang: S.settings.lang }, ms)
+  const fetchClip = (text, ms, signal) => Backend.tts({ text, voice: S.settings.voiceName || 'Orus', lang: S.settings.lang }, ms, signal)
     .then(r => (r && r.type === 'audio' ? r : Promise.reject(new Error((r && r.error) || 'no audio'))));
   /* first sentence alone (so the voice starts fast), then the rest in one piece */
   function pieces(text) {
@@ -115,7 +115,7 @@ const TTS = (() => {
   async function run(job, text, onStart) {
     const parts = natural() && Date.now() > naturalDown ? pieces(text) : null;
     if (parts) {
-      const clips = parts.map((p, i) => fetchClip(p, i ? 45000 : 15000));   // all requested at once: the 2nd is ready when the 1st ends
+      const clips = parts.map((p, i) => fetchClip(p, i ? 45000 : 15000, job.abort.signal));   // all requested at once: the 2nd is ready when the 1st ends
       clips.forEach(c => c.catch(() => {}));
       for (let i = 0; i < parts.length; i++) {
         let clip = null;
@@ -146,7 +146,7 @@ const TTS = (() => {
       const t = speakable(text);
       if (!t) { if (onEnd) onEnd(); return; }
       WakeWord.pause('tts');
-      const job = { waiting: null }; cur = job;
+      const job = { waiting: null, abort: new AbortController() }; cur = job;
       let started = false;
       const startedOnce = () => { if (started) return; started = true; if (onStart) { try { onStart(); } catch (e) {} } };
       run(job, t, startedOnce).catch(() => {}).finally(() => {
@@ -158,6 +158,7 @@ const TTS = (() => {
     resume() { try { if (N && N.neuralResume) N.neuralResume(); if (audio) audio.play(); } catch (e) {} },
     stop() {
       const j = cur; cur = null;
+      try { if (j && j.abort) j.abort.abort(); } catch (e) {}
       if (j && j.waiting) { const w = j.waiting; j.waiting = null; w.done(false); }
       WakeWord.resume('tts');
       try { if (N && N.ttsStop) N.ttsStop(); } catch (e) {}

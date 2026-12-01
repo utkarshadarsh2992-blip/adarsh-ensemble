@@ -41,7 +41,7 @@ DEFAULT_WEBSITE_TIMEOUTS = {"callSeconds": 240, "callBudgetSeconds": 420, "gener
 MIN_TIMEOUT_SECONDS = 5
 MAX_TIMEOUT_SECONDS = 3600
 FEATURE_ROUTES = {"website"}
-DEFAULT_WEBSITE_ROUTE = ("glm-5-3-flash", "gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1")
+DEFAULT_WEBSITE_ROUTE = ("glm-5.3-flash", "gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1")
 ROLE_NAMES = {
     "architect", "theorist", "empiricist", "specialist", "pattern", "skeptic", "debater",
     "judge", "method", "evidence", "refiner", "verifier", "falsifier1", "falsifier2", "falsifier3",

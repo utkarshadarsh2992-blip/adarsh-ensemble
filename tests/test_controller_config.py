@@ -430,3 +430,81 @@ def test_controller_website_default_and_reset_match_pwa_chain():
     assert config.WEBSITE_BUILDER.label == "gemini-3.8-flash"
     _apply(doc)
     assert [item.label for item in config.chain_of(config.WEBSITE_BUILDER)] == expected
+
+
+def _runtime_default_routes():
+    """Return the exact route labels emitted by the Python registry/plans."""
+    out = {}
+    utilities = {
+        "classifier": config.CLASSIFIER,
+        "stripper": config.STRIPPER,
+        "verifier": config.VERIFIER,
+        "judge": config.JUDGE,
+        "synthesizer": config.SYNTHESIZER,
+        "quick": config.QUICK,
+        "auditor": config.AUDITOR,
+        "master_writer": config.MASTER_WRITER,
+        "master_auditor": config.MASTER_AUDITOR,
+        "guard_llm": config.GUARD_LLM,
+    }
+    for name, spec in utilities.items():
+        out[f"utility:{name}"] = [item.label for item in config.chain_of(spec)]
+    out["feature:website"] = [item.label for item in config.chain_of(config.WEBSITE_BUILDER)]
+    for mode, plan in mode_plans.PLANS.items():
+        for role, spec in plan.chains.items():
+            out[f"mode:{mode}:{role}"] = [item.label for item in config.chain_of(spec)]
+        for index, spec in enumerate(plan.falsifiers, 1):
+            out[f"mode:{mode}:falsifier{index}"] = [item.label for item in config.chain_of(spec)]
+    return out
+
+
+def test_generated_controller_defaults_match_python_registry_and_runtime_routes():
+    """The PWA/backend defaults must not advertise pre-swap aliases or stale chains."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    pwa = root / "controller" / "pwa" / "src"
+    bundled = json.loads((pwa / "bundled.json").read_text(encoding="utf-8"))
+    expected_models = [
+        {"label": spec.label, "provider": spec.provider, "model": spec.model,
+         "enabled": True, "extra": dict(spec.extra)}
+        for spec in config.REGISTRY.values()
+    ]
+    assert bundled["models"] == expected_models
+    expected_routes = _runtime_default_routes()
+    assert json.loads((root / "controller" / "default-routes.json").read_text(encoding="utf-8")) == expected_routes
+    assert json.loads((pwa / "default-routes.json").read_text(encoding="utf-8")) == expected_routes
+    assert "mistral-large-4" not in {row["label"] for row in bundled["models"]}
+    assert "glm-5-3-flash" not in {row["label"] for row in bundled["models"]}
+    assert "glm-5.3-flash" in {row["label"] for row in bundled["models"]}
+
+
+def test_remote_alias_route_and_open_models_projection_are_exact_and_standard_has_no_fallback():
+    """Controller-owned aliases/routes win over bundled model-swap defaults."""
+    import open_models
+
+    alias = "sir-local-qwen"
+    remote_model = {
+        "label": alias, "provider": "open_models_server", "model": "qwen3.8:27b",
+        "enabled": True, "extra": {},
+    }
+    quick = [alias, "gpt-oss-120b", "nemotron-ultra", "gemini-3.8-flash"]
+    doc = document(
+        models=[*BUNDLED_MODELS, remote_model],
+        routes={"utility:quick": quick, "feature:website": quick},
+        quality={"standardOtherProviders": True},
+        providers={"open_models_server": {"base_url": "http://127.0.0.1:11434/v1"}},
+    )
+    _apply(doc)
+    assert [item.label for item in config.chain_of(config.QUICK)] == quick
+    assert config.REGISTRY[alias].provider == "open_models_server"
+    assert config.REGISTRY[alias].model == "qwen3.8:27b"
+    assert [item.label for item in config.chain_of(config.WEBSITE_BUILDER)] == quick
+    assert config.STANDARD_CHAIN_LABELS == (alias,)
+    assert config.STANDARD_NO_FALLBACK is True
+    catalog_row = next(row for row in open_models.catalog()["models"] if row["id"] == alias)
+    assert catalog_row["provider"] == "open_models_server"
+    assert catalog_row["model"] == "qwen3.8:27b"
+    selected = open_models._resolve(alias)
+    assert selected.label == alias and selected.provider == "open_models_server"
+    assert selected.model == "qwen3.8:27b" and selected.fallbacks == ()

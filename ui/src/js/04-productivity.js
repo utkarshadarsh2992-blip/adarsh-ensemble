@@ -179,19 +179,29 @@ const Productivity = (() => {
   function browserRecord(action, a) {
     const kind = action.split('.')[0], op = action.split('.')[1];
     if (!['add', 'start', 'edit', 'done', 'log'].includes(op)) return result(false, 'Unsupported record operation.');
-    if ((a.at != null && (typeof a.at !== 'number' || !Number.isFinite(a.at) || a.at <= Date.now())) || (a.progress != null && (typeof a.progress !== 'number' || a.progress < 0 || a.progress > 100)) || (a.minutes != null && (typeof a.minutes !== 'number' || a.minutes < 0 || a.minutes > 1440))) return result(false, 'Time/progress/minutes valid nahi hain.');
+    const whole = v => typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v);
+    if ((a.at != null && (!whole(a.at) || a.at <= Date.now())) || (a.progress != null && (typeof a.progress !== 'number' || !Number.isFinite(a.progress) || a.progress < 0 || a.progress > 100)) || (a.minutes != null && (!whole(a.minutes) || a.minutes < 0 || a.minutes > 1440))) return result(false, 'Time/progress/minutes valid nahi hain.');
     let r;
     if (op === 'add' || op === 'start') {
       const title = text(a.title || a.text, kind === 'note' ? 600 : 120);
       if (!title) return result(false, 'Naam ya text chahiye.');
       if (['alarm', 'reminder'].includes(kind) && !a.at) return result(false, 'Time chahiye.');
-      if (kind === 'timer' && (typeof a.seconds !== 'number' || a.seconds < 1 || a.seconds > 86400)) return result(false, 'Timer 1 second se 24 ghante tak ho sakta hai.');
+      if (kind === 'timer' && (!whole(a.seconds) || a.seconds < 1 || a.seconds > 86400)) return result(false, 'Timer 1 second se 24 ghante tak ho sakta hai.');
       r = { id: uid(kind[0]), kind, title, text: title, created: Date.now(), updated: Date.now(), at: a.at || 0 };
       if (kind === 'task') r.done = false;
       if (kind === 'work') Object.assign(r, { category: text(a.category, 120), goal: text(a.goal), progress: 0, minutes: 0, outcome: '', entries: [] });
       if (kind === 'timer') r.at = Date.now() + a.seconds * 1000;
       list(kind).push(r);
     } else {
+      const hasChange = kind === 'task' ? (op === 'done' || a.title != null || a.at != null) :
+        ['reminder', 'alarm'].includes(kind) ? (a.text != null || a.at != null) :
+        kind === 'note' ? a.text != null : kind === 'work' ? (op === 'log' ? a.text != null : ['title', 'category', 'goal', 'progress', 'outcome'].some(k => a[k] != null)) : op === 'done';
+      if (kind === 'task' && op === 'done') {
+        if (typeof a.done !== 'boolean') return result(false, 'Done true/false chahiye.');
+      }
+      if (!hasChange) return result(false, kind + '.' + op + ' ke liye change chahiye.');
+      if (a.title != null && !text(a.title, 120)) return result(false, 'Title chahiye.');
+      if (a.text != null && !text(a.text, kind === 'note' ? 600 : 120)) return result(false, 'Text chahiye.');
       r = target(kind, a); if (!r) return result(false, 'Ek unique record ka naam ya ID batao; kuch change nahi kiya.');
       if (op === 'done') { if (typeof a.done !== 'boolean') return result(false, 'Done true/false chahiye.'); r.done = a.done; if (a.done) cancelWeb(r.id); }
       else if (op === 'log') {

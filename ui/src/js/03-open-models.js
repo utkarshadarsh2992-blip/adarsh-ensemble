@@ -125,6 +125,7 @@ const OpenModels = (() => {
   }
   function valid(snap = snapshot()) {
     if (!snap.model) return { ok: false, error: 'Choose an Open Model first.' };
+    if (snap.max_tokens > snap.context) return { ok: false, error: 'Output reserve cannot exceed the context size.' };
     if (snap.backend === 'offline') {
       if (!native()) return { ok: false, error: 'Offline Open Models run only in the Android app.' };
       const m = models.find(x => x.id === snap.model);

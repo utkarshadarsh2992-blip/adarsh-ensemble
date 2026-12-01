@@ -93,6 +93,15 @@ def test_stop_cancels_the_python_request_off_the_ui_thread():
     assert "pool.execute" in body and 'callAttr("cancel", id)' in body  # Python stops, UI thread never waits
     entry = (ROOT / "android_entry.py").read_text(encoding="utf-8")
     assert "def cancel(request_id" in entry and "request_id=None" in entry
+
+
+def test_controller_assistant_contract_accepts_all_shared_model_and_website_keys():
+    """Native assistant updates must not reject valid PWA/backend model or Website routes."""
+    link = source("ControllerLink.kt")
+    assert 'private val PROVIDERS = setOf("groq", "openrouter", "gemini", "nvidia", "cloudflare", "open_models_server")' in link
+    assert '|feature:website)$' in link
+
+
 def test_night_briefing_alarm_only_notifies_and_stays_private():
     """Change 1.3: the daily alarm posts a notification and re-arms; it never starts the engine or the network.
     The receiver is not exported, the bridge methods check the trusted page, and boot / time changes re-arm it."""

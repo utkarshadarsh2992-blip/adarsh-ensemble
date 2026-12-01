@@ -242,6 +242,13 @@ test('Open Models selection snapshot is bounded, stored separately, and Controll
   assert.equal(app.OpenModels.snapshot().model, 'alias-1');
 });
 
+test('Open Models rejects an output reserve larger than its context before transport', t => {
+  const app = mountApp(t, { settings: { openModelsBackend: 'api', openModelsApiModel: 'alias-1', openModelsContext: 512, openModelsMaxTokens: 2048 } });
+  const check = app.OpenModels.valid();
+  assert.equal(check.ok, false);
+  assert.match(check.error, /cannot exceed the context/i);
+});
+
 test('native Open Models deltas render in the transient DOM, final answer is not duplicated, and Stop marks partial output incomplete', async t => {
   const calls = [];
   const native = {

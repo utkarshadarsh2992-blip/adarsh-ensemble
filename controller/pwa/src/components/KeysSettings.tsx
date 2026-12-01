@@ -202,6 +202,10 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
 
   async function saveCredential(definition: CredentialSlotDefinition) {
     const id = slotKey(definition.scope, definition.provider, definition.slot);
+    if (definition.provider === "open_models_server" && metadata && !metadataFor(metadata, definition)) {
+      setFormError("Self-hosted credential slots unavailable; backend setup required.");
+      return;
+    }
     const key = keyDrafts[id] ?? "";
     const accountId = accountDrafts[id] ?? "";
     const error = credentialInputError(definition, key, accountId);
@@ -232,6 +236,10 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
 
   async function deleteCredential(definition: CredentialSlotDefinition) {
     const id = slotKey(definition.scope, definition.provider, definition.slot);
+    if (definition.provider === "open_models_server" && metadata && !metadataFor(metadata, definition)) {
+      setFormError("Self-hosted credential slots unavailable; backend setup required.");
+      return;
+    }
     if (
       !window.confirm(
         `${definition.label} clear karein? Vault value aur paired phone ki is slot ki purani local value agle sync par remove hogi.`,
@@ -441,6 +449,8 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
     const configured = !!row?.key_set;
     const cloudflareSlot = definition.provider === "cloudflare";
     const hasAccount = !!row?.account_id_set;
+    const serverSlotUnavailable =
+      definition.provider === "open_models_server" && !!metadata && !row;
     return (
       <article className="keys-slot-card" key={id}>
         <div className="keys-slot-head">
@@ -450,11 +460,15 @@ export default function KeysSettings({ active, online, onNotice }: Props) {
               {definition.scope} / {definition.provider} / {definition.slot}
             </p>
           </div>
-          <Badge tone={configured ? "good" : "muted"}>
-            {configured ? "Configured" : "Missing"}
+          <Badge tone={serverSlotUnavailable ? "bad" : configured ? "good" : "muted"}>
+            {serverSlotUnavailable ? "Unavailable" : configured ? "Configured" : "Missing"}
           </Badge>
         </div>
-        {row ? (
+        {serverSlotUnavailable ? (
+          <p className="help">
+            Self-hosted credential slots unavailable; backend setup required.
+          </p>
+        ) : row ? (
           <div
             className="keys-meta"
             aria-label={`${definition.label} metadata`}

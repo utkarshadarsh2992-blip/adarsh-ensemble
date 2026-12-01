@@ -5,6 +5,7 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE = ROOT / "android/app/src/main/java/app/adarsh/ensemble"
 MIGRATION = ROOT / "supabase/migrations/20261127204000_controller_device_managed_inventory.sql"
+OPEN_MODELS_MIGRATION = ROOT / "supabase/migrations/20261201000000_controller_open_models_credentials.sql"
 
 
 def test_device_inventory_is_explicitly_managed_and_never_news_provider_scope():
@@ -20,6 +21,20 @@ def test_device_inventory_is_explicitly_managed_and_never_news_provider_scope():
     # Slot rows survive deletion; managed names exist even when their value does not.
     assert sql.index("v_managed :=") < sql.index("if v_row.key_set")
     assert "v_setup_managed := v_setup_managed || jsonb_build_array(v_row.provider)" in sql
+
+
+def test_open_models_server_is_present_in_the_latest_controller_credential_contract():
+    sql = OPEN_MODELS_MIGRATION.read_text()
+    assert "open_models_server" in sql
+    assert "OPEN_MODELS_SERVER_API_KEY" in sql
+    assert "drop constraint" in sql
+    assert "controller_credential_slots_provider_scope_check" in sql
+    assert "controller_credentials_state()" in sql
+    assert "controller_credentials_write(" in sql
+    assert "controller_credentials_delete(" in sql
+    assert "controller_credentials_for_device(" in sql
+    assert "p_provider in ('groq','openrouter','gemini','nvidia','cloudflare','open_models_server')" in sql
+    assert "when 'open_models_server' then 'OPEN_MODELS_SERVER_API_KEY'" in sql
 
 
 def test_device_credential_rpc_is_service_only_and_has_safe_search_path():

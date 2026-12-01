@@ -1,4 +1,82 @@
 {
+  "utility:classifier": [
+    "safeguard-20b",
+    "gemini-3.1-flash-lite",
+    "lfm-3-1.7b",
+    "gpt-oss-20b"
+  ],
+  "utility:stripper": [
+    "gemini-3.1-flash-lite",
+    "nemotron-lightning",
+    "gpt-oss-20b",
+    "gemini-3.8-flash",
+    "ling-3.2-flash",
+    "gemini-3.5-flash-lite"
+  ],
+  "utility:verifier": [
+    "qwen3.8-27b",
+    "gemini-3.8-flash",
+    "particle-1",
+    "gpt-oss-120b",
+    "flint"
+  ],
+  "utility:judge": [
+    "gemini-3.8-flash",
+    "nemotron-ultra",
+    "gpt-oss-120b",
+    "nv-nemotron-ultra",
+    "or-free-router"
+  ],
+  "utility:synthesizer": [
+    "gemini-3.8-flash",
+    "nemotron-ultra",
+    "gpt-oss-120b",
+    "nv-nemotron-ultra",
+    "or-free-router"
+  ],
+  "utility:quick": [
+    "gpt-oss-120b",
+    "gemini-3.1-flash-lite",
+    "nemotron-lightning",
+    "gpt-oss-20b",
+    "gemini-3.8-flash"
+  ],
+  "utility:auditor": [
+    "gpt-oss-120b",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "nv-nemotron-ultra",
+    "nemotron-ultra",
+    "qwen3.8-27b",
+    "gemini-3.8-flash"
+  ],
+  "utility:master_writer": [
+    "kimi-k3.1-pro",
+    "gemini-3.8-flash",
+    "gpt-oss-120b",
+    "nemotron-ultra",
+    "cf-gpt-oss-120b"
+  ],
+  "utility:master_auditor": [
+    "cf-gpt-oss-120b",
+    "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
+    "nv-nemotron-ultra",
+    "gpt-oss-120b",
+    "nemotron-lightning"
+  ],
+  "utility:guard_llm": [
+    "gemini-3.1-flash-lite",
+    "nemotron-lightning",
+    "gpt-oss-20b"
+  ],
+  "feature:website": [
+    "glm-5.3-flash",
+    "gemini-3.8-flash",
+    "nemotron-ultra",
+    "gpt-oss-20b",
+    "laguna-xs-2.1"
+  ],
   "mode:standard:architect": [
     "gemini-3.1-flash-lite",
     "gpt-oss-20b",
@@ -22,10 +100,10 @@
     "gpt-oss-120b",
     "nemotron-super-vl",
     "gemma-4-31b-g",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:standard:pattern": [
-    "mistral-large-4",
+    "cf-gpt-oss-120b",
     "gemini-3.5-flash-lite",
     "gpt-oss-120b",
     "nemotron-lightning"
@@ -39,13 +117,13 @@
     "gpt-oss-120b",
     "gemini-3.5-flash-lite",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:standard:judge": [
     "gemini-3.8-flash",
     "gpt-oss-120b",
     "nemotron-ultra",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "or-free-router"
   ],
   "mode:standard:method": [
@@ -57,7 +135,7 @@
     "gpt-oss-120b",
     "gemini-3.5-flash-lite",
     "nemotron-lightning",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:standard:refiner": [
     "gemini-3.5-flash-lite",
@@ -110,10 +188,10 @@
     "nemotron-ultra",
     "gemma-4-26b-g",
     "gpt-oss-20b",
-    "glm-5-3-flash"
+    "glm-5.3-flash"
   ],
   "mode:verified:pattern": [
-    "mistral-large-4",
+    "cf-gpt-oss-120b",
     "gemini-3.5-flash-lite",
     "gpt-oss-20b",
     "nemotron-super-vl"
@@ -127,13 +205,13 @@
     "gpt-oss-120b",
     "gemini-3.8-flash",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:verified:judge": [
     "gemini-3.8-flash",
     "nemotron-ultra",
     "gpt-oss-120b",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "or-free-router"
   ],
   "mode:verified:method": [
@@ -145,11 +223,11 @@
   "mode:verified:evidence": [
     "gpt-oss-120b",
     "gemini-3.5-flash-lite",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "nemotron-ultra"
   ],
   "mode:verified:refiner": [
-    "mistral-large-4",
+    "kimi-k3.1-pro",
     "gemini-3.8-flash",
     "gpt-oss-120b",
     "nemotron-ultra"
@@ -172,7 +250,7 @@
     "gpt-oss-120b"
   ],
   "mode:verified:falsifier3": [
-    "glm-5-3-flash",
+    "glm-5.3-flash",
     "gemini-3.5-flash-lite",
     "qwen3.8-27b",
     "ling-3.2-flash"
@@ -200,10 +278,10 @@
     "nemotron-ultra",
     "qwen3.8-27b",
     "gemini-3.5-flash-lite",
-    "glm-5-3-flash"
+    "glm-5.3-flash"
   ],
   "mode:physics:pattern": [
-    "mistral-large-4",
+    "cf-gpt-oss-120b",
     "gemma-4-31b-g",
     "gpt-oss-20b",
     "nemotron-ultra"
@@ -217,13 +295,13 @@
     "gpt-oss-120b",
     "gemini-3.8-flash",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:physics:judge": [
     "gemini-3.8-flash",
     "nemotron-ultra",
     "gpt-oss-120b",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "or-free-router"
   ],
   "mode:physics:method": [
@@ -235,14 +313,14 @@
   "mode:physics:evidence": [
     "gpt-oss-120b",
     "gemini-3.5-flash-lite",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "nemotron-lightning"
   ],
   "mode:physics:refiner": [
     "gemini-3.8-flash",
     "gpt-oss-120b",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:physics:verifier": [
     "qwen3.8-27b",
@@ -262,7 +340,7 @@
     "ernie-5.5-flash"
   ],
   "mode:physics:falsifier3": [
-    "glm-5-3-flash",
+    "glm-5.3-flash",
     "gemini-3.5-flash-lite",
     "gpt-oss-120b",
     "ling-3.2-flash"
@@ -285,18 +363,18 @@
     "gemini-3.8-flash",
     "particle-1",
     "gpt-oss-120b",
-    "glm-5-3-flash"
+    "glm-5.3-flash"
   ],
   "mode:math:specialist": [
     "nemotron-ultra",
     "gpt-oss-120b",
     "gemini-3.8-flash",
-    "glm-5-3-flash"
+    "glm-5.3-flash"
   ],
   "mode:math:pattern": [
     "gemini-3.5-flash-lite",
     "gpt-oss-20b",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "nemotron-super-vl"
   ],
   "mode:math:skeptic": [
@@ -308,13 +386,13 @@
     "gpt-oss-120b",
     "gemini-3.8-flash",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:math:judge": [
     "gemini-3.8-flash",
     "nemotron-ultra",
     "gpt-oss-120b",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "or-free-router"
   ],
   "mode:math:method": [
@@ -328,7 +406,11 @@
     "gemini-3.5-flash-lite",
     "nemotron-lightning"
   ],
-  "mode:math:refiner": ["gemini-3.8-flash", "gpt-oss-120b", "nemotron-ultra"],
+  "mode:math:refiner": [
+    "gemini-3.8-flash",
+    "gpt-oss-120b",
+    "nemotron-ultra"
+  ],
   "mode:math:verifier": [
     "qwen3.8-27b",
     "gemini-3.8-flash",
@@ -336,14 +418,18 @@
     "gpt-oss-120b",
     "flint"
   ],
-  "mode:math:falsifier1": ["nemotron-ultra", "qwen3.8-27b", "gemini-3.8-flash"],
+  "mode:math:falsifier1": [
+    "nemotron-ultra",
+    "qwen3.8-27b",
+    "gemini-3.8-flash"
+  ],
   "mode:math:falsifier2": [
     "gpt-oss-20b",
     "gemini-3.5-flash-lite",
     "ling-3.2-flash"
   ],
   "mode:math:falsifier3": [
-    "glm-5-3-flash",
+    "glm-5.3-flash",
     "gemma-4-31b-g",
     "gpt-oss-120b",
     "nemotron-super-vl"
@@ -357,7 +443,7 @@
     "gpt-oss-120b",
     "gemini-3.8-flash",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:business:empiricist": [
     "gemini-3.8-flash",
@@ -366,7 +452,7 @@
     "gemma-4-31b-g"
   ],
   "mode:business:specialist": [
-    "mistral-large-4",
+    "kimi-k3.1-pro",
     "gemma-4-26b-g",
     "gpt-oss-20b",
     "ernie-5.5-flash",
@@ -386,11 +472,11 @@
     "gpt-oss-120b",
     "gemini-3.8-flash",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:business:judge": [
     "gemini-3.8-flash",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "nemotron-ultra",
     "gpt-oss-120b",
     "or-free-router"
@@ -403,14 +489,14 @@
   "mode:business:evidence": [
     "gpt-oss-120b",
     "gemini-3.5-flash-lite",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "nemotron-ultra"
   ],
   "mode:business:refiner": [
     "gemini-3.8-flash",
     "gpt-oss-120b",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:business:verifier": [
     "qwen3.8-27b",
@@ -430,7 +516,7 @@
     "ling-3.2-flash"
   ],
   "mode:business:falsifier3": [
-    "glm-5-3-flash",
+    "glm-5.3-flash",
     "gemini-3.5-flash-lite",
     "gpt-oss-20b",
     "nemotron-lightning"
@@ -454,30 +540,34 @@
     "laguna-xs-2.1"
   ],
   "mode:coding:specialist": [
-    "glm-5-3-flash",
+    "glm-5.3-flash",
     "gemini-3.8-flash",
     "nemotron-ultra",
     "gpt-oss-20b",
     "laguna-xs-2.1"
   ],
   "mode:coding:pattern": [
-    "mistral-large-4",
+    "cf-gpt-oss-120b",
     "gemini-3.5-flash-lite",
     "gpt-oss-20b",
     "flint"
   ],
-  "mode:coding:skeptic": ["gpt-oss-20b", "gemini-3.1-flash-lite", "flint"],
+  "mode:coding:skeptic": [
+    "gpt-oss-20b",
+    "gemini-3.1-flash-lite",
+    "flint"
+  ],
   "mode:coding:debater": [
     "gpt-oss-120b",
     "gemini-3.8-flash",
     "nemotron-ultra",
-    "mistral-large-4"
+    "nv-nemotron-ultra"
   ],
   "mode:coding:judge": [
     "gemini-3.8-flash",
     "nemotron-ultra",
     "gpt-oss-120b",
-    "mistral-large-4",
+    "nv-nemotron-ultra",
     "or-free-router"
   ],
   "mode:coding:method": [
@@ -491,7 +581,11 @@
     "gemini-3.5-flash-lite",
     "nemotron-lightning"
   ],
-  "mode:coding:refiner": ["gemini-3.8-flash", "qwen3.8-27b", "nemotron-ultra"],
+  "mode:coding:refiner": [
+    "gemini-3.8-flash",
+    "qwen3.8-27b",
+    "nemotron-ultra"
+  ],
   "mode:coding:verifier": [
     "qwen3.8-27b",
     "gemini-3.8-flash",
@@ -499,84 +593,20 @@
     "gpt-oss-120b",
     "flint"
   ],
-  "mode:coding:falsifier1": ["qwen3.8-27b", "gemma-4-31b-g", "particle-1"],
+  "mode:coding:falsifier1": [
+    "qwen3.8-27b",
+    "gemma-4-31b-g",
+    "particle-1"
+  ],
   "mode:coding:falsifier2": [
     "laguna-xs-2.1",
     "gpt-oss-120b",
     "gemini-3.5-flash-lite",
     "nemotron-lightning"
   ],
-  "mode:coding:falsifier3": ["gemma-4-26b-g", "gpt-oss-20b", "flint"],
-  "feature:website": ["glm-5-3-flash", "gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1"],
-  "utility:quick": [
-    "gpt-oss-120b",
-    "gemini-3.1-flash-lite",
-    "nemotron-lightning",
+  "mode:coding:falsifier3": [
+    "gemma-4-26b-g",
     "gpt-oss-20b",
-    "gemini-3.8-flash"
-  ],
-  "utility:auditor": [
-    "gpt-oss-120b",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "mistral-large-4",
-    "nemotron-ultra",
-    "qwen3.8-27b",
-    "gemini-3.8-flash"
-  ],
-  "utility:master_writer": [
-    "mistral-large-4",
-    "gemini-3.8-flash",
-    "gpt-oss-120b",
-    "nemotron-ultra",
-    "cf-gpt-oss-120b"
-  ],
-  "utility:master_auditor": [
-    "cf-gpt-oss-120b",
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "mistral-large-4",
-    "gpt-oss-120b",
-    "nemotron-lightning"
-  ],
-  "utility:classifier": [
-    "safeguard-20b",
-    "gemini-3.1-flash-lite",
-    "lfm-3-1.7b",
-    "gpt-oss-20b"
-  ],
-  "utility:stripper": [
-    "gemini-3.1-flash-lite",
-    "nemotron-lightning",
-    "gpt-oss-20b",
-    "gemini-3.8-flash",
-    "ling-3.2-flash",
-    "gemini-3.5-flash-lite"
-  ],
-  "utility:verifier": [
-    "qwen3.8-27b",
-    "gemini-3.8-flash",
-    "particle-1",
-    "gpt-oss-120b",
     "flint"
-  ],
-  "utility:judge": [
-    "gemini-3.8-flash",
-    "nemotron-ultra",
-    "gpt-oss-120b",
-    "mistral-large-4",
-    "or-free-router"
-  ],
-  "utility:synthesizer": [
-    "gemini-3.8-flash",
-    "nemotron-ultra",
-    "gpt-oss-120b",
-    "mistral-large-4",
-    "or-free-router"
-  ],
-  "utility:guard_llm": [
-    "gemini-3.1-flash-lite",
-    "nemotron-lightning",
-    "gpt-oss-20b"
   ]
 }

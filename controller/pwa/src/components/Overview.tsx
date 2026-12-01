@@ -79,7 +79,7 @@ export default function Overview({
             {state
               ? `REV ${String(state.revision).padStart(3, "0")}`
               : "LOCAL / READ-ONLY"}{" "}
-            <span className="separator">/</span> 5 PROVIDERS
+            <span className="separator">/</span> {PROVIDERS.length} PROVIDERS
           </span>
         </div>
       </section>
@@ -124,7 +124,7 @@ export default function Overview({
           <div className="section-head">
             <div>
               <div className="eyebrow">PROVIDER NETWORK</div>
-              <h2>Five routes. One engine.</h2>
+              <h2>{PROVIDERS.length} routes. One engine.</h2>
             </div>
             <button
               className="icon-btn"

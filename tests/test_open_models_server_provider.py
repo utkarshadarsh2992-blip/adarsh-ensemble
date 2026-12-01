@@ -143,6 +143,32 @@ def test_optional_auth_slot_is_ready_without_fake_key_but_unconfigured_default_i
     assert health.capture_request_context(spec, "", {})[2]
 
 
+def test_optional_auth_uses_configured_key_slot_and_tracks_no_auth_generation(monkeypatch):
+    provider = config.PROVIDERS["open_models_server"]
+    configured = provider.__class__(
+        provider.name,
+        "http://127.0.0.1:11434/v1",
+        provider.api_key_env,
+        optional_auth=True,
+        endpoint_configured=True,
+    )
+    monkeypatch.setitem(config.PROVIDERS, "open_models_server", configured)
+    monkeypatch.setenv("OPEN_MODELS_SERVER_API_KEY_2", "mock-open-models-slot-2")
+    assert configured.slots() == [2]
+    assert health.available(config.ModelSpec("laptop", "open_models_server", "qwen"))[0] is True
+
+    monkeypatch.delenv("OPEN_MODELS_SERVER_API_KEY_2", raising=False)
+    health.reset(clear_usage=True)
+    spec = config.ModelSpec("laptop", "open_models_server", "qwen")
+    health.note_request(spec)
+    health.success(spec, 7)
+    rows = next(p for p in health.report()["providers"] if p["id"] == "open_models_server")["keys"]
+    active = next(row for row in rows if row.get("active"))
+    assert active["set"] is True
+    assert active["generation"]
+    assert active["req"] == 1 and active["tok"] == 7
+
+
 def test_other_provider_key_requirements_and_credential_inventory_stay_strict():
     assert not config.PROVIDERS["groq"].optional_auth
     assert health.available(config.ModelSpec("groq", "groq", "openai/model"))[0] is False

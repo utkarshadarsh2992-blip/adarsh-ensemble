@@ -388,7 +388,7 @@ export function setupUrlError(value: string): string | null {
 export function setupSecretError(value: string, label: string): string | null {
   if (
     !value.trim() ||
-    value.length > 8192 ||
+    value.length > 512 ||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
   )
     return `${label} required hai; value ko check karo.`;
@@ -397,9 +397,10 @@ export function setupSecretError(value: string, label: string): string | null {
 
 export function firebaseFieldsError(fields: FirebaseFields): string | null {
   for (const [name, value] of Object.entries(fields)) {
+    const maxLength = name === "projectId" || name === "senderId" ? 128 : 512;
     if (
       !value.trim() ||
-      value.length > 1024 ||
+      value.length > maxLength ||
       /[\u0000-\u001f\u007f]/.test(value)
     )
       return `Firebase ${name} field required hai.`;

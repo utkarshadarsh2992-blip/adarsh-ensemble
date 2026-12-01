@@ -52,7 +52,16 @@ object Engine {
                 for (n in SecureKeys.NAMES) keys.get(n)?.let { mod.callAttr("set_key", n, it) }
                 entry = mod
                 ready = true
-                synchronized(controllerGate) { controllerApplyPending = false }
+                synchronized(controllerGate) {
+                    val pending = controllerApplyPending
+                    controllerApplyPending = false
+                    if (pending) {
+                        // Pair/sync can finish while Chaquopy is still starting. Do not lose the staged
+                        // config or credential bundle when the runtime becomes ready.
+                        reloadControllerConfigLocked()
+                        applyControllerBundleLocked()
+                    }
+                }
                 pool.execute { syncControllerReports(force = true) }
             } catch (t: Throwable) {
                 startError = t.javaClass.simpleName + ": " + (t.message ?: "")

@@ -50,6 +50,7 @@ def test_generation_contract_resets_kv_and_prefills_in_bounded_batches():
     assert "busy = true" in kotlin and "activeRequests" in kotlin
     load_code = kotlin.split("private fun load(requestId:", 1)[1].split("private fun unload()", 1)[0]
     assert load_code.index("OpenModelsNative.unload()") < load_code.index("val memory = ActivityManager.MemoryInfo()")
+    assert "if (maxTokens > contextSize)" in kotlin
 
 
 def test_jni_unicode_and_history_are_not_modified_utf8_or_content_only():
@@ -119,3 +120,5 @@ def test_qwen_download_is_fixed_opt_in_verified_and_management_completion_is_set
     assert 'DOWNLOAD_MAX_NANOS = 30L * 60L * 1_000_000_000L' in kotlin
     assert 'put("busy", if (settled) false else busy)' in kotlin
     assert 'put("downloaded_model", it)' in kotlin
+    existing = kotlin.split("private fun findExistingQwen3(): String?", 1)[1].split("private fun ensureDownloadActive", 1)[0]
+    assert "sha256File(file)" in existing
