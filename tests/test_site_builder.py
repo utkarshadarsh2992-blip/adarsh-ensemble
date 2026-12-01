@@ -101,6 +101,20 @@ def test_parse_plain_and_fenced_json():
     assert sb.parse_model_output("blah " + good() + " blah").summary == "A portfolio."
 
 
+def test_manifest_rich_design_brief_is_bounded_and_legacy_design_stays_compatible():
+    manifest = json.dumps({
+        "title": "Studio", "summary": "A focused site.", "design": "quiet editorial",
+        "designBrief": {"typography": "display plus readable sans", "palette": "ink and coral",
+                         "spacing": "8px rhythm", "sections": [{"name": "Intro"}, "Work"],
+                         "interactionContract": "nav links scroll to real sections", "responsive": "stack at 720px"},
+        "files": [{"path": "index.html", "purpose": "Homepage"}],
+    })
+    parsed = sb._parse_manifest_output(manifest)
+    assert parsed["design"] == "quiet editorial"
+    assert parsed["designBrief"]["sections"] == ["Intro", "Work"]
+    assert parsed["designBrief"]["interaction_contract"].startswith("nav links")
+
+
 @pytest.mark.parametrize("raw", ["", "not json", "[]", '{"title":"t","files":[]}', '{"files":[{"path":"index.html","content":"x"}]}',
                                  '{"title":"t","files":[{"path":"index.html"}]}', '{"title":"t","files":"x"}',
                                  '{"title":"t","files":[{"path":"index.html","content":5}]}'])
@@ -209,10 +223,10 @@ def test_revision_merges_changed_files_and_keeps_old_version(monkeypatch):
     Script(monkeypatch, [good()])
     pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
     rev = json.dumps({"title": "Robot Portfolio", "summary": "s", "files": [{"path": "projects.html", "content": "<h1>P</h1>"}],
-                      "delete": ["css/site.css"]})
+                      "delete": []})
     Script(monkeypatch, [rev])
     p = run(sb.revise({"project_id": pid, "instruction": "add a projects page"}))
-    assert sorted(f["path"] for f in p["files"]) == ["index.html", "projects.html"] and p["current"] == 2 and p["revisions"] == 1
+    assert sorted(f["path"] for f in p["files"]) == ["css/site.css", "index.html", "projects.html"] and p["current"] == 2 and p["revisions"] == 1
     assert "css/site.css" in sb.load_files(pid, 1)  # the previous version is still there
 
 
@@ -345,6 +359,29 @@ def test_incomplete_file_after_retry_saves_nothing(monkeypatch):
         run(sb.generate({"brief": "A clean NEXORA AI website for developers"}))
     assert error.value.code == "incomplete_file" and "index.html" in error.value.message
     assert sb.list_projects() == [] and os.listdir(sb.sites_root()) == []
+
+
+def test_source_quality_repair_is_targeted_and_reaudited_before_save(monkeypatch):
+    manifest = json.dumps({"title": "NEXORA AI", "summary": "AI tools.", "design": "dark cyan",
+                           "files": [{"path": "index.html", "purpose": "Homepage"}]})
+    calls = []
+
+    async def respond(messages, stage, **kwargs):
+        calls.append((stage, messages))
+        if stage == "site:generate:manifest":
+            return manifest
+        marker = messages[-1]["content"].rsplit("The exact completion marker to place on the final line is:\n", 1)[1].splitlines()[0]
+        file_calls = len([item for item in calls if item[0] == "site:file"])
+        if file_calls == 1:
+            return '<!doctype html><a href="missing.html">Broken</a>\n' + marker
+        assert "missing_local_reference" in messages[-1]["content"]
+        return "<!doctype html><h1>NEXORA AI</h1>\n" + marker
+
+    monkeypatch.setattr(sb, "_ask_model", respond)
+    project = run(sb.generate({"brief": "A clean NEXORA AI website for developers"}))
+    assert project["state"] == "generated"
+    assert len([item for item in calls if item[0] == "site:file"]) == 2
+    assert project["quality"]["blocking"] == 0
 
 
 def test_no_third_call(monkeypatch):
@@ -708,11 +745,15 @@ def test_workspace_rejects_limits_secrets_and_dangerous_paths(bad):
 
 def test_workspace_running_job_is_returned_as_interrupted_without_losing_choices():
     sb.handle_local({"op": "workspace_save", "workspace": _workspace(
-        job={"op": "generate", "stage": "writing file 1/2", "startedAt": "123", "status": "running"})})
+        job={"op": "generate", "stage": "writing file 1/2", "startedAt": "123", "status": "running",
+             "steps": [{"label": "Creating the design plan", "status": "completed", "at": 123},
+                       {"label": "Writing index.html", "status": "running", "at": 456}]})})
     got = sb.handle_local({"op": "workspace_get"})
     workspace = got["workspace"]
     assert workspace["job"]["status"] == "failed"
     assert workspace["job"]["endedAt"]
+    assert [step["status"] for step in workspace["job"]["steps"]] == ["completed", "failed"]
+    assert workspace["job"]["steps"][0]["at"] == 123
     assert workspace["error"]["code"] == "interrupted"
     assert workspace["plan"]["proposal"]["pages"] == ["Home", "Projects"]
     assert workspace["answers"] == {"audience": "Clients"}
@@ -805,3 +846,29 @@ def test_android_website_response_never_exposes_raw_provider_error(tmp_path, mon
     assert "abcdefghijklmnopqrstuvwxyz" not in response
     assert "abcdefghijklmnopqrstuvwx" not in response
     assert "Bearer" not in response
+
+
+def test_source_repair_diagnostics_survive_a_max_length_user_instruction(monkeypatch):
+    import time
+
+    request = "R" * sb.MAX_INSTRUCTION_CHARS
+    manifest = {"title": "Repair test", "summary": "", "design": "calm",
+                "files": [{"path": "index.html", "purpose": "Homepage"}], "delete": []}
+    calls = []
+
+    async def respond(messages, stage, **kwargs):
+        user = messages[-1]["content"]
+        calls.append(user)
+        assert request in user
+        assert "Source-check repair requirements:" in user
+        assert "missing_local_reference" in user
+        assert "missing.html" in user
+        marker = user.rsplit("The exact completion marker to place on the final line is:\n", 1)[1].splitlines()[0]
+        return "<!doctype html><h1>Repaired</h1>\n" + marker
+
+    monkeypatch.setattr(sb, "_ask_model", respond)
+    files = run(sb._quality_check_and_repair(
+        "A portfolio", manifest, {"index.html": '<a href="missing.html">Broken</a>'},
+        base=None, instruction=request, deadline=time.monotonic() + 60))
+    assert len(calls) == 1
+    assert "Repaired" in files["index.html"]

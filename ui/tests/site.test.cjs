@@ -391,6 +391,7 @@ test('native workspace recovery restores choices, edit, error and reopens only t
   await Site.flows.recover();
   assert.equal(Site.state.screen, 'project');
   assert.equal(Site.state.tab, 'files');
+  assert.deepEqual(J(Site.state.log), workspace.log);
   assert.equal(Site.state.answers.audience, 'Teams');
   assert.equal(Site.state.edit.text, 'draft');
   assert.equal(Site.state.error.code, 'model_failed');
@@ -441,6 +442,20 @@ test('native progress stores actual stage and elapsed job data without percentag
   await run;
 });
 
+test('job steps append real stages, deduplicate repeats, and preserve a failed active step', () => {
+  const { Site } = load(() => ok());
+  let s = Site.reduce({ ...Site.initial(), screen: 'plan' }, { type: 'GEN_START' });
+  assert.deepEqual(J(s.job.steps.map(step => [step.label, step.status])), [['Writing website', 'running']]);
+  s = Site.reduce(s, { type: 'JOB_PROGRESS', stage: 'Website builder: writing file 1/2: index.html…' });
+  s = Site.reduce(s, { type: 'JOB_PROGRESS', stage: 'Website builder: writing file 1/2: index.html…' });
+  s = Site.reduce(s, { type: 'JOB_PROGRESS', stage: 'validating files…' });
+  assert.deepEqual(J(s.job.steps.map(step => [step.label, step.status])), [['Writing website', 'completed'], ['Website builder: writing file 1/2: index.html…', 'completed'], ['validating files…', 'running']]);
+  s = Site.reduce(s, { type: 'GEN_FAIL', code: 'model_failed', error: 'source check failed' });
+  assert.equal(s.job.status, 'failed');
+  assert.equal(s.job.steps.at(-1).status, 'failed');
+  assert.equal(s.job.steps.at(-2).status, 'completed');
+});
+
 test('native retry reuses the exact last request, including skip-questions and replacement fields', async () => {
   const requests = [];
   const { Site } = load(async (op) => {
@@ -468,4 +483,34 @@ test('native delete: active project clears the saved workspace after deletion', 
   assert.equal(Site.state.screen, 'home');
   assert.equal(Site.state.draftAvailable, false);
   assert.ok(order.indexOf('workspace_clear') > order.indexOf('delete'));
+});
+
+test('engine terminal failure fails the active source step rather than marking it complete', () => {
+  const { Site } = load(() => ok());
+  let s = Site.reduce({ ...Site.initial(), screen: 'plan' }, { type: 'GEN_START' });
+  s = Site.reduce(s, { type: 'JOB_PROGRESS', stage: 'Website builder: checking source references…' });
+  const count = s.job.steps.length;
+  s = Site.reduce(s, { type: 'JOB_PROGRESS', stage: 'Website builder: failed — source checks did not pass.' });
+  assert.equal(s.job.steps.length, count);
+  assert.equal(s.job.steps.at(-1).label, 'Website builder: checking source references…');
+  assert.equal(s.job.steps.at(-1).status, 'failed');
+  s = Site.reduce(s, { type: 'GEN_FAIL', code: 'quality_failed', error: 'Source checks failed.' });
+  assert.equal(s.job.status, 'failed');
+  assert.equal(s.job.steps.at(-1).status, 'failed');
+});
+
+test('library opens clear unrelated build history while workspace reopen preserves its conversation and steps', () => {
+  const { Site } = load(() => ok());
+  const first = P(), second = { ...P(), id: 'another-123', title: 'Another site' };
+  let s = Site.reduce({ ...Site.initial(), screen: 'plan' }, { type: 'GEN_START' });
+  s = Site.reduce(s, { type: 'GEN_OK', project: first });
+  const job = s.job;
+  s = Site.reduce(s, { type: 'BACK' });
+  const switched = Site.reduce(s, { type: 'OPEN', project: second });
+  assert.equal(switched.job, null);
+  assert.equal(switched.log.length, 0);
+  const log = [{ who: 'you', text: 'Make the header quieter' }, { who: 'adarsh', text: 'Change applied' }];
+  const recovered = Site.reduce({ ...s, project: null, job, log }, { type: 'OPEN', project: first, recover: true });
+  assert.deepEqual(J(recovered.job), J(job));
+  assert.deepEqual(J(recovered.log), log);
 });
