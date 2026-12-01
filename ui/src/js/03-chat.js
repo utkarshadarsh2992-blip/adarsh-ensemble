@@ -152,7 +152,6 @@ const Chat = (() => {
     else hideCopyPill();
   }
   function useStarter(st) {
-    if (st.site) return App.show('site');   /* Coding > Build website opens the builder screen, not a chat prompt */
     ta.value = st.p; onInput();
     if (st.send) submit(); else { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
   }

@@ -101,7 +101,7 @@
         catch (e) { delete pending[id]; rej(new Error('Could not reach the on-device engine.')); }
       });
     },
-    /* Website Builder: plan/generate/revise call the coding model (progress + Stop); everything else is local file work */
+    /* Website Builder: plan/generate/revise use the Website model route (progress + Stop); everything else is local file work */
     site(op, o) {
       if (['plan', 'generate', 'revise'].includes(op && op.op)) return this.send({ site: op }, o);
       return quiet({ site: op }, 30000);

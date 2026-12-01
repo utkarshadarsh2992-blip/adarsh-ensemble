@@ -38,7 +38,7 @@ test('state: generation failure keeps brief/plan/open project and shows the erro
   let s = { ...Site.initial(), screen: 'plan', brief: 'my brief', plan: { questions: [], proposal: { pages: ['Home'] } }, project: P() };
   const before = JSON.stringify({ b: s.brief, p: s.plan, pr: s.project });
   s = Site.reduce(s, { type: 'GEN_START' });
-  s = Site.reduce(s, { type: 'GEN_FAIL', code: 'model_failed', error: 'No configured coding model could answer.' });
+  s = Site.reduce(s, { type: 'GEN_FAIL', code: 'model_failed', error: 'No configured Website model could answer.' });
   assert.equal(s.phase, 'idle'); assert.equal(s.error.code, 'model_failed');
   assert.equal(JSON.stringify({ b: s.brief, p: s.plan, pr: s.project }), before);
 });
@@ -250,13 +250,15 @@ test('source safety: app CSP still forbids frames; builder files are in the page
   const idx = read('src/index.html'); const build = read('build.py');
   assert.match(idx, /frame-src 'none'/); assert.match(build, /frame-src \\'none\\'/);
   assert.match(idx, /js\/04-site\.js/); assert.match(idx, /css\/site\.css/); assert.match(idx, /id="v-site"/);
-  assert.match(read('src/js/03-modes.js'), /Build website/);
+  assert.match(read('src/js/03-modes.js'), /'Website'/);
 });
 
-test('shell: Build website is a Coding-mode entry (starter + drawer), Standard mode is untouched', () => {
+test('shell: Website is a standalone mode launcher and drawer entry, independent of Coding', () => {
   const modes = read('src/js/03-modes.js');
-  const coding = modes.slice(modes.indexOf("id: 'coding'"));
-  assert.match(coding, /site: true/);
-  assert.doesNotMatch(modes.slice(0, modes.indexOf("id: 'coding'")), /site: true/);
-  assert.match(read('src/js/04-views.js'), /S\.settings\.mode === 'coding' \? \[\['site'/);
+  assert.match(modes, /role: 'menuitem'.*?App\.show\('site'\)/s);
+  assert.match(modes, /Separate model route · independent of Coding/);
+  assert.doesNotMatch(modes, /site: true|Build website/);
+  const views = read('src/js/04-views.js');
+  assert.match(views, /\['site', 'globe', 'Website'\]/);
+  assert.doesNotMatch(views, /S\.settings\.mode === 'coding'/);
 });

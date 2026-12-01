@@ -297,14 +297,19 @@ def _fake_transport(monkeypatch, answer):
     return seen
 
 
-def test_uses_coding_mode_route_not_a_hardcoded_model(monkeypatch):
+def test_uses_dedicated_website_route_not_coding_route_or_a_hardcoded_model(monkeypatch):
     import health
+    import config
     import mode_plans
+    website = config.use("gemini-3.8-flash", "website_builder", ["gpt-oss-20b", "nemotron-ultra"])
+    monkeypatch.setattr(config, "WEBSITE_BUILDER", website)
     seen = _fake_transport(monkeypatch, good())
     p = run(sb.generate({"brief": "A clean robotics portfolio"}))
-    plan = mode_plans.get("coding").spec("specialist")
-    allowed = {plan.label} | set(plan.fallbacks)
+    coding = mode_plans.get("coding").spec("specialist")
+    assert coding.label == "glm-5.3-flash"
+    allowed = {website.label} | set(website.fallbacks)
     assert seen and all(s["label"].split("#")[0] in allowed or s["label"] in allowed for s in seen)
+    assert seen[0]["label"] == "gemini-3.8-flash"
     assert seen[0]["max_tokens"] == sb.MAX_MODEL_TOKENS if hasattr(sb, "MAX_MODEL_TOKENS") else seen[0]["max_tokens"] == sb.MODEL_MAX_TOKENS
     assert seen[0]["timeout"] == sb.CALL_TIMEOUT_S
     assert p["state"] == "generated"
@@ -325,11 +330,10 @@ def test_stage_label_recorded_for_usage_trace(monkeypatch):
     assert seen_stage == ["site:generate"]
 
 
-def test_disabled_coding_route_never_calls_provider(monkeypatch):
+def test_disabled_website_route_never_calls_provider(monkeypatch):
     import config
-    import mode_plans
     seen = _fake_transport(monkeypatch, good())
-    plan = mode_plans.get("coding").spec("specialist")
+    plan = config.WEBSITE_BUILDER
     labels = {config.base_label(plan.label)} | {config.base_label(f) for f in plan.fallbacks}
     monkeypatch.setattr(config, "DISABLED_LABELS", frozenset(labels))
     monkeypatch.setattr(config, "DISABLED_SUBSTITUTES", {})
@@ -341,9 +345,8 @@ def test_disabled_coding_route_never_calls_provider(monkeypatch):
 
 def test_disabled_primary_uses_only_configured_enabled_fallback(monkeypatch):
     import config
-    import mode_plans
     seen = _fake_transport(monkeypatch, good())
-    plan = mode_plans.get("coding").spec("specialist")
+    plan = config.WEBSITE_BUILDER
     monkeypatch.setattr(config, "DISABLED_LABELS", frozenset({config.base_label(plan.label)}))
     run(sb.generate({"brief": "A clean robotics portfolio"}))
     assert seen and all(config.base_label(s["label"]) != config.base_label(plan.label) for s in seen)

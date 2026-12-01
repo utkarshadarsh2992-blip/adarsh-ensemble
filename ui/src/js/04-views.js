@@ -15,8 +15,8 @@ const enabledAbilities = () => ABILITIES.filter(a => isOn(a.id)).map(a => a.id);
 
 const App = (() => {
   let view = 'chat'; const root = () => $('#phone');
-  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News']];
-  const TITLES = { today: 'Today', goals: 'Goals', usage: 'API usage', news: 'News', site: 'Build website', tasks: 'Tasks', work: 'Work', alarms: 'Alarms & timers', notes: 'Notes', library: 'Memory', philosophy: 'Philosophy', settings: 'Settings' };
+  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News'], ['site', 'globe', 'Website']];
+  const TITLES = { today: 'Today', goals: 'Goals', usage: 'API usage', news: 'News', site: 'Website', tasks: 'Tasks', work: 'Work', alarms: 'Alarms & timers', notes: 'Notes', library: 'Memory', philosophy: 'Philosophy', settings: 'Settings' };
   const BUILD = {};
   let q = '';
 
@@ -76,7 +76,7 @@ const App = (() => {
       } else top.append(h('span', { class: 'wm' }, 'ADARSH'), ibtn('search', 'Search chats', () => { top.classList.add('s'); draw(); }), ibtn('x', 'Close menu', () => drawer(false)));
     };
     draw();
-    const nav = h('nav', { class: 'd-nav pad' }, NAV.concat(S.settings.mode === 'coding' ? [['site', 'globe', 'Build website']] : []).map(([id, ic, t]) => h('button', { 'data-nav': id, on: { click: () => show(id) } }, icon(ic), t,
+    const nav = h('nav', { class: 'd-nav pad' }, NAV.map(([id, ic, t]) => h('button', { 'data-nav': id, on: { click: () => show(id) } }, icon(ic), t,
       id === 'tasks' ? h('span', { class: 'badge', id: 'bg-tasks' }) : null)));
     d.append(top, nav, h('div', { class: 'rule pad' }), h('div', { class: 'd-list pad', id: 'd-list' }),
       h('div', { class: 'd-foot pad' },
@@ -107,7 +107,6 @@ const App = (() => {
   /* run something in chat from anywhere */
   const ask = (text) => { show('chat'); Chat.submit(text); };
   const draft = (text) => { show('chat'); Chat.setDraft(text); };
-  Bus.on('mode:changed', () => buildDrawer());   /* the Build website entry exists in Coding mode only */
   Bus.on('chats:changed', drawerList); Bus.on('missions:changed', drawerList);
   Bus.on('reply', () => drawerList());
 

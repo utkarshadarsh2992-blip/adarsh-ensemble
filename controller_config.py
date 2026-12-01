@@ -33,6 +33,7 @@ PROVIDERS = {
 }
 CORE = {"groq", "openrouter", "gemini"}
 MODES = {"standard", "verified", "physics", "math", "business", "coding"}
+FEATURE_ROUTES = {"website"}
 ROLE_NAMES = {
     "architect", "theorist", "empiricist", "specialist", "pattern", "skeptic", "debater",
     "judge", "method", "evidence", "refiner", "verifier", "falsifier1", "falsifier2", "falsifier3",
@@ -116,7 +117,7 @@ def _endpoint(provider: str, value: Any) -> str:
 def route_keys() -> set[str]:
     return {f"mode:{mode}:{role}" for mode in MODES for role in ROLE_NAMES} | {
         f"utility:{name}" for name in UTILITY_NAMES
-    }
+    } | {f"feature:{name}" for name in FEATURE_ROUTES}
 
 
 def validate_document(document: Any) -> dict:
@@ -228,7 +229,7 @@ def _capture_base():
         "PANEL", "DEBATERS", "CLASSIFIER", "GUARD", "GUARD_LLM", "STRIPPER", "VERIFIER", "JUDGE",
         "SYNTHESIZER", "QUICK", "AUDITOR", "MASTER_WRITER", "MASTER_AUDITOR", "ARCHITECT", "THEORIST",
         "EMPIRICIST", "SPECIALISTS", "SKEPTIC", "DEBATER", "METHOD_REVIEWER", "EVIDENCE_REVIEWER", "REFINER",
-        "AUDIT_ENABLED", "GROUND_ENABLED", "REVIEW_ENABLED", "DEBATE_ENABLED", "RESEARCH_ENABLED",
+        "WEBSITE_BUILDER", "AUDIT_ENABLED", "GROUND_ENABLED", "REVIEW_ENABLED", "DEBATE_ENABLED", "RESEARCH_ENABLED",
     )
     _base_config = {"providers": dict(config.PROVIDERS), "registry": dict(config.REGISTRY),
                     "values": {name: getattr(config, name) for name in names},
@@ -472,6 +473,14 @@ def _apply_document(doc: dict):
         setattr(mode_plans, plan_constants[mode], updated)
     mode_plans.PLANS.clear()
     mode_plans.PLANS.update(rebuilt)
+
+    website_key = "feature:website"
+    website_base = _base_config["values"]["WEBSITE_BUILDER"]
+    if website_key in routes:
+        config.WEBSITE_BUILDER = _route_spec(website_base, routes[website_key], disabled, website_key)
+    else:
+        config.WEBSITE_BUILDER = _resolve_default(website_base, disabled, strict=True, route=website_key)
+    _check_chain(config.WEBSITE_BUILDER, website_key)
 
     quality = doc["quality"]
     config.REMOTE_QUALITY = dict(quality)

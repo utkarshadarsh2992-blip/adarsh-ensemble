@@ -162,10 +162,21 @@ def test_remote_route_and_quality_overrides_win_but_missing_fields_keep_phone_va
     assert chat_adapter._effective_web_search(stale) is True
 
 
+def test_website_route_is_independent_from_coding_route():
+    assert "feature:website" in controller.route_keys()
+    _apply(document(routes={"feature:website": ["gemini-3.8-flash", "gpt-oss-20b", "nemotron-ultra"]}))
+    assert config.WEBSITE_BUILDER.label == "gemini-3.8-flash"
+    assert mode_plans.get("coding").spec("specialist").label == "glm-5.3-flash"
+
+    _apply(document(routes={"mode:coding:specialist": ["gpt-oss-20b", "gemini-3.8-flash", "nemotron-ultra"]}))
+    assert mode_plans.get("coding").spec("specialist").label == "gpt-oss-20b"
+    assert config.WEBSITE_BUILDER.label == "glm-5.3-flash"
+
+
 def _all_chain_labels():
     """Every label any runtime chain (config roles + mode plans) could call."""
     labels = set()
-    specs = list(config.PANEL) + list(config.DEBATERS) + list(config.SPECIALISTS.values())
+    specs = list(config.PANEL) + list(config.DEBATERS) + list(config.SPECIALISTS.values()) + [config.WEBSITE_BUILDER]
     for name in ("CLASSIFIER", "GUARD_LLM", "STRIPPER", "VERIFIER", "JUDGE", "SYNTHESIZER", "QUICK", "AUDITOR",
                  "MASTER_WRITER", "MASTER_AUDITOR", "ARCHITECT", "THEORIST", "EMPIRICIST", "SKEPTIC", "DEBATER",
                  "METHOD_REVIEWER", "EVIDENCE_REVIEWER", "REFINER"):

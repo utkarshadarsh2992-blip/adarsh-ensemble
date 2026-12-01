@@ -64,6 +64,7 @@ const ROUTE_OPTIONS: RouteOption[] = [
       group: "Mode roles",
     })),
   ),
+  { key: "feature:website", title: "Website · builder model", group: "Website" },
   ...UTILITIES.map((name) => ({
     key: `utility:${name}`,
     title: `Utility · ${name.replaceAll("_", " ")}`,
@@ -72,7 +73,7 @@ const ROUTE_OPTIONS: RouteOption[] = [
 ];
 
 function byGroup(options: RouteOption[]) {
-  return ["Mode roles", "Utility"]
+  return ["Mode roles", "Website", "Utility"]
     .map((group) => ({
       group,
       options: options.filter((option) => option.group === group),

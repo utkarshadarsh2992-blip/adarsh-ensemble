@@ -1,5 +1,5 @@
 'use strict';
-/* 04-site.js : Website Builder (Coding mode > "Build website").
+/* 04-site.js : standalone Website mode (independent of Coding chat mode and model route).
    - Site.reduce is a PURE state machine (no DOM, no network): every screen/phase change goes through it, so the
      generate / failure / preview / export / back-navigation rules are unit-tested in tests/site.test.cjs.
    - The engine does the work (site_builder.py): validation, versions, ZIP. This file only asks and shows.
@@ -194,7 +194,7 @@ const Site = (() => {
 
   function home(s) {
     return [
-      h('p', { class: 'site-lead' }, 'Describe a website. An enabled coding model from your Controller writes it as static HTML, CSS and JavaScript. Nothing is published.'),
+      h('p', { class: 'site-lead' }, 'Describe a website. Your enabled Website model writes static HTML, CSS and JavaScript. Nothing is published.'),
       btn('pri', 'Build a new website', () => dispatch({ type: 'NEW' })),
       s.projects.length ? h('div', { class: 'grp', role: 'list', 'aria-label': 'Your websites' }, s.projects.map(p =>
         h('button', { class: 'item', role: 'listitem', on: { click: () => openProject(p.id) } }, icon('globe'),

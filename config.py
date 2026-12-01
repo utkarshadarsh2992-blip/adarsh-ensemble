@@ -223,6 +223,9 @@ def use(label: str, role: str, fallbacks=(), extra: dict | None = None) -> Model
     return replace(base, role=role, extra={**base.extra, **(extra or {})}, fallbacks=tuple(fallbacks))
 
 
+WEBSITE_BUILDER = use(CODER, "website_builder", ["gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1"])
+
+
 # ----------------------------------------------------------------------------- role plan
 # RULES (checked at startup by validate_plan(), see PLAN_PROBLEMS and GET /health):
 #   1. every chain has models on all three CORE providers (groq, openrouter, gemini); cloudflare/nvidia are extras
@@ -353,6 +356,7 @@ def all_roles() -> list[tuple[str, ModelSpec]]:
     for name in ("ARCHITECT", "THEORIST", "EMPIRICIST", "SKEPTIC", "DEBATER", "METHOD_REVIEWER", "EVIDENCE_REVIEWER", "REFINER"):
         rows.append((f"roles:{name.lower()}", globals()[name]))
     rows += [(f"roles:specialist:{m}", s) for m, s in SPECIALISTS.items()]
+    rows.append(("feature:website", WEBSITE_BUILDER))
     return rows
 
 

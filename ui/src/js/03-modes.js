@@ -58,7 +58,6 @@ const Modes = (() => {
     { id: 'coding', how: 'qwen + glm + laguna · edge-case attacks · code review', name: 'Coding', ic: 'code', desc: 'Write, debug and review code.',
       placeholder: 'Paste code or describe what to build…',
       starters: [
-        { t: 'Build website', ic: 'globe', p: '', site: true },
         { t: 'Explain this error message', p: 'Explain this error and how to fix it:\n' },
         { t: 'Review a function for bugs', p: 'Review this function for bugs and edge cases:\n' },
         { t: 'Write a Python script', p: 'Write a Python script that ' },
@@ -108,9 +107,13 @@ const Modes = (() => {
         h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc), (v ? v.how : m.how) ? h('small', { class: 'pi-how' }, v ? v.how : m.how) : null),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
+    const website = h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
+      h('span', { class: 'pi-ic' }, icon('globe')),
+      h('span', { class: 'pi-t' }, h('b', {}, 'Website'), h('small', {}, 'Build, preview and export a website.'), h('small', { class: 'pi-how' }, 'Separate model route · independent of Coding')),
+      h('span', { class: 'pi-ck' }));
     const menu = h('div', { class: 'pop', role: 'menu', 'aria-label': 'Choose a mode', style: 'bottom:' + bottom + 'px' },
       h('div', { class: 'pop-h' }, 'Mode'),
-      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])));
+      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), website);
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');

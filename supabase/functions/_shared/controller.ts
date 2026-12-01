@@ -219,6 +219,7 @@ export const BUNDLED_ROUTE_CHAINS: Readonly<Record<string, readonly string[]>> =
   'mode:coding:falsifier1': chain('qwen3.8-27b', 'gemma-4-31b-g', 'particle-1'),
   'mode:coding:falsifier2': chain('laguna-xs-2.1', 'gpt-oss-120b', 'gemini-3.5-flash-lite', 'nemotron-lightning'),
   'mode:coding:falsifier3': chain('gemma-4-26b-g', 'gpt-oss-20b', 'flint'),
+  'feature:website': chain('glm-5-3-flash', 'gemini-3.8-flash', 'nemotron-ultra', 'gpt-oss-20b', 'laguna-xs-2.1'),
 
   'utility:quick': chain('gpt-oss-120b', 'gemini-3.1-flash-lite', 'nemotron-lightning', 'gpt-oss-20b', 'gemini-3.8-flash'),
   'utility:auditor': chain('gpt-oss-120b', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'mistral-large-4', 'nemotron-ultra', 'qwen3.8-27b', 'gemini-3.8-flash'),
@@ -232,7 +233,7 @@ export const BUNDLED_ROUTE_CHAINS: Readonly<Record<string, readonly string[]>> =
   'utility:guard_llm': chain('gemini-3.1-flash-lite', 'nemotron-lightning', 'gpt-oss-20b'),
 };
 
-const routePattern = /^mode:(?:standard|verified|physics|math|business|coding):(?:architect|theorist|empiricist|specialist|pattern|skeptic|debater|judge|method|evidence|refiner|verifier|falsifier[123])$|^utility:(?:quick|auditor|master_writer|master_auditor|classifier|stripper|verifier|judge|synthesizer|guard_llm)$/;
+const routePattern = /^mode:(?:standard|verified|physics|math|business|coding):(?:architect|theorist|empiricist|specialist|pattern|skeptic|debater|judge|method|evidence|refiner|verifier|falsifier[123])$|^utility:(?:quick|auditor|master_writer|master_auditor|classifier|stripper|verifier|judge|synthesizer|guard_llm)$|^feature:website$/;
 
 function validateBaseUrl(provider: ProviderId, raw: unknown): string {
   const value = boundedString(raw, 500, 'invalid_config');

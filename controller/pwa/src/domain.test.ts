@@ -176,13 +176,13 @@ test("detachModelFromRoutes removes a model from every route and keeps chains va
       { label: "m", provider: "gemini", model: "a/m", enabled: true, extra: {} },
       { label: "x", provider: "nvidia", model: "a/x", enabled: true, extra: {} },
     ],
-    routes: { "mode:math:judge": ["x", "g", "o", "m"] },
+    routes: { "mode:math:judge": ["x", "g", "o", "m"], "feature:website": ["x", "g", "o", "m"] },
   };
-  const defaults = { "utility:quick": ["g", "x", "o", "m"] };
+  const defaults = { "utility:quick": ["g", "x", "o", "m"], "feature:website": ["x", "g", "o", "m"] };
   const r = detachModelFromRoutes(cfg, defaults, "g");
   assert.ok(r.ok);
   if (r.ok) {
-    assert.deepEqual(r.changed.sort(), ["mode:math:judge", "utility:quick"]);
+    assert.deepEqual(r.changed.sort(), ["feature:website", "mode:math:judge", "utility:quick"]);
     assert.ok(r.routes["mode:math:judge"].includes("g2"));
     assert.ok(!r.routes["mode:math:judge"].includes("g"));
     assert.ok(!r.routes["utility:quick"].includes("g"));

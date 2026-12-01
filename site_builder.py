@@ -1,7 +1,7 @@
 """Website Builder (static sites only): validated file trees, atomic versioned storage, bounded generation, ZIP export.
 
 Design rules (see tests/test_site_builder.py):
-  * Model calls go ONLY through llm.chat with the Coding mode's configured route (mode_plans.get("coding")). No provider
+  * Model calls go ONLY through llm.chat with the dedicated Website Builder route (config.WEBSITE_BUILDER). No provider
     client, key store or model name lives here; the Controller decides which models are enabled and llm._enabled_chain
     refuses disabled ones. Usage accounting is whatever llm.chat already does for that call.
   * Everything the model returns is untrusted: it is parsed and validated BEFORE anything is written.
@@ -47,10 +47,6 @@ _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
 _SECRET_RE = re.compile(r"(?i)(?:\bsk-[A-Za-z0-9_-]{16,}|\bgsk_[A-Za-z0-9]{16,}|\bnvapi-[A-Za-z0-9_-]{16,}|\bAIza[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._~+/=-]{24,})")
 _EXTERNAL_RE = re.compile(r"""(?i)(?:src|href|action|poster)\s*=\s*["']\s*(?:https?:)?//|url\(\s*["']?\s*(?:https?:)?//|@import\s+(?:url\()?\s*["']?\s*(?:https?:)?//""")
 _JS_NETWORK_RE = re.compile(r"(?i)\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b")
-_ROUTE_NAME = "coding"
-_ROUTE_ROLE = "specialist"
-
-
 class SiteError(Exception):
     """A user-presentable failure. `code` is stable (the UI branches on it); `message` is short and key-free."""
 
@@ -447,9 +443,9 @@ PLAN_SYSTEM = (
 
 
 def _route():
-    """The Coding mode's configured specialist route. Fallbacks and disabled models are handled inside llm.chat."""
-    import mode_plans
-    return mode_plans.get(_ROUTE_NAME).spec(_ROUTE_ROLE)
+    """Dedicated Website Builder route; changing Coding routing cannot change this route."""
+    import config
+    return config.WEBSITE_BUILDER
 
 
 async def _ask_model(messages: list[dict], stage: str, *, temperature: float = 0.3) -> str:
@@ -471,8 +467,8 @@ async def _ask_model(messages: list[dict], stage: str, *, temperature: float = 0
 def _short_error(e: Exception) -> str:
     text = str(e)
     if "disabled" in text:
-        return "The Coding model route is disabled in Controller. Enable a coding model there, then try again."
-    return "No configured coding model could answer right now. Your project was not changed. (" + text[:160] + ")"
+        return "The Website model route is disabled in Controller. Enable a Website model there, then try again."
+    return "No configured Website model could answer right now. Your project was not changed. (" + text[:160] + ")"
 
 
 async def _with_repair(messages: list[dict], stage: str, parse):
