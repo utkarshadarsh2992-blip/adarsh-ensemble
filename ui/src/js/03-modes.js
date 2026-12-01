@@ -58,6 +58,7 @@ const Modes = (() => {
     { id: 'coding', how: 'qwen + glm + laguna · edge-case attacks · code review', name: 'Coding', ic: 'code', desc: 'Write, debug and review code.',
       placeholder: 'Paste code or describe what to build…',
       starters: [
+        { t: 'Build website', ic: 'globe', p: '', site: true },
         { t: 'Explain this error message', p: 'Explain this error and how to fix it:\n' },
         { t: 'Review a function for bugs', p: 'Review this function for bugs and edge cases:\n' },
         { t: 'Write a Python script', p: 'Write a Python script that ' },

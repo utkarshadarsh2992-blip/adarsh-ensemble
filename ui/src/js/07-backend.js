@@ -153,6 +153,14 @@ const HttpBackend = {
       return (x && x.lessonsResult) || (x && x.ok !== undefined ? x : { ok: false, error: 'Backend ne lessons nahi diye.' });
     } catch (e) { return { ok: false, error: 'Lessons server tak nahi pahunche.' }; }
   },
+  async site(op, o = {}) {
+    try {
+      const url = connUrl(); if (!url) return { ok: false, error: 'Backend URL must use HTTPS.' };
+      const r = await fetch(url, { method: 'POST', headers: backendHeaders(url), signal: o.signal, body: JSON.stringify({ site: op }) });
+      if (!r.ok) return { ok: false, error: 'Backend error: HTTP ' + r.status };
+      const j = await r.json(); return Array.isArray(j) ? j[0] : (j.replies ? j.replies[0] : j);
+    } catch (e) { if (e && e.name === 'AbortError') throw e; return { ok: false, error: 'Could not reach the server.' }; }
+  },
   async tts(req, ms) {
     const url = connUrl(); if (!url) return { type: 'error', error: 'Backend URL must use HTTPS.' };
     const headers = backendHeaders(url);
@@ -182,6 +190,7 @@ const Backend = (() => {
     canTts() { const b = impl(); return !!(b && b.tts); },
     tts(req, ms) { const b = impl(); return b && b.tts ? b.tts(req, ms) : Promise.resolve(null); },
     send(req, o) { req.abilities = enabledAbilities(); req.lang = S.settings.lang; if (S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000); return impl().send(req, o); },
+    async site(op, o) { const b = impl(); return b.site ? b.site(op, o) : { ok: false, error: 'The website builder needs the Android app or a connected backend.' }; },
     async lessons(op) { const b = impl(); return b.lessons ? b.lessons(op) : { ok: false, error: 'Demo mode me lessons nahi hote.' }; },
     missionAction(id, a) { const b = impl(); return b.missionAction ? b.missionAction(id, a) : Promise.resolve(null); },
     suggestions() { const b = impl(); return b.suggestions ? b.suggestions() : []; },

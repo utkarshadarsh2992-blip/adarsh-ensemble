@@ -33,6 +33,7 @@ def init(files_dir: str, controller_cache: str = "", controller_pending: str = "
     if controller_cache:
         os.environ["CONTROLLER_CONFIG_FILE"] = controller_cache
     os.environ["LESSONS_FILE"] = os.path.join(files_dir, "lessons.json")
+    os.environ["SITES_DIR"] = os.path.join(files_dir, "sites")  # Website Builder projects (app-private)
     os.environ["TTS_DIR"] = os.path.join(files_dir, "tts")  # natural-voice clips (MediaPlayer plays the file)
     os.environ["GENERATED_MEDIA_DIR"] = os.path.join(files_dir, "generated_media")
     os.environ.setdefault("CHAT_MODE", "fast")  # phone default: fewer models, less quota
@@ -290,6 +291,24 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
 
     if isinstance(body.get("lesson"), dict):  # plain file work: needs no API key
         return lessons(json.dumps(body["lesson"]))
+    if isinstance(body.get("site"), dict):  # Website Builder: local ops need no key; model ops use the Coding route
+        import site_builder
+        op = body["site"]
+        if not site_builder.is_model_op(op):
+            return json.dumps(site_builder.handle_local(op))
+        if not any(v.api_key for v in config.PROVIDERS.values()):
+            return json.dumps({"ok": False, "code": "no_keys", "error": "No API key is set. Add one in Settings > API keys."})
+        if progress is not None:
+            progress.accept("Website builder: coding model se likh raha hai…")
+        limit = float(os.getenv("ANDROID_SITE_TIMEOUT_S", "900"))
+        try:
+            return json.dumps(_run_cancellable(lambda: site_builder.handle_model(op), limit, request_id))
+        except asyncio.CancelledError:
+            return json.dumps({"ok": False, "code": "cancelled", "error": "Stopped. Your project was not changed."})
+        except asyncio.TimeoutError:
+            return json.dumps({"ok": False, "code": "timeout", "error": "Timed out. Your project was not changed."})
+        except Exception as e:
+            return json.dumps({"ok": False, "code": "engine", "error": _scrub(f"{type(e).__name__}: {e}")[:200]})
     if isinstance(body.get("tts"), dict):  # natural voice: own short timeout, never the long chat path
         import voice
         try:

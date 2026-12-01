@@ -1,0 +1,34 @@
+/* site.css : Website Builder screen. Uses the app's own tokens; nothing here styles generated content (it is never shown in this page). */
+.site{display:flex;flex-direction:column;gap:14px}
+.site-lead{color:var(--muted);line-height:1.5;margin:0}
+.site-empty{color:var(--muted);text-align:center;margin:8px 0}
+.site-f{display:flex;flex-direction:column;gap:6px;font-weight:500}
+.site-f>span{font-size:13px;color:var(--muted)}
+.site textarea,.site input[type=text]{width:100%;box-sizing:border-box;padding:12px;border-radius:14px;border:1px solid var(--line);background:var(--card);font-size:16px;line-height:1.5}
+.site textarea:focus-visible,.site input:focus-visible,.site .site-tab:focus-visible,.site .chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.site-code{font-family:var(--mono);font-size:13px !important;white-space:pre;overflow:auto;min-height:260px}
+.site-q{border:0;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.site-q legend{font-weight:600;padding:0;margin-bottom:6px}
+.site-opts{display:flex;flex-wrap:wrap;gap:8px}
+.site-opts .chip{font:500 14px var(--sans, inherit);padding:10px 14px;border-radius:12px;min-height:44px}
+.site-opts .chip.on{background:var(--accent);color:var(--accent-fg)}
+.site-head{display:flex;flex-direction:column;gap:6px}
+.site-chips{display:flex;gap:6px;flex-wrap:wrap}
+.site-chips .site-previewed,.site-chips .site-exported{background:var(--accent);color:var(--accent-fg)}
+.site-tabs{display:flex;gap:4px;background:var(--card2);border-radius:14px;padding:4px}
+.site-tab{flex:1;min-height:44px;border-radius:10px;font-weight:500;color:var(--muted)}
+.site-tab.on{background:var(--card);color:var(--fg)}
+.site-panel{display:flex;flex-direction:column;gap:12px}
+.site-log{display:flex;flex-direction:column;gap:8px}
+.site-bub{padding:10px 14px;border-radius:14px;background:var(--card2);line-height:1.45;max-width:92%}
+.site-bub.you{align-self:flex-end;background:var(--accent);color:var(--accent-fg)}
+.site-fh{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.site-busy{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:14px;background:var(--card2)}
+.site-msg{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:14px;background:var(--card2)}
+.site-msg.bad{border:1px solid var(--bad)}
+.site-hint{color:var(--muted)}
+.site-foot{display:flex;flex-direction:column;gap:6px;padding-top:6px;border-top:1px solid var(--line)}
+.site-foot small{color:var(--muted)}
+.site .site-delete{border:1px solid var(--bad);color:var(--bad)}
+.site .frow{display:flex;gap:10px}
+.site .frow .btn{flex:1}

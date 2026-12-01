@@ -1,0 +1,459 @@
+"""Website Builder: parsing, validation, storage, routing, export, bounded retries. No network, no real model."""
+import asyncio
+import base64
+import io
+import json
+import os
+import zipfile
+
+import pytest
+
+import site_builder as sb
+
+
+@pytest.fixture(autouse=True)
+def _sites_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("SITES_DIR", str(tmp_path / "sites"))
+    yield
+
+
+@pytest.fixture
+def entry(monkeypatch):
+    """android_entry.init() writes process-wide env vars (USAGE_FILE ...). Record them first so monkeypatch restores
+    them after the test; otherwise later tests that reload `health` would read a stale temp usage file."""
+    for name in ("USAGE_FILE", "LESSONS_FILE", "TTS_DIR", "GENERATED_MEDIA_DIR", "SITES_DIR", "CHAT_MODE", "CONTROLLER_CONFIG_FILE"):
+        if name in os.environ:
+            monkeypatch.setenv(name, os.environ[name])
+        else:
+            monkeypatch.delenv(name, raising=False)
+            monkeypatch.setenv(name, "")
+            monkeypatch.delenv(name)
+    import android_entry
+    monkeypatch.setattr(android_entry, "_ready", android_entry._ready)
+    monkeypatch.setattr(android_entry, "_controller_state", dict(android_entry._controller_state))
+    return android_entry
+
+
+def good(extra=None, title="Robot Portfolio"):
+    files = [{"path": "index.html", "content": "<!doctype html><title>x</title><link rel=stylesheet href=css/site.css><h1>Hi</h1>"},
+             {"path": "css/site.css", "content": "body{margin:0}"}]
+    files += extra or []
+    return json.dumps({"title": title, "summary": "A portfolio.", "files": files})
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+class Script:
+    """Replaces the model call. Records every request; answers from a list (last answer repeats never: it raises)."""
+
+    def __init__(self, monkeypatch, answers):
+        self.answers, self.calls = list(answers), []
+        monkeypatch.setattr(sb, "_ask_model", self._ask)
+
+    async def _ask(self, messages, stage, *, temperature=0.3):
+        self.calls.append((stage, messages))
+        if not self.answers:
+            raise AssertionError("model called more often than the bounded retry allows")
+        a = self.answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return a
+
+
+# ----------------------------------------------------------------------------- parsing / schema
+def test_parse_plain_and_fenced_json():
+    assert sb.parse_model_output(good()).files["index.html"].startswith("<!doctype")
+    assert sb.parse_model_output("Here you go:\n```json\n" + good() + "\n```\nEnjoy").title == "Robot Portfolio"
+    assert sb.parse_model_output("blah " + good() + " blah").summary == "A portfolio."
+
+
+@pytest.mark.parametrize("raw", ["", "not json", "[]", '{"title":"t","files":[]}', '{"files":[{"path":"index.html","content":"x"}]}',
+                                 '{"title":"t","files":[{"path":"index.html"}]}', '{"title":"t","files":"x"}',
+                                 '{"title":"t","files":[{"path":"index.html","content":5}]}'])
+def test_parse_rejects_malformed(raw):
+    with pytest.raises(sb.SiteError):
+        sb.parse_model_output(raw)
+
+
+def test_missing_index_rejected():
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([{"path": "about.html", "content": "x"}])
+    assert e.value.code == "no_index"
+
+
+# ----------------------------------------------------------------------------- paths and limits
+@pytest.mark.parametrize("path", ["/etc/passwd", "../x.html", "a/../b.html", "a/./b.html", "C:/x.html", "c:\\x.html", "a\\b.html",
+                                  "", ".hidden.html", "a//b.html", "a/.git/x.html", "x.html.", "\x00.html", "é.html",
+                                  "a/b/c/d/e.html", "x" * 200 + ".html", "~root/x.html", "a b.html", None, 5])
+def test_bad_paths_rejected(path):
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_path(path)
+    assert e.value.code in {"bad_path", "bad_type"}
+
+
+@pytest.mark.parametrize("path", ["run.sh", "app.py", "a.exe", "x.php", "x.png", "noext", "a.html.sh", "x.HTML.bat"])
+def test_disallowed_types(path):
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_path(path)
+    assert e.value.code == "bad_type"
+
+
+def test_duplicates_case_insensitive_and_file_folder_conflict():
+    base = {"path": "index.html", "content": "x"}
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([base, {"path": "A.css", "content": ""}, {"path": "a.css", "content": ""}])
+    assert e.value.code == "duplicate_path"
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([base, {"path": "js.json", "content": "{}"}, {"path": "js.json/x.css", "content": ""}])
+    assert e.value.code == "path_conflict"
+
+
+def test_size_and_count_limits():
+    base = {"path": "index.html", "content": "x"}
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([base] + [{"path": f"p{i}.html", "content": ""} for i in range(sb.MAX_FILES)])
+    assert e.value.code == "too_many_files"
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([{"path": "index.html", "content": "x" * (sb.MAX_FILE_BYTES + 1)}])
+    assert e.value.code == "file_too_large"
+    big = "x" * (sb.MAX_FILE_BYTES - 10)
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([{"path": f"f{i}.html", "content": big} for i in range(6)] + [base])
+    assert e.value.code == "project_too_large"
+    # bytes, not characters: multi-byte text counts for what it weighs
+    with pytest.raises(sb.SiteError):
+        sb.validate_files([{"path": "index.html", "content": "€" * (sb.MAX_FILE_BYTES // 3 + 1)}])
+
+
+def test_secret_in_generated_file_rejected(monkeypatch):
+    with pytest.raises(sb.SiteError) as e:
+        sb.validate_files([{"path": "index.html", "content": "key=gsk_" + "a" * 30}])
+    assert e.value.code == "secret_in_output"
+    monkeypatch.setenv("GROQ_API_KEY", "supersecretvalue123")
+    with pytest.raises(sb.SiteError):
+        sb.validate_files([{"path": "index.html", "content": "<p>supersecretvalue123</p>"}])
+
+
+def test_external_resource_warning():
+    f = {"index.html": '<link href="https://cdn.x/y.css"><img src="a.svg">', "b.html": "<a href='page.html'>ok</a>"}
+    assert sb.external_warnings(f) == ["index.html"]
+    assert sb.external_warnings({"app.js": "fetch('/api/data'); new WebSocket('wss://example.test')"}) == ["app.js"]
+
+
+# ----------------------------------------------------------------------------- storage and "last good project"
+def test_generate_creates_project_and_state_is_generated_only(monkeypatch):
+    Script(monkeypatch, [good()])
+    p = run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert p["state"] == "generated" and p["previewed_version"] is None and p["exported_version"] is None
+    assert [f["path"] for f in p["files"]] == ["css/site.css", "index.html"]
+    assert sb.read_file(p["id"], "index.html")["content"].startswith("<!doctype")
+
+
+def test_failed_generation_writes_nothing(monkeypatch, tmp_path):
+    Script(monkeypatch, ['{"title":"t","files":[{"path":"../evil.html","content":"x"}]}'] * 2)
+    with pytest.raises(sb.SiteError):
+        run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert sb.list_projects() == []
+    assert not [n for n in os.listdir(sb.sites_root())]
+
+
+def test_failed_revision_keeps_last_good(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    before = sb.load_files(pid)
+    Script(monkeypatch, ["garbage", "still garbage"])
+    with pytest.raises(sb.SiteError):
+        run(sb.revise({"project_id": pid, "instruction": "make header smaller"}))
+    assert sb.load_files(pid) == before and sb._read_meta(pid)["current"] == 1
+    Script(monkeypatch, [sb.SiteError("timeout", "slow")])
+    with pytest.raises(sb.SiteError):
+        run(sb.revise({"project_id": pid, "instruction": "make header smaller"}))
+    assert sb.load_files(pid) == before
+
+
+def test_revision_merges_changed_files_and_keeps_old_version(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    rev = json.dumps({"title": "Robot Portfolio", "summary": "s", "files": [{"path": "projects.html", "content": "<h1>P</h1>"}],
+                      "delete": ["css/site.css"]})
+    Script(monkeypatch, [rev])
+    p = run(sb.revise({"project_id": pid, "instruction": "add a projects page"}))
+    assert sorted(f["path"] for f in p["files"]) == ["index.html", "projects.html"] and p["current"] == 2 and p["revisions"] == 1
+    assert "css/site.css" in sb.load_files(pid, 1)  # the previous version is still there
+
+
+def test_revision_cannot_delete_index(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    Script(monkeypatch, [json.dumps({"files": [], "delete": ["index.html"]})] * 2)
+    with pytest.raises(sb.SiteError):
+        run(sb.revise({"project_id": pid, "instruction": "remove everything"}))
+    assert "index.html" in sb.load_files(pid)
+
+
+def test_overwrite_requires_confirmation(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    s = Script(monkeypatch, [good()])
+    with pytest.raises(sb.SiteError) as e:
+        run(sb.generate({"brief": "Another site", "project_id": pid}))
+    assert e.value.code == "confirm_required" and s.calls == []
+    run(sb.generate({"brief": "Another site", "project_id": pid, "confirm_replace": True}))
+    assert sb._read_meta(pid)["current"] == 2
+
+
+def test_versions_pruned_but_current_kept(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    for i in range(sb.MAX_VERSIONS_KEPT + 2):
+        sb.save_edit(pid, "index.html", f"<h1>v{i}</h1>")
+    vs = sorted(os.listdir(os.path.join(sb.sites_root(), pid, "versions")))
+    assert len(vs) == sb.MAX_VERSIONS_KEPT and sb.load_files(pid)["index.html"] == f"<h1>v{sb.MAX_VERSIONS_KEPT + 1}</h1>"
+
+
+def test_manual_edit_validated(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    with pytest.raises(sb.SiteError):
+        sb.save_edit(pid, "../x.html", "x")
+    with pytest.raises(sb.SiteError):
+        sb.save_edit(pid, "run.sh", "x")
+    assert sb.save_edit(pid, "about.html", "<h1>About</h1>")["current"] == 2
+
+
+def test_project_id_traversal_rejected():
+    for pid in ("../x", "a/b", "", None, "A" * 3, "x"):
+        r = sb.handle_local({"op": "get", "project_id": pid})
+        assert r["ok"] is False and r["code"] == "bad_project"
+
+
+def test_delete_needs_confirm(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    assert sb.handle_local({"op": "delete", "project_id": pid})["code"] == "confirm_required"
+    assert sb.handle_local({"op": "delete", "project_id": pid, "confirm": True})["ok"] is True
+    assert sb.list_projects() == []
+
+
+# ----------------------------------------------------------------------------- bounded retries / timeouts
+def test_repair_is_attempted_once_then_stops(monkeypatch):
+    s = Script(monkeypatch, ["not json", good()])
+    p = run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert p["state"] == "generated" and [c[0] for c in s.calls] == ["site:generate", "site:generate:repair"]
+    assert "rejected" in s.calls[1][1][-1]["content"]
+
+
+def test_no_third_call(monkeypatch):
+    s = Script(monkeypatch, ["bad1", "bad2", good()])
+    with pytest.raises(sb.SiteError) as e:
+        run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert len(s.calls) == 1 + sb.MAX_REPAIR_ATTEMPTS and len(s.answers) == 1
+    assert "nothing was saved" in e.value.message
+
+
+def test_model_error_is_not_repaired(monkeypatch):
+    s = Script(monkeypatch, [sb.SiteError("timeout", "slow"), good()])
+    with pytest.raises(sb.SiteError) as e:
+        run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert e.value.code == "timeout" and len(s.calls) == 1
+
+
+def test_revision_limit(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    meta = sb._read_meta(pid)
+    meta["revisions"] = sb.MAX_REVISIONS_PER_PROJECT
+    sb._atomic_write(os.path.join(sb.sites_root(), pid, "meta.json"), json.dumps(meta))
+    s = Script(monkeypatch, [])
+    with pytest.raises(sb.SiteError) as e:
+        run(sb.revise({"project_id": pid, "instruction": "more changes please"}))
+    assert e.value.code == "revision_limit" and s.calls == []
+
+
+def test_asyncio_timeout_becomes_clean_error(monkeypatch):
+    import llm
+
+    async def slow(*a, **k):
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(llm, "chat", slow)
+    with pytest.raises(sb.SiteError) as e:
+        run(sb._ask_model([{"role": "user", "content": "x"}], "site:generate"))
+    assert e.value.code == "timeout"
+
+
+# ----------------------------------------------------------------------------- routing and accounting (real llm.chat, fake transport)
+def _fake_transport(monkeypatch, answer):
+    import llm
+    seen = []
+
+    async def fake_try(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None):
+        seen.append({"label": spec.label, "provider": spec.provider, "max_tokens": max_tokens, "timeout": timeout})
+        return answer
+
+    monkeypatch.setattr(llm, "_try_model", fake_try)
+    return seen
+
+
+def test_uses_coding_mode_route_not_a_hardcoded_model(monkeypatch):
+    import health
+    import mode_plans
+    seen = _fake_transport(monkeypatch, good())
+    p = run(sb.generate({"brief": "A clean robotics portfolio"}))
+    plan = mode_plans.get("coding").spec("specialist")
+    allowed = {plan.label} | set(plan.fallbacks)
+    assert seen and all(s["label"].split("#")[0] in allowed or s["label"] in allowed for s in seen)
+    assert seen[0]["max_tokens"] == sb.MAX_MODEL_TOKENS if hasattr(sb, "MAX_MODEL_TOKENS") else seen[0]["max_tokens"] == sb.MODEL_MAX_TOKENS
+    assert seen[0]["timeout"] == sb.CALL_TIMEOUT_S
+    assert p["state"] == "generated"
+
+
+def test_stage_label_recorded_for_usage_trace(monkeypatch):
+    import health
+    _fake_transport(monkeypatch, good())
+    seen_stage = []
+    orig = health.trace_add
+
+    def spy(*a, **k):
+        seen_stage.append(health.stage())
+        return orig(*a, **k)
+
+    monkeypatch.setattr(health, "trace_add", spy)
+    run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert seen_stage == ["site:generate"]
+
+
+def test_disabled_coding_route_never_calls_provider(monkeypatch):
+    import config
+    import mode_plans
+    seen = _fake_transport(monkeypatch, good())
+    plan = mode_plans.get("coding").spec("specialist")
+    labels = {config.base_label(plan.label)} | {config.base_label(f) for f in plan.fallbacks}
+    monkeypatch.setattr(config, "DISABLED_LABELS", frozenset(labels))
+    monkeypatch.setattr(config, "DISABLED_SUBSTITUTES", {})
+    with pytest.raises(sb.SiteError) as e:
+        run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert e.value.code == "model_failed" and "disabled" in e.value.message and seen == []
+    assert sb.list_projects() == []
+
+
+def test_disabled_primary_uses_only_configured_enabled_fallback(monkeypatch):
+    import config
+    import mode_plans
+    seen = _fake_transport(monkeypatch, good())
+    plan = mode_plans.get("coding").spec("specialist")
+    monkeypatch.setattr(config, "DISABLED_LABELS", frozenset({config.base_label(plan.label)}))
+    run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert seen and all(config.base_label(s["label"]) != config.base_label(plan.label) for s in seen)
+    assert all(config.base_label(s["label"]) in config.REGISTRY or s["label"] in config.REGISTRY for s in seen)
+
+
+def test_error_text_has_no_keys(monkeypatch):
+    import llm
+
+    async def boom(*a, **k):
+        raise llm.LLMError("x: no model could answer: {'m': 'HTTP 401 Bearer abcdefghijklmnopqrstuvwx'}")
+
+    monkeypatch.setattr(llm, "chat", boom)
+    import android_entry
+    r = run(sb.handle_model({"op": "generate", "brief": "A clean robotics portfolio"}))
+    assert r["ok"] is False and r["code"] == "model_failed"
+    assert "abcdefghijklmnopqrstuvwx" not in android_entry._scrub(r["error"])
+
+
+# ----------------------------------------------------------------------------- plan / questions
+def test_plan_asks_bounded_questions(monkeypatch):
+    qs = [{"id": f"Q {i}!", "question": f"q{i}", "options": ["a", "b", "c", "d", "e"]} for i in range(6)]
+    Script(monkeypatch, [json.dumps({"ready": True, "questions": qs, "proposal": {"pages": ["Home"], "direction": "calm"}})])
+    r = run(sb.plan({"brief": "A clean robotics portfolio"}))
+    assert len(r["questions"]) == 3 and all(len(q["options"]) <= 4 for q in r["questions"]) and r["ready"] is False
+    assert r["questions"][0]["id"] == "q0"
+
+
+def test_generate_prompt_carries_confirmed_choices(monkeypatch):
+    s = Script(monkeypatch, [good()])
+    run(sb.generate({"brief": "A clean robotics portfolio", "answers": [{"question": "Audience?", "answer": "Recruiters"}],
+                     "proposal": {"pages": ["Home", "Projects"], "direction": "dark and technical"}}))
+    text = s.calls[0][1][1]["content"]
+    assert "Recruiters" in text and "Projects" in text and "dark and technical" in text
+
+
+# ----------------------------------------------------------------------------- export / ZIP Slip
+def test_export_zip_contents_and_state(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    r = sb.handle_local({"op": "export", "project_id": pid})
+    assert r["ok"] and r["name"].endswith("-v1.zip")
+    zf = zipfile.ZipFile(io.BytesIO(base64.b64decode(r["base64"])))
+    assert sorted(zf.namelist()) == ["css/site.css", "index.html"] and zf.testzip() is None
+    assert zf.read("css/site.css") == b"body{margin:0}"
+    assert all(i.external_attr >> 16 == 0o100644 for i in zf.infolist())
+    p = sb.get_project(pid)
+    assert p["exported_version"] is None and p["previewed_version"] is None   # preparing a ZIP is not exporting it
+    assert sb.handle_local({"op": "mark", "project_id": pid, "what": "exported"})["project"]["exported_version"] == 1
+    assert sb.get_project(pid)["previewed_version"] is None  # exported is not previewed, and nothing is "published"
+    assert sb.handle_local({"op": "mark", "project_id": pid, "what": "bogus"})["code"] == "bad_op"
+    assert "published" not in json.dumps(r).lower().replace("nothing was uploaded or published", "")
+
+
+def test_zip_slip_names_refused():
+    for bad in ("../evil.html", "/abs.html", "a/../../b.html", "..\\x.html"):
+        with pytest.raises(sb.SiteError):
+            sb.build_zip({"index.html": "x", bad: "y"})
+    z = zipfile.ZipFile(io.BytesIO(sb.build_zip({"index.html": "x", "a/b.css": "y"})))
+    for n in z.namelist():
+        assert not n.startswith("/") and ".." not in n.split("/")
+
+
+def test_symlink_in_version_is_not_exported(monkeypatch, tmp_path):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET")
+    os.symlink(secret, os.path.join(sb.sites_root(), pid, "versions", "v0001", "leak.txt"))
+    files = sb.load_files(pid)
+    assert "leak.txt" not in files
+    z = zipfile.ZipFile(io.BytesIO(base64.b64decode(sb.export_zip(pid)["base64"])))
+    assert "leak.txt" not in z.namelist() and b"TOP SECRET" not in b"".join(z.read(n) for n in z.namelist())
+
+
+def test_mark_previewed_only_on_request(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    assert sb.handle_local({"op": "mark", "project_id": pid, "what": "previewed"})["project"]["previewed_version"] == 1
+    sb.save_edit(pid, "index.html", "<h1>new</h1>")
+    assert sb.get_project(pid)["previewed_version"] is None  # a new version has not been previewed yet
+
+
+# ----------------------------------------------------------------------------- entry points
+def test_android_entry_site_local_ops_need_no_key(tmp_path, monkeypatch, entry):
+    android_entry = entry
+    android_entry.init(str(tmp_path / "engine"))
+    assert os.environ["SITES_DIR"].endswith(os.path.join("engine", "sites"))
+    out = json.loads(android_entry.handle(json.dumps({"site": {"op": "list"}})))
+    assert out == {"ok": True, "projects": []}
+    out = json.loads(android_entry.handle(json.dumps({"site": {"op": "nope"}})))
+    assert out["ok"] is False and out["code"] == "bad_op"
+
+
+def test_android_entry_model_op_without_keys_is_refused(tmp_path, monkeypatch, entry):
+    android_entry = entry
+    import config
+    android_entry.init(str(tmp_path / "engine"))
+    for p in config.PROVIDERS.values():
+        monkeypatch.setattr(type(p), "api_key", property(lambda self: ""), raising=False) if False else None
+    monkeypatch.setattr(config, "PROVIDERS", {k: type("P", (), {"api_key": ""})() for k in config.PROVIDERS})
+    out = json.loads(android_entry.handle(json.dumps({"site": {"op": "generate", "brief": "A clean robotics portfolio"}})))
+    assert out["ok"] is False and out["code"] == "no_keys"
+
+
+def test_android_entry_generate_end_to_end(tmp_path, monkeypatch, entry):
+    android_entry = entry
+    import config
+    android_entry.init(str(tmp_path / "engine"))
+    monkeypatch.setattr(config, "PROVIDERS", {k: type("P", (), {"api_key": "k"})() for k in config.PROVIDERS})
+    Script(monkeypatch, [good()])
+    out = json.loads(android_entry.handle(json.dumps({"site": {"op": "generate", "brief": "A clean robotics portfolio"}}), None, "r1"))
+    assert out["ok"] and out["project"]["state"] == "generated"

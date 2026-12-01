@@ -85,6 +85,13 @@ class AdarshBridge(
     @JavascriptInterface
     fun savePdf(name: String, base64: String): String = if (ok()) MainActivity.savePdf(name, base64) else denied
     /** Source links leave the bundled WebView only through a validated Android ACTION_VIEW intent. */
+    /** Website Builder: opens the isolated preview screen for one validated project version. */
+    @JavascriptInterface
+    fun sitePreview(projectId: String, version: Int): String = if (ok()) MainActivity.sitePreview(projectId, version) else denied
+    /** Website Builder: save an exported ZIP (base64) to Downloads/Adarsh. Nothing is uploaded. */
+    @JavascriptInterface
+    fun saveZip(name: String, base64: String): String = if (ok()) MainActivity.saveZip(name, base64) else denied
+
     @JavascriptInterface
     fun openExternal(url: String): Boolean = ok() && MainActivity.openExternal(url)
     @JavascriptInterface

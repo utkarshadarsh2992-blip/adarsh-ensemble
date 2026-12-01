@@ -101,6 +101,11 @@
         catch (e) { delete pending[id]; rej(new Error('Could not reach the on-device engine.')); }
       });
     },
+    /* Website Builder: plan/generate/revise call the coding model (progress + Stop); everything else is local file work */
+    site(op, o) {
+      if (['plan', 'generate', 'revise'].includes(op && op.op)) return this.send({ site: op }, o);
+      return quiet({ site: op }, 30000);
+    },
     /* lessons: quick synchronous file work on the device (no model call) */
     lessons(op) { try { return Promise.resolve(JSON.parse(N.lessons(JSON.stringify(op)))); } catch (e) { return Promise.resolve({ ok: false, error: 'Lessons nahi khule.' }); } },
     ping: async () => {

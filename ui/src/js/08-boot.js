@@ -34,6 +34,7 @@
     if (typeof councilBack === 'function' && councilBack()) return true;
     if (Voice.isOpen) { Voice.close(); return true; }
     if ($('#phone').classList.contains('open')) { App.drawer(false); return true; }
+    if (App.view === 'site' && Site.back()) return true;
     if (App.view !== 'chat') { App.show('chat'); return true; }
     return false;
   };

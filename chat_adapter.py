@@ -573,6 +573,10 @@ async def handle(body: dict) -> dict | list[dict]:
         return await voice.handle(body["tts"])  # natural voice for a reply: no chat model involved
     if isinstance(body.get("lesson"), dict):
         return lessons.handle_op(body["lesson"])  # list / add / edit / delete / clear / good: no model call
+    if isinstance(body.get("site"), dict):  # Website Builder (server path): same ops as android_entry
+        import site_builder
+        op = body["site"]
+        return await site_builder.handle_model(op) if site_builder.is_model_op(op) else site_builder.handle_local(op)
     brief = body.get("briefing") if isinstance(body.get("briefing"), dict) else None
     if brief is not None and not brief.get("followup"):
         # night briefing: one Groq call over sir's own bounded summary, never the action parser (briefing.py)

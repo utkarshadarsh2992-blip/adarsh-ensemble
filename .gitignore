@@ -28,3 +28,6 @@ tests/.usage-test.json
 .env.*
 !.env.example
 secrets/
+
+# Website Builder projects (device data, never committed)
+sites_data/

@@ -1101,6 +1101,62 @@ class MainActivity : AppCompatActivity() {
             }
             JSONObject().put("ok", true).put("name", safe).put("path", where).toString()
         }
+        /** Website Builder export: a ZIP the engine already validated. Nothing is uploaded or published. */
+        fun saveZip(name: String, base64: String): String = onMain {
+            val a = current!!
+            val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60).let { if (it.endsWith(".zip") && it.length > 4) it else "website.zip" }
+            if (base64.length > 2_000_000) return@onMain JSONObject().put("ok", false).put("message", "ZIP bahut bada hai").toString()
+            val bytes = try { Base64.decode(base64, Base64.DEFAULT) } catch (e: Exception) {
+                return@onMain JSONObject().put("ok", false).put("message", "ZIP data kharab hai").toString()
+            }
+            if (bytes.size < 4 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'K'.code.toByte()) {
+                return@onMain JSONObject().put("ok", false).put("message", "Ye ZIP file nahi hai").toString()
+            }
+            fun appFolder(): String {
+                val dir = File(a.getExternalFilesDir(null) ?: a.filesDir, "websites").apply { mkdirs() }
+                val f = File(dir, safe)
+                f.writeBytes(bytes)
+                return f.absolutePath
+            }
+            var pendingUri: android.net.Uri? = null
+            val where = try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safe)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                        put(MediaStore.Downloads.RELATIVE_PATH, "Download/Adarsh")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = a.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return@onMain JSONObject().put("ok", true).put("name", safe).put("path", appFolder()).toString()
+                    pendingUri = uri
+                    val output = a.contentResolver.openOutputStream(uri) ?: throw IllegalStateException("ZIP file stream nahi khula")
+                    output.use { it.write(bytes) }
+                    values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    if (a.contentResolver.update(uri, values, null, null) <= 0) throw IllegalStateException("ZIP Downloads mein save nahi hua")
+                    pendingUri = null
+                    "Download/Adarsh/" + safe
+                } else {
+                    appFolder()
+                }
+            } catch (e: Exception) {
+                pendingUri?.let { try { a.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+                try { appFolder() } catch (e2: Exception) {
+                    return@onMain JSONObject().put("ok", false).put("message", e2.message ?: "save nahi hua").toString()
+                }
+            }
+            JSONObject().put("ok", true).put("name", safe).put("path", where).toString()
+        }
+        /** Validate the app-private version folder before opening the sandboxed preview. */
+        fun sitePreview(projectId: String, version: Int): String = onMain {
+            val a = current!!
+            val dir = SitePreviewPolicy.versionDir(File(a.filesDir, "engine"), projectId, version)
+            if (dir == null || !File(dir, "index.html").isFile) {
+                return@onMain JSONObject().put("ok", false).put("error", "Is project ka preview nahi mila").toString()
+            }
+            a.startActivity(SitePreviewActivity.intent(a, projectId, version))
+            JSONObject().put("ok", true).toString()
+        }
         fun liveStop(): String = onMain {
             val a = current!!
             a.pendingLive = null
