@@ -49,7 +49,10 @@ test('bundled seed and all bundled route defaults validate', () => {
   assert.deepEqual(result.routes, {});
   assert.deepEqual(result.quality, {});
   assert.deepEqual(result.limits, {});
-  assert.equal(Object.keys(BUNDLED_ROUTE_CHAINS).length, 100);
+  assert.equal(Object.keys(BUNDLED_ROUTE_CHAINS).length, 101);
+  assert.deepEqual(BUNDLED_ROUTE_CHAINS['feature:website'], [
+    'glm-5-3-flash', 'gemini-3.8-flash', 'nemotron-ultra', 'gpt-oss-20b', 'laguna-xs-2.1',
+  ]);
   assert.equal('standard:single' in BUNDLED_ROUTE_CHAINS, false);
 });
 
