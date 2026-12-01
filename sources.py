@@ -422,7 +422,7 @@ _STOP = re.compile(
 
 
 _RELEVANCE_STOPWORDS = frozenset(
-    "a an and are about agar abhi baat bata batao btao bhi by do de dena dijiye ek for from hai hain how in is ka ke ki ko kya kyun kyu latest me mein mai mujhe mera mere meri of on or please se the this to what when which who with why ya ye yeh aur kaise kaisa kaisi karo kar kro kardo hota hoti hote".split()
+    "a an and are about agar abhi baat bata batao btao bhi by do does de dena dijiye ek explain explaining understand samjhao samjha hua hui for from hai hain how in is ka ke ki ko kya kyun kyu latest newest currently available best better naya kaun kaunsa kaunsi sabse acha accha achha acchi me mein mai mujhe mera mere meri of on or please se the this to what when which who with why ya ye yeh aur kaise kaisa kaisi karo kar kro kardo hota hoti hote".split()
 )
 _RELEVANCE_GENERIC = frozenset(
     "analysis approach article based case data distribution effect evidence field method model paper research result results study system using law review".split()
@@ -434,6 +434,8 @@ _RELEVANCE_UNITS = frozenset(
 
 def _term_stem(token: str) -> str:
     """Small, deterministic normalization for common inflections, not a full stemmer."""
+    if token in {"price", "prices", "pricing", "priced"}:
+        return "price"
     if token.endswith("ies") and len(token) > 4:
         return token[:-3] + "y"
     if token.endswith("ing") and len(token) > 5:
@@ -453,7 +455,7 @@ def _meaningful_terms(text: str) -> set[str]:
     terms = set()
     for raw in re.findall(r"[a-z]+", normalized):
         token = _term_stem(raw)
-        if len(token) < 3 or token in _RELEVANCE_STOPWORDS or token in _RELEVANCE_GENERIC or token in _RELEVANCE_UNITS:
+        if (len(token) < 3 and token not in {"ai", "ml"}) or token in _RELEVANCE_STOPWORDS or token in _RELEVANCE_GENERIC or token in _RELEVANCE_UNITS:
             continue
         terms.add(token)
     return terms
@@ -478,7 +480,12 @@ def is_relevant_source(question: str, row: dict) -> bool:
     candidate_terms = _meaningful_terms(
         " ".join(str((row or {}).get(k) or "") for k in ("title", "abstract", "snippet", "text", "note"))
     )
-    return bool(_meaningful_terms(question) & candidate_terms) and relevance_score(question, row) >= 2
+    question_terms = _meaningful_terms(question)
+    overlap = question_terms & candidate_terms
+    # A broad question needs corroboration beyond one ambiguous word (e.g. inertia in physics vs finance).
+    # A genuinely one-term query still has useful exact-topic matches; this is relevance, never proof.
+    needed = min(2, len(question_terms))
+    return bool(overlap) and len(overlap) >= needed and relevance_score(question, row) >= 2
 
 
 def filter_relevant_sources(question: str, rows: list[dict]) -> list[dict]:

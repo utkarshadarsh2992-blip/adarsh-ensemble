@@ -71,6 +71,24 @@
     pending[id] = { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } };
     try { N[method](id, ...args); } catch (e) { clearTimeout(t); delete pending[id]; rej(new Error('Controller bridge unavailable')); }
   });
+  /* Open Models management is not a Controller request: picking/importing a large GGUF can
+     legitimately take minutes. Keep this timeout and cancellation policy separate so the
+     Controller bridge retains its short request behavior. */
+  const openModelsJob = (value) => new Promise((res, rej) => {
+    const id = 'm' + (++seq) + '_' + Date.now();
+    const op = value && value.op;
+    const timeout = ['import', 'download_qwen3_06b'].includes(op) ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
+    const timeoutError = () => {
+      if (!pending[id]) return;
+      delete pending[id];
+      try { if (typeof N.cancel === 'function') N.cancel(id); } catch (e) {}
+      rej(new Error('Open Models operation timed out.'));
+    };
+    const t = setTimeout(timeoutError, timeout);
+    pending[id] = { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } };
+    try { N.openModels(id, JSON.stringify(value)); }
+    catch (e) { clearTimeout(t); delete pending[id]; rej(new Error('Open Models bridge unavailable')); }
+  });
   window.ADARSH_BACKEND = {
     native: true,
     /* {type:'audio', file} | {type:'error', error} */
@@ -87,6 +105,15 @@
       try { payload = JSON.stringify(change); } catch (e) { return Promise.reject(new Error('Invalid Controller change.')); }
       if (typeof payload !== 'string') return Promise.reject(new Error('Invalid Controller change.'));
       return nativeJob('controllerAssistantUpdate', payload);
+    },
+    /* Open Models management is a native-only file/model lifecycle operation. API catalog reads stay quiet. */
+    openModels(op) {
+      const value = op && typeof op === 'object' ? op : {};
+      if (value.backend === 'offline') {
+        if (typeof N.openModels !== 'function') return Promise.reject(new Error('Offline Open Models is unavailable on this Android app version.'));
+        return openModelsJob(value);
+      }
+      return quiet({ open_models: value }, 30000);
     },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {

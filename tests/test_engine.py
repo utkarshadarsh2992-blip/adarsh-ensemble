@@ -48,7 +48,9 @@ def fake_models(monkeypatch):
 
 def test_provider_config_valid():
     assert config.PLAN_PROBLEMS == []
-    assert set(config.PROVIDERS) == {"groq", "gemini", "openrouter", "cloudflare", "nvidia"}
+    legacy = {"groq", "gemini", "openrouter", "cloudflare", "nvidia"}
+    assert legacy <= set(config.PROVIDERS)
+    assert set(config.PROVIDERS) == legacy | {"open_models_server"}
 
 
 def test_every_role_has_fallbacks():

@@ -3,8 +3,8 @@
 - MENTOR_STYLE: concise learning preferences; explicit depth/format requests win, otherwise follow the selected mode.
   Standard gets it here; the council modes get the same points through prompts.LEARNER_PROFILE.
 - Standard has two sub-styles (body.reply.std): "2.9" = short core answer first, the app then offers a
-  "Gehrai mein jao" button; "9.2" = straight to the full deep answer the discoverer's way. ONE concept per answer,
-  in Standard only (the council modes cover the whole question).
+  "Gehrai mein jao" button; "9.2" = straight to the full deep answer the discoverer's way. Teach one core concept,
+  but answer every explicitly requested part; style never overrides accuracy, completeness or research.
 - Check questions: the model appends one hidden JSON block (MCQ when good options exist, otherwise fill-in). The
   app checks the answers on the phone, so checking costs no tokens. Standard writes the block in the same call;
   the council modes get it from one small Groq gpt-oss-20b call after the answer.
@@ -33,21 +33,22 @@ MENTOR_STYLE = prompts.LEARNING_STYLE
 
 STD_STYLES = {
     "2.9": (
-        "STANDARD 2.9 (short first): explain exactly ONE concept, the core one this question needs. If the question "
-        "holds several concepts, take the first and name the next ones in one closing line. Normally use 90-160 words; "
-        "if Sir explicitly asks for more depth, expand that same concept instead of forcing a short answer. The core "
+        "STANDARD 2.9 (short first): answer every explicitly requested part directly and correctly, then explain "
+        "ONE core concept. Never skip requested results, comparisons, calculations or current-source checks just "
+        "to be short. Normally use 90-160 words, but completeness and an explicit depth request take priority. The core "
         "idea in one or two sentences, one 'imagine this' picture that makes it felt, and one line on why it matters. "
         "No derivation or history unless he explicitly asks. Do not ask whether to go deeper or mention any button."
     ),
     "9.2": (
-        "STANDARD 9.2 (deep, the discoverer's way): explain exactly ONE concept in full depth. If the question holds "
-        "several concepts, take the first and list the next ones in one closing line. Use these short bold headings: "
+        "STANDARD 9.2 (deep, the discoverer's way): answer every explicitly requested part, then teach ONE core "
+        "concept in full depth. Accuracy, complete requested calculations and live-source checks outrank the teaching "
+        "format. Use only headings relevant to the question; never invent a discovery story to fill headings. Suggested headings: "
         "**Problem** (what was not understood before; who, when) · **Trigger** (the observation or move that sparked "
         "the discoverer and how he likely reasoned, tagged) · **Building blocks** · **Mechanism** (how it actually "
         "works, with an 'imagine this' picture) · **Real use** (engineering, AI, rockets, robots) · **Limits** "
         "(assumptions and where it breaks) · **Builder link** (one small thing sir can build or test). No heavy "
-        "derivation or long formula work (sir switches to the Physics or Math mode for that); at most one key "
-        "relation, with every symbol explained."
+        "derivation or long formula work unless requested; use the relations needed to answer the actual question, "
+        "with every symbol explained."
     ),
 }
 DEEPER_NOTE = (

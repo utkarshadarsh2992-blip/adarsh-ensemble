@@ -208,7 +208,8 @@ def test_standard_length_response_continues_a_bounded_number_of_parts(monkeypatc
 
     monkeypatch.setattr(standard_agent, "_client", lambda: ContinuationClient())
     out = run(standard_agent.answer([{"role": "user", "content": "q"}], tools=False, web=False, budget=10))
-    assert out["text"] == "part one part two"
+    assert out["text"] == "part one\n\npart two"  # preserve structured blocks across continuation boundaries
+    assert out["incomplete"] is False
 
 
 def test_duplicate_request_id_cannot_replace_the_running_task_and_stale_stop_is_harmless():

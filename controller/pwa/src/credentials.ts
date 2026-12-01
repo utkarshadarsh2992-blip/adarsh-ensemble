@@ -5,6 +5,7 @@ export type CredentialProvider =
   | "gemini"
   | "nvidia"
   | "cloudflare"
+  | "open_models_server"
   | "tavily";
 
 export type CredentialSlotDefinition = {
@@ -21,6 +22,7 @@ const APP_PROVIDERS = [
   "gemini",
   "nvidia",
   "cloudflare",
+  "open_models_server",
 ] as const;
 
 export const CREDENTIAL_SLOTS: readonly CredentialSlotDefinition[] = [
@@ -30,7 +32,7 @@ export const CREDENTIAL_SLOTS: readonly CredentialSlotDefinition[] = [
       provider,
       slot,
       label: `${provider === "cloudflare" ? "Cloudflare Workers AI" : provider[0].toUpperCase() + provider.slice(1)} · slot ${slot}`,
-      group: "App providers",
+      group: provider === "open_models_server" ? "Laptop / self-hosted" : "App providers",
     })),
   ),
   {
@@ -245,16 +247,23 @@ export function parseCredentialsState(value: unknown): CredentialsState | null {
     !value.slots.every(validMetadataSlot)
   )
     return null;
-  const expectedSlotKeys = new Set([
+  const fullSlotKeys = new Set([
     ...CREDENTIAL_SLOTS.map(
       ({ scope, provider, slot }) => `${scope}:${provider}:${slot}`,
     ),
     "setup:news:1",
     "setup:firebase:1",
   ]);
+  const legacySlotKeys = new Set(
+    [...fullSlotKeys].filter((key) => !key.startsWith("app:open_models_server:")),
+  );
   const receivedSlotKeys = value.slots.map(
     (slot) => `${slot.scope}:${slot.provider}:${slot.slot}`,
   );
+  const expectedSlotKeys =
+    receivedSlotKeys.some((key) => key.startsWith("app:open_models_server:"))
+      ? fullSlotKeys
+      : legacySlotKeys;
   if (
     receivedSlotKeys.length !== expectedSlotKeys.size ||
     new Set(receivedSlotKeys).size !== expectedSlotKeys.size ||
@@ -317,6 +326,10 @@ export function credentialInputError(
       return "Key blank hai; Account ID-only update ke liye key field empty rakho.";
     if (!key && !account)
       return "Key ya Cloudflare Account ID mein se ek enter karo.";
+  } else if (definition.provider === "open_models_server") {
+    if (accountId) return "Account ID sirf Cloudflare slot ke liye hai.";
+    // Empty is a valid explicit no-auth representation. A non-empty value is
+    // still stored in the normal encrypted Controller slot.
   } else {
     if (accountId) return "Account ID sirf Cloudflare slot ke liye hai.";
     if (!key.trim()) return "Key value zaroori hai.";

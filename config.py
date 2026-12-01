@@ -10,9 +10,11 @@ answers (see llm.py / health.py). That is what makes free quotas last longer.
 import contextvars
 import json
 import os
+import re
 import warnings
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from urllib.parse import unquote, urlsplit
 
 from dotenv import load_dotenv
 
@@ -24,6 +26,60 @@ load_dotenv()
 # fails (5xx / network), the SAME model is tried with key 2, then key 3, and only then the next model in the chain.
 # An empty slot is simply skipped (key 1 empty + key 2 set = key 2 is used first).
 KEY_SLOTS = 3
+
+OPEN_MODELS_SERVER_DEFAULT_URL = "http://127.0.0.1:11434/v1"
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def validate_open_models_server_url(value: str) -> str:
+    """Validate an owner-supplied OpenAI-compatible self-hosted base URL.
+
+    HTTPS may use a custom hostname, port, and base path. Plain HTTP is limited to
+    literal loopback because an API key must never be sent over LAN plaintext. The
+    returned URL is still a base URL: callers append ``/chat/completions``.
+    """
+    if not isinstance(value, str) or not value or len(value) > 500 or value != value.strip():
+        raise ValueError("provider endpoint is not a valid string")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value) or any(c in value for c in ("%", "\\", "?", "#")):
+        raise ValueError("provider endpoint contains a forbidden URL component")
+    try:
+        parts = urlsplit(value)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("provider endpoint URL is malformed") from exc
+    if parts.username is not None or parts.password is not None or not parts.netloc or not hostname:
+        raise ValueError("provider endpoint must not contain credentials or an ambiguous host")
+    if parts.scheme not in {"http", "https"} or parts.query or parts.fragment:
+        raise ValueError("provider endpoint must use HTTP(S) without query or fragment")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("provider endpoint port is invalid")
+    # Reject parser-ambiguous authorities (userinfo, malformed IPv6, unicode or
+    # alternate numeric spellings) before comparing the parsed hostname.
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", parts.netloc):
+        raise ValueError("provider endpoint host is ambiguous")
+    host = hostname.lower()
+    if not host or host.startswith(".") or host.endswith(".") or ".." in host:
+        raise ValueError("provider endpoint host is invalid")
+    if parts.scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise ValueError("HTTP self-hosted endpoints are limited to localhost loopback")
+    decoded_path = unquote(parts.path)
+    if any(piece in {".", ".."} for piece in decoded_path.split("/")) or "%2f" in parts.path.lower() or "%5c" in parts.path.lower():
+        raise ValueError("provider endpoint path traversal is forbidden")
+    if re.search(r"(?:^|/)chat/completions/?$", decoded_path, re.IGNORECASE):
+        raise ValueError("base_url must not include /chat/completions")
+    return value.rstrip("/")
+
+
+def _server_url_from_env() -> tuple[str, bool]:
+    raw = os.getenv("OPEN_MODELS_SERVER_URL", "").strip()
+    if not raw:
+        return OPEN_MODELS_SERVER_DEFAULT_URL, False
+    try:
+        return validate_open_models_server_url(raw), True
+    except ValueError as exc:
+        warnings.warn(f"Ignoring invalid OPEN_MODELS_SERVER_URL: {exc}")
+        return OPEN_MODELS_SERVER_DEFAULT_URL, False
 
 
 def slot_env(name: str, slot: int) -> str:
@@ -37,6 +93,8 @@ class Provider:
     base_url: str  # OpenAI-compatible endpoint; may contain {ENV_NAME} placeholders (see `needs`)
     api_key_env: str
     needs: tuple = ()  # extra env values the endpoint needs besides the key (Cloudflare: account id)
+    optional_auth: bool = False  # self-hosted Ollama-style servers may intentionally have no key
+    endpoint_configured: bool = True  # false only for the disabled bundled self-hosted default
 
     def _need(self, env: str, slot: int) -> str:
         """An extra value (Cloudflare account id) for a slot. Slots 2/3 fall back to slot 1's value when their own
@@ -48,10 +106,14 @@ class Provider:
         """The key in one slot, or "" when that slot is not fully configured (so it is skipped, not called)."""
         if any(not self._need(n, slot) for n in self.needs):
             return ""
+        if not self.api_key_env:
+            return ""
         return os.getenv(slot_env(self.api_key_env, slot), "").strip()
 
     def slots(self) -> list[int]:
         """The configured key slots, in the order they are tried."""
+        if self.optional_auth:
+            return [1] if self.endpoint_configured else []
         return [s for s in range(1, KEY_SLOTS + 1) if self.key(s)]
 
     def url_for(self, slot: int = 1) -> str:
@@ -95,6 +157,14 @@ PROVIDERS = {
     # NVIDIA NIM hosted API (build.nvidia.com): OpenAI-compatible.
     "nvidia": Provider("nvidia", "https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY"),
 }
+_open_models_server_url, _open_models_server_configured = _server_url_from_env()
+PROVIDERS["open_models_server"] = Provider(
+    "open_models_server",
+    _open_models_server_url,
+    "OPEN_MODELS_SERVER_API_KEY",
+    optional_auth=True,
+    endpoint_configured=_open_models_server_configured,
+)
 # The fallback plan must always be answerable from these three; the other providers are optional extras.
 CORE_PROVIDERS = ("groq", "openrouter", "gemini")
 # Personal profile, goals, episodic memory and prior-turn context are only sent to providers
@@ -108,7 +178,8 @@ PERSONAL_CONTEXT_PROVIDERS = frozenset(
 )
 # Every env name a key screen / android_entry may set: 3 slots x (5 provider keys + the Cloudflare account id) + Tavily.
 _SLOTTED_ENVS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-                 "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY")
+                 "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
+                 "OPEN_MODELS_SERVER_API_KEY")
 SECRET_ENVS = tuple(slot_env(n, s) for s in range(1, KEY_SLOTS + 1) for n in _SLOTTED_ENVS) + ("TAVILY_API_KEY",)
 
 
@@ -518,7 +589,7 @@ def _timeouts(raw: str) -> dict[str, float]:
 #     Providers in DAILY_WAIT_TRUSTED have a rolling day and say exactly when it frees up ("try again in 7m12s").
 #   * model not found / retired (404) -> that model is skipped on every key for MODEL_GONE_SKIP_S.
 # Minute limits, 503 and network errors keep the short cooldowns (next key at once).
-DAILY_RESET_UTC_HOUR = {"gemini": 8, "openrouter": 0, "groq": 0, "cloudflare": 0, "nvidia": 0}
+DAILY_RESET_UTC_HOUR = {"gemini": 8, "openrouter": 0, "groq": 0, "cloudflare": 0, "nvidia": 0, "open_models_server": 0}
 DAILY_WAIT_TRUSTED = ("groq",)
 MODEL_GONE_SKIP_S = float(os.getenv("MODEL_GONE_SKIP_S", str(24 * 3600)))
 

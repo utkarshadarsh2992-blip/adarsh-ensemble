@@ -2,9 +2,10 @@
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, titleEl, statusEl, hdrEl, modeBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null;
+  let requestSeq = 0;
   const thumbs = new Map(); // attachment id -> object URL (session only)
   const typedReplies = new WeakMap(); // transient UI state only; the complete answer remains in S.chats
   let displayedChatId = null, openedByUser = false;
@@ -37,6 +38,48 @@ const Chat = (() => {
     if (pdfKeep && out && typeof out === 'object') out.pdf = pdfKeep;
     return out;
   }
+  const OPEN_MODEL_META_MAX = 160;
+  const boundedMetaText = (value) => typeof value === 'string' && value.trim() ? value.trim().slice(0, OPEN_MODEL_META_MAX) : '';
+  function safeOpenModelMeta(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const out = {};
+    ['backend', 'model', 'name', 'provider', 'remote_model'].forEach(k => {
+      const v = boundedMetaText(value[k]);
+      if (v) out[k] = v;
+    });
+    if (out.backend !== 'offline' && out.backend !== 'api') return null;
+    if (Number.isFinite(Number(value.bytes)) && Number(value.bytes) >= 0) out.bytes = Math.min(1e12, Math.floor(Number(value.bytes)));
+    return Object.keys(out).length > 1 ? out : null;
+  }
+  function safeOpenCalls(value) {
+    if (!Array.isArray(value)) return null;
+    const out = value.slice(0, 40).map(call => {
+      if (!call || typeof call !== 'object' || Array.isArray(call)) return null;
+      const item = {};
+      ['stage', 'model', 'asked'].forEach(k => { const v = boundedMetaText(call[k]); if (v) item[k] = v; });
+      if (typeof call.ok === 'boolean') item.ok = call.ok;
+      if (Number.isFinite(Number(call.secs))) item.secs = Math.max(0, Math.min(86400, Number(call.secs)));
+      if (Array.isArray(call.fails)) item.fails = call.fails.slice(0, 8).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
+      return Object.keys(item).length ? item : null;
+    }).filter(Boolean);
+    return out.length ? out : null;
+  }
+  function safeOpenReply(reply, localOnly, backend) {
+    const out = { type: 'text', text: String(reply.text || speechOf(reply) || '').slice(0, 12000), localOnly: !!localOnly, openModelsBackend: backend || '' };
+    const model = safeOpenModelMeta(reply.openModel);
+    if (model) out.openModel = model;
+    if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
+    if (typeof reply.incomplete === 'boolean') out.incomplete = reply.incomplete;
+    const calls = safeOpenCalls(reply.calls); if (calls) out.calls = calls;
+    return out;
+  }
+  function throwReplyError(value) {
+    const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
+    if (!item || typeof item !== 'object' || item.ok !== false) return;
+    const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
+    const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
+    throw new Error('Open Models API error (' + code + '): ' + detail);
+  }
 
   const cur = () => S.chats.find(c => c.id === S.cur);
   function newChat() {
@@ -65,10 +108,12 @@ const Chat = (() => {
     ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(t => thread.addEventListener(t, stopFollowing, { passive: true }));
     ta = h('textarea', { rows: 1, placeholder: Modes.current().placeholder, 'aria-label': 'Message', on: { input: onInput, keydown: onKey, paste: onPaste } });
     atts = h('div', { class: 'atts' });
+    openModelsEl = h('div', { class: 'open-model-host', hidden: true });
+    if (typeof OpenModels !== 'undefined') OpenModels.mount(openModelsEl);
     drawAtts();
     micBtn = h('button', { class: 'circ mic', 'aria-label': 'Dictate', on: { click: dictate } }, icon('mic'));
     sendBtn = h('button', { class: 'circ send', 'aria-label': 'Send', hidden: true, on: { click: () => (busy ? stop() : submit()) } }, icon('send'));
-    voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => Voice.open() } }, icon('voice'));
+    voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => { if (Modes.current().id === 'open_models') return toast('Voice mode is unavailable for Open Models.'); Voice.open(); } } }, icon('voice'));
     const plus = h('button', { class: 'circ plus', 'aria-label': 'Add', on: { click: addSheet } }, icon('plus'));
     modeBtn = h('button', { class: 'modebtn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeBtn) } });
     drawMode();
@@ -76,7 +121,7 @@ const Chat = (() => {
     callsEl = h('div', { class: 'mcalls', hidden: true });
     root.append(hdrEl, thread,
       h('div', { class: 'dock pad' }, jump, callsEl,
-        h('div', { class: 'box' }, atts, ta, h('div', { class: 'row' }, plus, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn))));
+        h('div', { class: 'box' }, openModelsEl, atts, ta, h('div', { class: 'row' }, plus, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn))));
     Bus.on('ask:answer', onAsk); Bus.on('approve:decide', onApprove);
     Bus.on('memory:undo', ({ msg }) => { const r = msg.reply; S.memories = S.memories.filter(m => m.id !== r.memId); r.gone = true; save(); });
     Bus.on('task:undo', ({ msg }) => { const r = msg.reply; S.tasks = S.tasks.filter(t => t.id !== r.taskId); r.gone = true; save(); });
@@ -92,6 +137,8 @@ const Chat = (() => {
     modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, Modes.label(m)), icon('caret', 's'));
     modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
     modeBtn.classList.toggle('on', m.id !== 'standard');
+    if (typeof OpenModels !== 'undefined') OpenModels.render();
+    if (voiceBtn) { voiceBtn.disabled = m.id === 'open_models'; voiceBtn.hidden = m.id === 'open_models'; }
     if (ta) ta.placeholder = m.placeholder;
   }
   function onMode() { drawMode(); const c = cur(); if (!c || !c.msgs.length) renderThread(); }
@@ -317,6 +364,12 @@ const Chat = (() => {
     } };
     const r = m.reply;
     const thought = Council.done(r);
+    const openMeta = r.uiMode === 'open_models' && r.openModel;
+    if (openMeta) {
+      const route = openMeta.backend === 'offline' ? 'Offline' : openMeta.backend === 'api' ? 'API / server' : '';
+      const model = [openMeta.model, openMeta.remote_model && openMeta.remote_model !== openMeta.model ? '(' + openMeta.remote_model + ')' : ''].filter(Boolean).join(' ');
+      if (route && model) wrap.append(h('p', { class: 'muted open-model-actual' }, 'Open Models · ' + route + ' · ' + model));
+    }
     if (thought) wrap.append(thought);
     else if (r.type !== 'actions' && r.steps && r.steps.length) wrap.append(h('details', { class: 'steps' }, h('summary', {}, icon('chev', 'chev'), 'Worked through ' + r.steps.length + ' steps'), r.steps.map(s => h('div', { class: 'st-row' }, s))));
     if (callsOn() && r.calls && r.calls.length) {
@@ -358,7 +411,7 @@ const Chat = (() => {
     const txt = () => stripMd(speechOf(m.reply)) || '';
     const a = h('div', { class: 'actions' });
     a.append(h('button', { 'aria-label': 'Copy', on: { click: async () => { toast(await copyText(m.reply.text || speechOf(m.reply)) ? 'Copied' : 'Copy yahan available nahi'); } } }, icon('copy', 's')));
-    if (TTS.ok()) a.append(h('button', { 'aria-label': 'Read aloud', on: { click: () => { if (TTS.speaking()) { TTS.stop(); return; } toast('Bol raha hoon… dobara tap = stop'); TTS.speak(m.reply.type === 'text' ? m.reply.text : txt()); } } }, icon('speaker', 's')));
+    if (TTS.ok() && !(m.localOnly && m.openModelsBackend === 'offline')) a.append(h('button', { 'aria-label': 'Read aloud', on: { click: () => { if (TTS.speaking()) { TTS.stop(); return; } toast('Bol raha hoon… dobara tap = stop'); TTS.speak(m.reply.type === 'text' ? m.reply.text : txt()); } } }, icon('speaker', 's')));
     ['up', 'dn'].forEach(k => a.append(h('button', { 'aria-label': k === 'up' ? 'Good answer' : 'Bad answer', 'aria-pressed': String(m.fb === k), on: { click: (e) => { m.fb = m.fb === k ? null : k; save(); e.currentTarget.parentNode.replaceWith(actionsEl(m, isLast)); Bus.emit('feedback', { id: m.id, fb: m.fb }); if (m.reply && m.reply.master && m.fb) { if (m.fb === 'dn') Lessons.feedbackSheet(); else Lessons.good(m); } } } }, icon(k === 'up' ? 'thumbup' : 'thumbdn', 's'))));
     if (isLast && m.reply.type !== 'actions') a.append(h('button', { 'aria-label': 'Retry', title: 'Retry', on: { click: retry } }, icon('refresh', 's')));
     const used = m.reply && m.reply.uiMode && m.reply.uiMode !== 'standard' ? Modes.get(m.reply.uiMode) : null;
@@ -497,6 +550,7 @@ const Chat = (() => {
     const fs = [...(e.clipboardData ? e.clipboardData.files : [])]; if (fs.length) { e.preventDefault(); fs.forEach(addFile); }
   }
   function addSheet() {
+    if (Modes.current().id === 'open_models') return toast('Open Models is text-only; attachments and pasted answer sources are unavailable.');
     sheet({ title: 'Add', build(b, close) {
       const row = (ic, t, s, fn) => h('button', { class: 'opt-row', on: { click: () => { close(); fn(); } } }, icon(ic), h('span', { class: 't' }, h('b', {}, t), h('small', {}, s)));
       const rows = [];
@@ -615,9 +669,9 @@ const Chat = (() => {
 
   /* ---------- send pipeline ---------- */
   function stop() { if (ctl) { ctl.abort(); settleCalls(true); } }
-  function histText(c = cur()) {
+  function histText(c = cur(), options = {}) {
     const allowPersonal = Productivity.access().personalOnline && Productivity.access().localRead;
-    return (c ? c.msgs : []).filter(m => !m.localOnly && m.requestSource !== 'media' && !(m.reply && ['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(m.reply.type)) && (!m.personalContext || allowPersonal)).slice(-14).map(m => m.role === 'user' ? { role: 'user', text: m.text || (m.answer ? m.answer.map(a => a.answer).join('; ') : (m.decision || '')) } : { role: 'assistant', text: speechOf(m.reply) });
+    return (c ? c.msgs : []).filter(m => options.offline ? !!m.localOnly : !m.localOnly).filter(m => m.requestSource !== 'media' && !(m.reply && ['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(m.reply.type)) && (!m.personalContext || allowPersonal)).slice(-14).map(m => m.role === 'user' ? { role: 'user', text: m.text || (m.answer ? m.answer.map(a => a.answer).join('; ') : (m.decision || '')) } : { role: 'assistant', text: speechOf(m.reply) });
   }
   async function submit(textOverride, meta) {
     const text = (textOverride != null ? textOverride : ta.value).trim(); const files = textOverride != null ? [] : pending;
@@ -627,36 +681,70 @@ const Chat = (() => {
     const night = !!(meta && meta.briefing), open0 = cur();
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const source = night ? 'auto' : srcMode(), modeId = (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null;
+    if (modeId === 'open_models') {
+      if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
+      if (source !== 'auto' || validAnswers().length) { toast('Open Models cannot mix manual or pasted answer sources; choose Auto.'); return; }
+      const check = OpenModels.valid(openSnapshot);
+      if (!check.ok) { toast(check.error); return; }
+    }
     const answers = source !== 'auto' ? validAnswers() : [];
     if (source !== 'auto' && !answers.length) { toast('Manual/Hybrid source selected hai. Answer paste karo; source Auto nahi kiya.'); sourceSheet(); return; }
     const c = cur() || newChat();  // continue the open chat: every message used to start a new one, so follow-ups never saw earlier context
     const um = { id: uid('m'), role: 'user', text, ts: Date.now(), requestSource: source, atts: files.map(a => ({ id: a.id, name: a.name, kind: a.kind })) };
     if (night) um.briefing = true;
-    requestMeta.set(um, { source, answers });
+    if (openSnapshot && openSnapshot.backend === 'offline') um.localOnly = true;
+    requestMeta.set(um, { source, answers, openModels: openSnapshot });
     busy = true; // a second submission cannot race asynchronous FileReader work
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
     if (textOverride == null) { ta.value = ''; pending = []; }
     drawAtts(); onInput();
     const attachments = await Promise.all(files.map(readAtt));
-    await runBackend(c, { text, attachments, meta, source, answers, modeId });
+    await runBackend(c, { text, attachments, meta, source, answers, modeId, openModels: openSnapshot });
   }
   function pushUser(c, um) {
     if (!c.msgs.length && um.text) c.title = um.text.slice(0, 42);
     c.msgs.push(um); c.ts = Date.now(); save(); Bus.emit('chats:changed'); renderThread();
   }
-  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id }) {
-    busy = true; ctl = new AbortController(); const t0 = Date.now();
+  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null }) {
+    if (modeId === 'open_models') {
+      openModels = openModels || (typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null);
+      const check = typeof OpenModels !== 'undefined' ? OpenModels.valid(openModels) : { ok: false, error: 'Open Models is unavailable.' };
+      if (!check.ok) { toast(check.error); return; }
+    }
+    busy = true; ctl = new AbortController(); const jobCtl = ctl, signal = ctl.signal, requestId = ++requestSeq, t0 = Date.now();
+    const localOpen = modeId === 'open_models' && openModels && openModels.backend === 'offline';
     const lv = Council.live(); const steps = lv.steps; thinkEl = lv.el;
+    let openDeltaText = '', openDeltaEl = null;
+    if (localOpen) {
+      openDeltaEl = h('div', { class: 'open-delta', 'aria-live': 'polite' }, h('span', { class: 'open-delta-label' }, 'Local response'));
+      thinkEl = openDeltaEl;
+    }
     callRows = []; drawCalls();
     const liveParts = [];  // Part k/N messages shown while the council still writes the next part
     sendBtn.replaceChildren(icon('stop')); sendBtn.setAttribute('aria-label', 'Stop'); onInput(); renderThread();
     Bus.emit('busy', true);
     try {
       const perms = Productivity.access();
-      const personal = Productivity.modelContext(text, c.id);
-      const res = await Backend.send({ chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } },
-        { signal: ctl.signal, onProgress: (s) => {
+      const personal = localOpen ? null : Productivity.modelContext(text, c.id);
+      const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
+        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: openModels, meta: null, source: 'auto', answers: [] }
+        : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
+      const res = await Backend.send(request,
+        { signal, onProgress: (s) => {
+          /* Native Open Models deltas are cumulative and must be consumed before generic call events. */
+          if (localOpen && typeof s === 'string' && s.startsWith('\u0001open_delta ')) {
+            if (requestId !== requestSeq || signal.aborted) return;
+            try {
+              const ev = JSON.parse(s.slice('\u0001open_delta '.length));
+              if (typeof ev.text === 'string') {
+                openDeltaText = ev.text;
+                if (openDeltaEl && openDeltaEl.isConnected) openDeltaEl.replaceChildren(h('span', { class: 'open-delta-label' }, 'Local response'), md(openDeltaText));
+              }
+            } catch (e) { /* ignore malformed progress */ }
+            return;
+          }
           if (typeof s === 'string' && s.startsWith('\u0001part ')) {  // finished Part k/N (see config.emit_part)
             try {
               const ev = JSON.parse(s.slice(s.indexOf('{')));
@@ -673,7 +761,10 @@ const Chat = (() => {
           lv.push(s);
         } });
       if (!Backend.isDemo() && Backend.markUp) Backend.markUp();
-      const arr = (Array.isArray(res) ? res : [res]).filter(Boolean).map(normReply);
+      const rawArr = (Array.isArray(res) ? res : [res]).filter(Boolean);
+      throwReplyError(rawArr);
+      let arr = rawArr.map(normReply);
+      if (modeId === 'open_models') arr = arr.map(r => safeOpenReply(r, localOpen, openModels && openModels.backend));
       // the final list carries every part again (checked, with steps / sources / notes): it replaces the live copies
       for (const m of liveParts) { const i = c.msgs.indexOf(m); if (i >= 0) c.msgs.splice(i, 1); }
       if (arr[0] && Array.isArray(arr[0].calls) && arr[0].calls.length) {  // final list from the engine (also for the HTTP backend, which sends no live events)
@@ -682,6 +773,7 @@ const Chat = (() => {
       }
       for (const [i, r] of arr.entries()) {
         r.uiMode = modeId;
+        if (localOpen) { r.localOnly = true; r.openModelsBackend = 'offline'; }
         if (i === 0) { holdPdf(r); r.took = Math.round((Date.now() - t0) / 1000); r.thinkLines = steps.slice(); if (steps.length && r.type !== 'actions') r.steps = [...new Set([...steps, ...(Array.isArray(r.steps) ? r.steps : [])])]; }
         if (r.origin === 'local-rule' || ['blocked', 'clarification'].includes(r.type)) { const last = [...c.msgs].reverse().find(m => m.role === 'user' && m.text === text); if (last) last.localOnly = true; }
         if (personal) r.personalContext = true;
@@ -691,10 +783,13 @@ const Chat = (() => {
         deliver(c, r);
       }
     } catch (e) {
-      if (ctl.signal.aborted) toast('Rok diya: engine ko bhi stop bhej diya');
+      if (signal.aborted) {
+        if (localOpen && openDeltaText.trim()) deliver(c, { type: 'text', text: openDeltaText + '\n\n_(Incomplete — stopped.)_', localOnly: true, openModelsBackend: 'offline' });
+        toast('Rok diya: engine ko bhi stop bhej diya');
+      }
       else { console.error(e); deliver(c, { type: 'text', text: '⚠️ ' + (e && e.message ? e.message : 'Backend se baat nahi ho payi.') }); }
     } finally {
-      settleCalls(!!(ctl && ctl.signal.aborted));
+      settleCalls(!!signal.aborted);
       busy = false; ctl = null; thinkEl = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
       Bus.emit('busy', false);
     }
@@ -721,7 +816,7 @@ const Chat = (() => {
     if (r.learn) Learn.absorb(r);   // a word counts as learned as soon as it was explained
     if (r.briefing) Briefing.absorb(c, r);   // night briefing history (S.briefings)
     if (r.quota) Usage.absorb(c, r);   // Groq quota running low: one toast a day
-    const m = { id: uid('m'), role: 'ai', ts: Date.now(), reply: r, personalContext: !!r.personalContext };
+    const m = { id: uid('m'), role: 'ai', ts: Date.now(), reply: r, personalContext: !!r.personalContext, localOnly: !!r.localOnly, openModelsBackend: r.openModelsBackend || '' };
     if (typeof App !== 'undefined' && App.view === 'chat' && S.cur === c.id && r.type === 'text' && typeof r.text === 'string' && r.text) {
       typedReplies.set(m, { full: r.text, visible: '', rev: null, follow: false });
     }

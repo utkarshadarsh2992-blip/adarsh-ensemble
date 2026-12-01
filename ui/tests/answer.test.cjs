@@ -9,6 +9,7 @@ const { webcrypto } = require('node:crypto');
 const { JSDOM } = require('jsdom');
 const UI = path.resolve(__dirname, '..');
 const INDEX = fs.readFileSync(path.join(UI, 'src/index.html'), 'utf8');
+const APP_CSS = fs.readFileSync(path.join(UI, 'src/css/app.css'), 'utf8');
 const ORDER = [...INDEX.matchAll(/<script\s+src="([^"]+)"\s*><\/script>/g)].map(m => m[1]);
 const wait = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
 const text = el => (el?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -67,6 +68,37 @@ test('section extraction keeps heading, bullets, tab-separated tables, and code'
   assert.equal(app.plainText(root.querySelector('.mdtable')), 'Name\tValue\nA\t1');
 });
 
+test('long answer primitives stay contained while code, tables, and display math keep their scrollers', t => {
+  const app = mount(); t.after(() => app.close());
+  const long = 'https://example.test/' + 'x'.repeat(320);
+  const root = app.md([
+    '# ' + long,
+    '',
+    'Inline formula $' + 'x'.repeat(180) + '$ stays in the prose width.',
+    '',
+    '| Header ' + long + ' | Value |',
+    '| --- | --- |',
+    '| cell | 1 |',
+    '',
+    '```js',
+    'const longToken = "' + 'y'.repeat(320) + '";',
+    '```',
+    '',
+    '$$' + 'z'.repeat(180) + '$$'
+  ].join('\n'));
+  assert.ok(root.querySelector('.answer-heading'));
+  assert.ok(root.querySelector('.math'));
+  assert.ok(root.querySelector('.mdtable'));
+  assert.ok(root.querySelector('.codeblock pre'));
+  assert.ok(root.querySelector('.mathblock'));
+  assert.match(APP_CSS, /\.prose h3,\.prose h4\{[^}]*min-width:0[^}]*max-width:100%/);
+  assert.match(APP_CSS, /\.codeblock\{[^}]*max-width:100%/);
+  assert.match(APP_CSS, /\.mdtable\{[^}]*max-width:100%/);
+  assert.match(APP_CSS, /\.math\{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/);
+  assert.match(APP_CSS, /\.mathblock\{[^}]*max-width:100%[^}]*overflow-x:auto/);
+  assert.match(APP_CSS, /:is\(\.math,\.mathblock\) \.sqrt\{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/);
+});
+
 test('Sources blocks collapse into a counted card with clickable links', t => {
   const app = mount(); t.after(() => app.close());
   const root = app.md('Answer.\n\n**Sources**\n- [One](https://one.example/a)\n- [Two](https://two.example/b)');
@@ -84,6 +116,17 @@ test('Sources blocks collapse into a counted card with clickable links', t => {
   assert.equal(mixedCard.querySelectorAll('a[href^="javascript:"]').length, 0);
   assert.match(text(mixedCard), /javascript:alert\(1\)/);
   assert.equal([...mixed.querySelectorAll('p')].some(p => /Provider: One/.test(text(p))), false);
+});
+
+test('consulted source cards preserve sparse turn IDs without rebinding them', t => {
+  const app = mount(); t.after(() => app.close());
+  const root = app.md('Claim [S5].\n\n**Sources consulted**\n[S2] [Two](https://two.example/a)\n[S5] [Five](https://five.example/b)');
+  const card = root.querySelector('.source-fold');
+  assert.ok(card);
+  assert.equal(card.open, false);
+  assert.deepEqual([...card.querySelectorAll('.source-row b')].map(text), ['S2', 'S5']);
+  assert.deepEqual([...card.querySelectorAll('a')].map(a => a.href), ['https://two.example/a', 'https://five.example/b']);
+  assert.match(text(card.querySelector('summary')), /Sources \(2\)/);
 });
 
 test('normal paragraph taps do nothing, while code copy uses copyText', async t => {

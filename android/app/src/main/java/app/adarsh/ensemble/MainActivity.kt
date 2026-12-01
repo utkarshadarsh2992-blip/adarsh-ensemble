@@ -136,6 +136,10 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var awaitingResult = false
     // <input type=file> (Import data, attachments): the WebView needs a chooser from the app, or the tap does nothing.
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var openModels: OpenModels? = null
+    private val openModelsPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result -> openModels?.onPickerResult(result.resultCode, result.data) }
     private var cameraFile: File? = null
     @Volatile private var liveCameraActive = false
     @Volatile private var liveCameraFront = false
@@ -556,6 +560,7 @@ class MainActivity : AppCompatActivity() {
         UpdateCheckJob.schedule(this)
         updater = UpdateManager(this) { value -> runOnUiThread { js("window.__adarshUpdate&&window.__adarshUpdate($value)") } }
         val adarshApp = application as AdarshApp
+        openModels = OpenModels(this, Companion::progress, Companion::deliver) { intent -> openModelsPicker.launch(intent) }
         web.addJavascriptInterface(AdarshBridge(adarshApp.keys, Companion::progress, Companion::deliver), "AdarshNative")
 
         // Back never closes the app mid-request: it sends it to the background.
@@ -867,6 +872,8 @@ class MainActivity : AppCompatActivity() {
         speaker?.destroy()
         neural?.destroy()
         updater?.destroy()
+        openModels?.shutdown()
+        openModels = null
         web.removeJavascriptInterface("AdarshNative")
         web.destroy()
         super.onDestroy()
@@ -954,6 +961,9 @@ class MainActivity : AppCompatActivity() {
         fun updateDownload(): String = onMain { current!!.updater!!.download().toString() }
         fun updateInstall(): String = onMain { current!!.updater!!.install().toString() }
         fun bootBars(dark: Boolean) = ui { a -> a.setBootBars(dark) }
+        fun openModels(id: String, json: String) = ui { it.openModels?.request(id, json) }
+        fun openModelsChat(id: String, json: String) = ui { it.openModels?.chat(id, json) }
+        fun openModelsCancel(id: String) { current?.openModels?.cancel(id) }
         /** Installed build for the Settings footer; empty when the package cannot be read. */
         fun appVersion(): String {
             val c = appCtx ?: return ""

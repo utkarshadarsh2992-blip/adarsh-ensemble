@@ -332,13 +332,16 @@ def _sampled_at_locked() -> int:
 
 def _generation_identity_values(provider: str, slot: int, key: str, account: dict) -> str | None:
     """Salt the exact credential/account snapshot used for a request; never retain its input values."""
-    if not key:
-        return None
     prov = PROVIDERS[provider]
+    if not key and not getattr(prov, "optional_auth", False):
+        return None
     snapshot = {name: str((account or {}).get(name, "") or "") for name in prov.needs}
     if any(not value for value in snapshot.values()):
         return None
-    material = json.dumps([provider, int(slot), key, snapshot], ensure_ascii=True, separators=(",", ":")).encode("utf-8")
+    # A no-auth server has no credential to fingerprint. Use an explicit
+    # non-secret marker plus its validated endpoint, never a fake key.
+    credential = key or "<optional-auth>"
+    material = json.dumps([provider, int(slot), credential, prov.base_url, snapshot], ensure_ascii=True, separators=(",", ":")).encode("utf-8")
     salt = base64.b64decode(_usage["key_generation_salt"], validate=True)
     return hmac.new(salt, material, hashlib.sha256).digest()[:16].hex()
 
@@ -534,6 +537,8 @@ def _slot_specs(spec: ModelSpec) -> list:
 
 def _has_key(spec: ModelSpec) -> bool:
     prov = PROVIDERS[spec.provider]
+    if getattr(prov, "optional_auth", False):
+        return bool(prov.endpoint_configured and prov.slots())
     return bool(prov.key(_slot(spec)) if _slot(spec) else prov.api_key)
 
 
@@ -616,6 +621,8 @@ def _quota_block(spec: ModelSpec, margin: float) -> str:
 def available(spec: ModelSpec) -> tuple[bool, str]:
     prov = PROVIDERS[spec.provider]
     if not _has_key(spec):
+        if getattr(prov, "optional_auth", False):
+            return False, "self-hosted endpoint is not configured"
         return False, f"{config.slot_env(prov.api_key_env, _slot(spec) or 1)} not set"
     now = time.time()
     if _prov_cool.get(spec.provider, 0) > now:
@@ -644,12 +651,12 @@ def pressure(chains) -> tuple[str, float]:
     lefts, dead = [], False
     for spec in chains:
         chain = [spec] + [config.REGISTRY[label] for label in spec.fallbacks]
-        live = [c for c in chain if PROVIDERS[c.provider].api_key]
+        live = [c for c in chain if _has_key(c)]
         if not live:
             continue
         if all(capped(c) and used_frac(c) >= RESERVE_MARGIN for c in live):
             dead = True
-        if PROVIDERS[spec.provider].api_key and capped(spec):
+        if _has_key(spec) and capped(spec):
             lefts.append(1.0 - used_frac(spec))
     left = sum(lefts) / len(lefts) if lefts else 1.0
     if dead or left < config.QUOTA_LOW:
@@ -1088,7 +1095,8 @@ def snapshot() -> dict:
 
 
 # ------------------------------------------------------------------ usage screen (change 1.4)
-PROVIDER_NAMES = {"groq": "Groq", "gemini": "Gemini", "openrouter": "OpenRouter", "nvidia": "NVIDIA", "cloudflare": "Cloudflare"}
+PROVIDER_NAMES = {"groq": "Groq", "gemini": "Gemini", "openrouter": "OpenRouter", "nvidia": "NVIDIA", "cloudflare": "Cloudflare",
+                  "open_models_server": "Laptop / self-hosted"}
 STANDARD_MODEL = "openai/gpt-oss-120b"  # Legacy fallback if no configured Standard Groq label resolves
 
 

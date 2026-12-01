@@ -29,6 +29,14 @@ Deno.test('provider keys require a nonempty key and reject wrong scope/provider 
   assertThrows(() => validateCredentialWrite({ action: 'credentials_set', scope: 'app', provider: 'news', slot: 1, key: 'unit-placeholder-key' }));
 });
 
+Deno.test('open_models_server permits an explicit empty no-auth slot but other app providers still require keys', () => {
+  const empty = validateCredentialWrite({ action: 'credentials_set', scope: 'app', provider: 'open_models_server', slot: 1, key: '' });
+  assertEquals(empty.keySet, false);
+  assertEquals(empty.accountIdSet, false);
+  assertEquals(empty.payload, {});
+  assertThrows(() => validateCredentialWrite({ action: 'credentials_set', scope: 'app', provider: 'groq', slot: 1, key: '' }));
+});
+
 Deno.test('briefing and reset controls accept only explicit boolean flags and HH:MM', () => {
   assertEquals(validateDeviceSettings({ action: 'device_settings_set', settings: { briefingOn: false, briefingTime: '23:55', newsBriefing: true } }),
     { briefingOn: false, briefingTime: '23:55', newsBriefing: true });

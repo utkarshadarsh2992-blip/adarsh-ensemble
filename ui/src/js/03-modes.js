@@ -62,6 +62,13 @@ const Modes = (() => {
         { t: 'Review a function for bugs', p: 'Review this function for bugs and edge cases:\n' },
         { t: 'Write a Python script', p: 'Write a Python script that ' },
         { t: 'Optimise a slow SQL query', p: 'Optimise this SQL query:\n' }
+      ] },
+    { id: 'open_models', how: 'Phone-local GGUF or a user-selected Controller model · no automatic downloads', name: 'Open Models', ic: 'server', desc: 'Choose an imported local model or a ready Controller API model.',
+      placeholder: 'Ask the selected Open Model…',
+      starters: [
+        { t: 'Explain a concept', p: 'Explain this concept clearly: ' },
+        { t: 'Summarise my note', p: 'Summarise this note: ' },
+        { t: 'Draft a short plan', p: 'Draft a short plan for ' }
       ] }
   ];
 

@@ -118,7 +118,9 @@ def test_sources_and_pdf_are_wired_into_every_mode():
     assert "await sources.gather(text)" in ADAPTER
     assert 'app_context.philosophy(body) + pdf_block + src_block + extra' in ADAPTER
     assert 'if rp.get("research") != "off"' in ADAPTER
-    assert "sources.footer(src_rows)" in ADAPTER and 'quick["sources"] = src_rows' in ADAPTER
+    assert "sources.footer(src_rows)" in ADAPTER  # council paths retain their existing contract
+    assert 'quick["sources"] = src_rows' not in ADAPTER  # never overwrite Standard's actual turn sources
+    assert "standard_sources.footer(display_sources)" in ADAPTER
     assert "replies[0][\"sources\"] = src_rows" in ADAPTER
     # PDF: read on the way in, built on request on the way out
     assert "pdf_read.attachments_text(body.get(\"attachments\"))" in ADAPTER

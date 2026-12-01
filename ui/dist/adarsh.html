@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-BzCJXGU6beIOzdhX2dyRXgeyZ3kEVHyqkBvxrHd91E4='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-rBe24EKVSF6STg1/kV08z1s3GskfA1t446KixhjDKhA='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -154,7 +154,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .prose p{margin:0 0 .9em}.prose p:last-child{margin-bottom:0}
 .prose ul,.prose ol{margin:0 0 .9em;padding-left:1.35em}.prose li{margin:.3em 0}.prose li::marker{color:var(--muted)}
 .prose strong{font-weight:600}
-.prose h3,.prose h4{position:relative;display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere;cursor:pointer}
+.prose h3,.prose h4{position:relative;display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%;overflow-wrap:anywhere;cursor:pointer}
 .prose h3{margin:1.25em 0 .4em;font:500 21px/1.3 var(--reply)}
 .prose h4{margin:1.05em 0 .35em;font:500 18px/1.35 var(--reply)}
 .prose h3:first-child,.prose h4:first-child{margin-top:0}
@@ -173,7 +173,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .copy-list>ul,.copy-list>ol{padding-right:28px}
 
 /* code block: language label + copy */
-.codeblock{margin:.3em 0 1em;background:var(--code);border:1px solid var(--line);border-radius:var(--r-m);overflow:hidden;font-family:var(--sans)}
+.codeblock{margin:.3em 0 1em;max-width:100%;background:var(--code);border:1px solid var(--line);border-radius:var(--r-m);overflow:hidden;font-family:var(--sans)}
 .cb-head{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 4px 14px;border-bottom:1px solid var(--line);color:var(--muted)}
 .cb-lang{font:500 11.5px var(--mono);letter-spacing:.04em;text-transform:lowercase}
 .cb-copy{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;font:500 12px var(--sans);color:var(--muted)}
@@ -182,7 +182,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .prose .codeblock code{background:none;padding:0;font:400 13px/1.6 var(--mono);color:var(--fg)}
 
 /* tables */
-.mdtable{margin:.3em 0 1em;border:1px solid var(--line);border-radius:var(--r-m);overflow-x:auto;font-family:var(--sans);background:var(--paper);-webkit-overflow-scrolling:touch}
+.mdtable{margin:.3em 0 1em;max-width:100%;border:1px solid var(--line);border-radius:var(--r-m);overflow-x:auto;font-family:var(--sans);background:var(--paper);-webkit-overflow-scrolling:touch}
 table.md{border-collapse:collapse;width:100%;font-size:14px;line-height:1.45}
 table.md th{background:var(--card);font-weight:600;font-size:12.5px;text-align:left;white-space:nowrap}
 table.md th,table.md td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
@@ -199,8 +199,8 @@ table.md td:first-child{font-weight:500}
 
 /* maths (01-math.js) */
 :is(.math,.mathblock){font-family:var(--reply);line-height:1.2}
-.math{font-size:1.04em;white-space:nowrap}
-.mathblock{display:block;text-align:center;margin:.45em 0 1em;font-size:1.2em;overflow-x:auto;padding:6px 2px;line-height:1.55}
+.math{font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
+.mathblock{display:block;max-width:100%;text-align:center;margin:.45em 0 1em;font-size:1.2em;overflow-x:auto;padding:6px 2px;line-height:1.55}
 :is(.math,.mathblock) i{font-style:italic}
 :is(.math,.mathblock) .rm{font-style:normal}
 :is(.math,.mathblock) .fn{margin-right:.14em}
@@ -214,7 +214,7 @@ table.md td:first-child{font-weight:500}
 :is(.math,.mathblock) .frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 .15em;font-size:.95em;line-height:1.25}
 :is(.math,.mathblock) .frac .n{padding:0 .25em .06em;border-bottom:1px solid currentColor}
 :is(.math,.mathblock) .frac .d{padding:.06em .25em 0}
-:is(.math,.mathblock) .sqrt{white-space:nowrap}
+:is(.math,.mathblock) .sqrt{white-space:normal;overflow-wrap:anywhere}
 :is(.math,.mathblock) .sqrt .rad{display:inline-block;border-top:1px solid currentColor;padding:0 .12em;line-height:1.1;margin-left:-.04em}
 :is(.math,.mathblock) .sqrt .ri{font-size:.55em;margin-right:-.2em;vertical-align:.7em}
 :is(.math,.mathblock) .ov{border-top:1px solid currentColor}
@@ -824,6 +824,33 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 /* Thinking indicator: three nodes in a tilted 3D triangle, rotating, with edges that light up in turn (connecting) */
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
+/* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
+.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans)}
+.open-model-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.open-model-head b{font:600 13px/1.2 var(--mono);letter-spacing:.04em;color:var(--sel);text-transform:uppercase}
+.open-model-head small,.open-model-note,.open-model-device{color:var(--muted);font-size:12.5px;line-height:1.4;margin:0}
+.open-model-active{font:500 10px/1 var(--mono);color:var(--sel);white-space:nowrap;padding-top:3px}
+.open-model-backend{margin-bottom:10px}
+.open-model-body{display:flex;flex-direction:column;gap:9px}
+.open-model-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.open-model-buttons .btn{height:36px;padding:0 13px;font-size:13px}
+.open-model-error{margin:0;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--bad) 10%,transparent);color:var(--bad);font-size:12.5px;line-height:1.4}
+.open-model-list{display:flex;flex-direction:column;gap:6px}
+.open-model-row{display:flex;align-items:stretch;gap:6px;min-width:0}
+.open-model-pick{display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.open-model-pick.selected{border-color:var(--sel);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sel) 30%,transparent)}
+.open-model-pick:disabled{opacity:.48}
+.open-model-radio{width:12px;height:12px;border:1.5px solid var(--muted);border-radius:50%;flex:none}
+.open-model-pick.selected .open-model-radio{border:4px solid var(--sel)}
+.open-model-copy{display:flex;flex-direction:column;gap:2px;min-width:0;overflow:hidden}
+.open-model-copy b{font:500 13px/1.25 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-model-copy small{font:400 11px/1.3 var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-model-actions{display:flex;align-items:center;gap:4px;flex:none}
+.open-model-actions .btn{height:auto;min-height:32px;padding:0 8px;font-size:11px}
+.open-delta{padding:9px 0;color:var(--fg);font-family:var(--reply);font-size:17px;line-height:1.68}
+.open-delta-label{display:block;margin-bottom:5px;color:var(--accent);font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.open-delta .prose{font:inherit;color:inherit}
 
 /* ProductivityViews only: every selector is prefixed with pv- to keep this sheet isolated. */
 .pv-intro{display:flex;flex-direction:column;gap:3px;padding:4px 2px 0}.pv-intro b{font:500 22px/1.2 var(--serif)}.pv-intro span{color:var(--muted);font-size:14px}.pv-section{display:flex;flex-direction:column;gap:12px}.pv-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 2px 0}.pv-section-head b{font:500 18px var(--serif)}.pv-section-head small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.pv-form{display:flex;flex-direction:column;gap:11px}.pv-form-card{background:var(--card);border-radius:var(--r-l);padding:16px}.pv-field{display:flex;flex-direction:column;gap:5px;min-width:0}.pv-label{font:500 10.5px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.pv-hint{color:var(--muted);font-size:12px;line-height:1.35}.pv-input,.pv-textarea{width:100%;border:1px solid var(--line);outline:0;background:var(--paper);border-radius:12px;padding:11px 13px;min-height:44px}.pv-input:focus,.pv-textarea:focus{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 18%,transparent)}.pv-textarea{min-height:88px;resize:vertical;line-height:1.45}.pv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px}.pv-actions .btn{flex:1;min-width:132px}.pv-platform-note{margin:0;padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--fg2);font-size:13px;line-height:1.45}.pv-search-row{display:flex;gap:8px;align-items:center;margin-top:2px}.pv-search{flex:1;background:var(--card);border:0;min-height:46px}.pv-list-wrap{display:flex;flex-direction:column;gap:8px}.pv-record{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:11px 10px 11px 14px;min-width:0}.pv-record.is-complete{opacity:.72}.pv-record-main{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.pv-record-title{display:flex;align-items:center;gap:8px;min-width:0}.pv-record-title svg{color:var(--accent)}.pv-record-title b{font-weight:500;overflow-wrap:anywhere}.pv-record-main small{color:var(--muted);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}.pv-record-meta{display:flex;align-items:center;gap:8px;flex:none}.pv-record-actions{display:flex;align-items:center;gap:1px;flex:none}.pv-icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}.pv-icon-btn:active{background:var(--card2);color:var(--fg)}.pv-icon-btn.is-danger:active{color:var(--bad)}.pv-check{width:28px;height:28px;border:2px solid var(--muted);border-radius:50%;display:grid;place-items:center;color:#fff;flex:none}.pv-check[aria-checked="true"]{background:var(--good);border-color:var(--good)}.pv-check svg{width:15px;height:15px;stroke-width:3}.pv-status{font:500 10.5px/1.1 var(--mono);letter-spacing:.02em;color:var(--muted);white-space:nowrap}.pv-status.is-fired{color:var(--warn)}.pv-status.is-done{color:var(--good)}.pv-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:var(--muted);padding:34px 18px;background:var(--card);border-radius:20px}.pv-empty svg{color:var(--accent);margin-bottom:3px}.pv-empty b{font-weight:500;color:var(--fg)}.pv-empty span{font-size:13.5px;line-height:1.4;max-width:34ch}.pv-empty small{font-size:12px;line-height:1.4;max-width:35ch}.pv-timers{border-top:1px solid var(--line);padding-top:16px}.pv-note{background:var(--card);border-radius:18px;padding:15px 16px 10px}.pv-note p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.pv-note-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:var(--muted)}.pv-note-foot small{font-size:11.5px}.pv-chip{font:500 10.5px var(--mono);color:var(--muted);background:var(--card2);padding:4px 7px;border-radius:999px;white-space:nowrap}.pv-project{background:var(--card);border-radius:20px;padding:16px}.pv-project-head{display:flex;align-items:flex-start;gap:10px}.pv-project-title{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0}.pv-project-title b{font:500 19px/1.25 var(--serif);overflow-wrap:anywhere}.pv-project-goal{margin:12px 0 0;line-height:1.45;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}.pv-progress-line{display:flex;align-items:center;gap:9px;margin-top:13px}.pv-progress-bar{height:6px;flex:1;background:var(--card2);border-radius:6px;overflow:hidden}.pv-progress-bar i{display:block;height:100%;background:var(--accent);border-radius:inherit}.pv-progress-line>span{font:500 11px var(--mono);color:var(--muted);width:35px;text-align:right}.pv-project-stats{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:12.5px}.pv-project-stats b{color:var(--fg);font-weight:500}.pv-outcome{display:flex;flex-direction:column;gap:3px;margin-top:13px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--good) 9%,transparent);font-size:13px;line-height:1.4}.pv-outcome b{font:500 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--good)}.pv-outcome span{white-space:pre-wrap;overflow-wrap:anywhere}.pv-entry-details{margin-top:13px;border-top:1px solid var(--line)}.pv-entry-details>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 4px;color:var(--fg2);font-size:13.5px}.pv-entry-details>summary span{font:500 11px var(--mono);color:var(--muted)}.pv-entries{display:flex;flex-direction:column;gap:7px;margin-top:7px}.pv-entry{padding:10px 11px;background:var(--card2);border-radius:12px}.pv-entry-head{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font:500 11px var(--mono)}.pv-entry-head span{white-space:nowrap}.pv-entry p{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}.pv-entry small{display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}.pv-muted{color:var(--muted);font-size:13px;line-height:1.4}.pv-log-btn{width:100%;margin-top:13px}.pv-log-btn svg{width:17px;height:17px}@media (max-width:360px){.pv-record-meta{gap:3px}.pv-status{display:none}.pv-form-card{padding:14px}.pv-project{padding:14px}}
@@ -1547,6 +1574,24 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
     pending[id] = { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } };
     try { N[method](id, ...args); } catch (e) { clearTimeout(t); delete pending[id]; rej(new Error('Controller bridge unavailable')); }
   });
+  /* Open Models management is not a Controller request: picking/importing a large GGUF can
+     legitimately take minutes. Keep this timeout and cancellation policy separate so the
+     Controller bridge retains its short request behavior. */
+  const openModelsJob = (value) => new Promise((res, rej) => {
+    const id = 'm' + (++seq) + '_' + Date.now();
+    const op = value && value.op;
+    const timeout = ['import', 'download_qwen3_06b'].includes(op) ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
+    const timeoutError = () => {
+      if (!pending[id]) return;
+      delete pending[id];
+      try { if (typeof N.cancel === 'function') N.cancel(id); } catch (e) {}
+      rej(new Error('Open Models operation timed out.'));
+    };
+    const t = setTimeout(timeoutError, timeout);
+    pending[id] = { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } };
+    try { N.openModels(id, JSON.stringify(value)); }
+    catch (e) { clearTimeout(t); delete pending[id]; rej(new Error('Open Models bridge unavailable')); }
+  });
   window.ADARSH_BACKEND = {
     native: true,
     /* {type:'audio', file} | {type:'error', error} */
@@ -1563,6 +1608,15 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
       try { payload = JSON.stringify(change); } catch (e) { return Promise.reject(new Error('Invalid Controller change.')); }
       if (typeof payload !== 'string') return Promise.reject(new Error('Invalid Controller change.'));
       return nativeJob('controllerAssistantUpdate', payload);
+    },
+    /* Open Models management is a native-only file/model lifecycle operation. API catalog reads stay quiet. */
+    openModels(op) {
+      const value = op && typeof op === 'object' ? op : {};
+      if (value.backend === 'offline') {
+        if (typeof N.openModels !== 'function') return Promise.reject(new Error('Offline Open Models is unavailable on this Android app version.'));
+        return openModelsJob(value);
+      }
+      return quiet({ open_models: value }, 30000);
     },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
@@ -1873,7 +1927,7 @@ function sourceLine(raw) {
 }
 
 function isSourcesHeading(line) {
-  return /^(?:#{1,4}\s*)?(?:\*{2}\s*)?sources(?:\s*:\s*|\s*\*{2}\s*:?\s*)$/i.test(String(line || '').trim());
+  return /^(?:#{1,4}\s*)?(?:\*{2}\s*)?sources(?: consulted)?(?:\s*:\s*|\s*\*{2}\s*:?\s*)$/i.test(String(line || '').trim());
 }
 
 function isSourceLine(line) {
@@ -3195,6 +3249,13 @@ const Modes = (() => {
         { t: 'Review a function for bugs', p: 'Review this function for bugs and edge cases:\n' },
         { t: 'Write a Python script', p: 'Write a Python script that ' },
         { t: 'Optimise a slow SQL query', p: 'Optimise this SQL query:\n' }
+      ] },
+    { id: 'open_models', how: 'Phone-local GGUF or a user-selected Controller model · no automatic downloads', name: 'Open Models', ic: 'server', desc: 'Choose an imported local model or a ready Controller API model.',
+      placeholder: 'Ask the selected Open Model…',
+      starters: [
+        { t: 'Explain a concept', p: 'Explain this concept clearly: ' },
+        { t: 'Summarise my note', p: 'Summarise this note: ' },
+        { t: 'Draft a short plan', p: 'Draft a short plan for ' }
       ] }
   ];
 
@@ -3258,12 +3319,200 @@ const Modes = (() => {
 })();
 
 'use strict';
+/* 03-open-models.js : Open Models controls and the per-turn model snapshot.
+   This module only manages the catalog and configuration. It never starts inference by itself. */
+const OpenModels = (() => {
+  const DEFAULT = { backend: 'offline', context: 2048, max_tokens: 512, temperature: 0.7 };
+  let host = null;
+  let models = [];
+  let device = {};
+  let loaded = '';
+  let busy = false;
+  let importing = false;
+  let error = '';
+  let listed = false;
+  let refreshToken = 0;
+
+  const setting = (key, fallback) => {
+    const v = S && S.settings ? S.settings[key] : undefined;
+    return v === undefined || v === null ? fallback : v;
+  };
+  const backend = () => setting('openModelsBackend', DEFAULT.backend) === 'api' ? 'api' : 'offline';
+  const modelKey = b => b === 'api' ? 'openModelsApiModel' : 'openModelsOfflineModel';
+  const selected = b => String(setting(modelKey(b), '') || '').trim();
+  const clamp = (v, lo, hi, fallback) => {
+    const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
+  };
+  const fmtBytes = n => {
+    n = Number(n) || 0;
+    if (n < 1024 * 1024) return Math.round(n / 1024) + ' KB';
+    if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1).replace(/\.0$/, '') + ' MB';
+    return (n / 1024 / 1024 / 1024).toFixed(1).replace(/\.0$/, '') + ' GB';
+  };
+  const native = () => !!(window.AdarshNative && typeof window.AdarshNative.openModels === 'function');
+  const isMode = () => typeof Modes !== 'undefined' && Modes.current().id === 'open_models';
+  const isOffline = snap => (snap ? snap.backend : backend()) === 'offline';
+
+  function snapshot() {
+    const b = backend();
+    return {
+      backend: b,
+      model: selected(b),
+      context: Math.round(clamp(setting('openModelsContext', DEFAULT.context), 512, 4096, DEFAULT.context)),
+      max_tokens: Math.round(clamp(setting('openModelsMaxTokens', DEFAULT.max_tokens), 64, 2048, DEFAULT.max_tokens)),
+      temperature: Math.round(clamp(setting('openModelsTemperature', DEFAULT.temperature), 0, 2, DEFAULT.temperature) * 100) / 100
+    };
+  }
+  function setBackend(b) {
+    const next = b === 'api' ? 'api' : 'offline';
+    if (S.settings.openModelsBackend === next) return;
+    /* A catalog response for the previous backend must never repaint the new one. */
+    refreshToken++;
+    models = []; listed = false; error = ''; busy = false; importing = false;
+    S.settings.openModelsBackend = next; save(); render();
+    Bus.emit('open-models:changed', snapshot());
+  }
+  function setModel(id) {
+    const b = backend();
+    S.settings[modelKey(b)] = String(id || '').slice(0, 240);
+    save(); render(); Bus.emit('open-models:changed', snapshot());
+  }
+  function normalize(result, b) {
+    const r = result && typeof result === 'object' ? result : { ok: false, error: 'Open Models returned no result.' };
+    if (Array.isArray(r.models)) models = r.models.filter(x => x && typeof x.id === 'string').map(x => ({ ...x, id: String(x.id) }));
+    if (b === 'offline') {
+      loaded = typeof r.loaded === 'string' ? r.loaded : loaded;
+      device = r.device && typeof r.device === 'object' ? r.device : device;
+      busy = !!r.busy; importing = !!r.importing;
+    }
+    if (r.ok === false) error = String(r.error || 'Open Models operation failed.').slice(0, 240);
+    else if (r.error) error = String(r.error).slice(0, 240);
+    else error = '';
+    listed = true; render();
+    return r;
+  }
+  async function refresh() {
+    const b = backend(), token = ++refreshToken;
+    error = ''; render();
+    try {
+      const r = await Backend.openModels({ op: 'models', backend: b });
+      if (token !== refreshToken || b !== backend()) return r;
+      return normalize(r, b);
+    } catch (e) {
+      if (token !== refreshToken) return { ok: false, error: 'stale' };
+      error = e && e.message ? e.message : 'Open Models catalog unavailable.'; listed = true; render();
+      return { ok: false, error };
+    }
+  }
+  async function manage(op) {
+    const b = backend(); error = '';
+    if (b === 'offline') { busy = true; importing = op.op === 'import' || op.op === 'download_qwen3_06b'; }
+    render();
+    try {
+      const r = await Backend.openModels({ ...op, backend: b });
+      if (b !== backend()) return r;
+      normalize(r, b);
+      if (r.ok && typeof r.downloaded_model === 'string' && models.some(m => m.id === r.downloaded_model)) setModel(r.downloaded_model);
+      return r;
+    } catch (e) {
+      const message = e && e.message ? e.message : 'Open Models operation failed.';
+      /* A timed-out picker/load/delete is no longer allowed to leave stale busy UI behind.
+         Reconcile once from native state; this is intentionally not a polling loop. */
+      if (b === 'offline') { busy = false; importing = false; }
+      error = String(message).slice(0, 240); listed = true; render();
+      try {
+        const state = await Backend.openModels({ op: 'status', backend: b });
+        if (b === backend()) {
+          const prior = error;
+          normalize(state, b);
+          error = prior;
+          render();
+        }
+      } catch (reconcileError) { /* retain the original bounded operation error */ }
+      return { ok: false, error };
+    }
+  }
+  function downloadQwen() {
+    if (backend() !== 'offline' || !native() || busy || importing) return;
+    confirmSheet({ title: 'Download Qwen3 0.6B?', text: 'Official Qwen Q8_0 weights: 639 MB. Downloads once from Hugging Face into this phone. SHA-256 verified; chat then runs offline. Keep the app open during download.', label: 'Download', onYes: () => manage({ op: 'download_qwen3_06b' }) });
+  }
+  function importModel() { if (backend() !== 'offline') return; manage({ op: 'import' }); }
+  function loadModel(id) { if (backend() === 'offline') manage({ op: 'load', model: String(id || ''), context: snapshot().context }); }
+  function unloadModel() { if (backend() === 'offline') manage({ op: 'unload' }); }
+  function deleteModel(id) {
+    if (backend() !== 'offline') return;
+    confirmSheet({ title: 'Delete imported model?', text: 'This removes the app-private GGUF copy. It cannot be undone.', label: 'Delete', danger: true, onYes: () => manage({ op: 'delete', model: String(id || '') }) });
+  }
+  function valid(snap = snapshot()) {
+    if (!snap.model) return { ok: false, error: 'Choose an Open Model first.' };
+    if (snap.backend === 'offline') {
+      if (!native()) return { ok: false, error: 'Offline Open Models run only in the Android app.' };
+      const m = models.find(x => x.id === snap.model);
+      if (listed && !m) return { ok: false, error: 'That imported model is missing. Refresh and choose another.' };
+      if (m && m.architecture && m.ready === false) return { ok: false, error: 'That GGUF model is not ready on this device.' };
+    } else {
+      const m = models.find(x => x.id === snap.model);
+      if (listed && (!m || m.ready !== true)) return { ok: false, error: 'That Controller model is not ready. Choose a ready model.' };
+    }
+    return { ok: true };
+  }
+  function note(text) { return h('p', { class: 'open-model-note' }, text); }
+  function modelRow(m, b) {
+    const id = String(m.id), on = id === selected(b), ready = b === 'offline' ? true : m.ready === true;
+    const label = m.name || (m.model ? m.model : id);
+    const sub = b === 'offline' ? [m.bytes ? fmtBytes(m.bytes) : '', loaded === id ? 'loaded' : ''].filter(Boolean).join(' · ') : [m.provider || 'Controller', m.ready === true ? 'ready' : 'not ready'].join(' · ');
+    const pick = h('button', { class: 'open-model-pick' + (on ? ' selected' : ''), type: 'button', 'aria-pressed': String(on), disabled: !ready, on: { click: () => setModel(id) } }, h('span', { class: 'open-model-radio' }), h('span', { class: 'open-model-copy' }, h('b', {}, label), h('small', {}, sub || 'Model ' + id)));
+    if (b === 'offline') {
+      const actions = h('span', { class: 'open-model-actions' });
+      if (loaded === id) actions.append(h('button', { class: 'btn ghost', type: 'button', on: { click: e => { e.stopPropagation(); unloadModel(); } } }, 'Unload'));
+      else actions.append(h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: e => { e.stopPropagation(); loadModel(id); } } }, 'Load'));
+      actions.append(h('button', { class: 'btn ghost', type: 'button', disabled: loaded === id || busy || importing, on: { click: e => { e.stopPropagation(); deleteModel(id); } } }, 'Delete'));
+      return h('div', { class: 'open-model-row' }, pick, actions);
+    }
+    return h('div', { class: 'open-model-row' }, pick);
+  }
+  function render() {
+    if (!host) return;
+    const b = backend(), snap = snapshot();
+    host.hidden = !isMode();
+    if (host.hidden) return;
+    host.replaceChildren(
+      h('div', { class: 'open-model-head' }, h('div', {}, h('b', {}, 'Open Models'), h('small', {}, 'Explicit model selection · no automatic downloads')), h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API')),
+      h('div', { class: 'seg open-model-backend' }, ['offline', 'api'].map(k => h('button', { type: 'button', 'aria-pressed': String(b === k), on: { click: () => setBackend(k) } }, k === 'offline' ? 'Offline' : 'API / server'))),
+      b === 'offline' ? offlineView(snap) : apiView(snap)
+    );
+  }
+  function offlineView(snap) {
+    const deviceText = device.total_ram || device.free_storage ? 'RAM ' + (device.available_ram ? fmtBytes(device.available_ram) + ' free' : fmtBytes(device.total_ram || 0)) + ' · storage ' + fmtBytes(device.free_storage || 0) + ' free' : 'Device capacity appears after Refresh.';
+    return h('div', { class: 'open-model-body' },
+      h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn pri', type: 'button', disabled: !native() || busy || importing, on: { click: downloadQwen } }, 'Get Qwen3 0.6B'), h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: importModel } }, 'Import GGUF'), h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: refresh } }, 'Refresh')),
+      note(busy || importing ? 'Model operation in progress. Keep the app open.' : 'Qwen3 0.6B: download once, then Load. Other compatible single-file GGUFs can be imported. RAM limits apply; no cloud fallback.'),
+      h('p', { class: 'open-model-device' }, deviceText),
+      error ? h('p', { class: 'open-model-error', role: 'alert' }, error) : null,
+      !listed ? note('Refresh to inspect imported models.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'offline'))) : note('No imported GGUF models yet.')
+    );
+  }
+  function apiView(snap) {
+    return h('div', { class: 'open-model-body' },
+      h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn ghost', type: 'button', on: { click: refresh } }, 'Refresh Controller models')),
+      note('Controller se cloud ya laptop server model chunein. Uses only models enabled in Controller; API keys and endpoints stay there.'),
+      error ? h('p', { class: 'open-model-error', role: 'alert' }, error) : null,
+      !listed ? note('Refresh to inspect the Controller registry.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'api'))) : note('Controller returned no Open Models. Check Controller configuration.')
+    );
+  }
+  function mount(el) { host = el; render(); }
+  return { mount, render, refresh, snapshot, valid, setBackend, setModel, downloadQwen, importModel, loadModel, unloadModel, deleteModel,
+    isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
+})();
+
+'use strict';
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, titleEl, statusEl, hdrEl, modeBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null;
+  let requestSeq = 0;
   const thumbs = new Map(); // attachment id -> object URL (session only)
   const typedReplies = new WeakMap(); // transient UI state only; the complete answer remains in S.chats
   let displayedChatId = null, openedByUser = false;
@@ -3296,6 +3545,48 @@ const Chat = (() => {
     if (pdfKeep && out && typeof out === 'object') out.pdf = pdfKeep;
     return out;
   }
+  const OPEN_MODEL_META_MAX = 160;
+  const boundedMetaText = (value) => typeof value === 'string' && value.trim() ? value.trim().slice(0, OPEN_MODEL_META_MAX) : '';
+  function safeOpenModelMeta(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const out = {};
+    ['backend', 'model', 'name', 'provider', 'remote_model'].forEach(k => {
+      const v = boundedMetaText(value[k]);
+      if (v) out[k] = v;
+    });
+    if (out.backend !== 'offline' && out.backend !== 'api') return null;
+    if (Number.isFinite(Number(value.bytes)) && Number(value.bytes) >= 0) out.bytes = Math.min(1e12, Math.floor(Number(value.bytes)));
+    return Object.keys(out).length > 1 ? out : null;
+  }
+  function safeOpenCalls(value) {
+    if (!Array.isArray(value)) return null;
+    const out = value.slice(0, 40).map(call => {
+      if (!call || typeof call !== 'object' || Array.isArray(call)) return null;
+      const item = {};
+      ['stage', 'model', 'asked'].forEach(k => { const v = boundedMetaText(call[k]); if (v) item[k] = v; });
+      if (typeof call.ok === 'boolean') item.ok = call.ok;
+      if (Number.isFinite(Number(call.secs))) item.secs = Math.max(0, Math.min(86400, Number(call.secs)));
+      if (Array.isArray(call.fails)) item.fails = call.fails.slice(0, 8).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
+      return Object.keys(item).length ? item : null;
+    }).filter(Boolean);
+    return out.length ? out : null;
+  }
+  function safeOpenReply(reply, localOnly, backend) {
+    const out = { type: 'text', text: String(reply.text || speechOf(reply) || '').slice(0, 12000), localOnly: !!localOnly, openModelsBackend: backend || '' };
+    const model = safeOpenModelMeta(reply.openModel);
+    if (model) out.openModel = model;
+    if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
+    if (typeof reply.incomplete === 'boolean') out.incomplete = reply.incomplete;
+    const calls = safeOpenCalls(reply.calls); if (calls) out.calls = calls;
+    return out;
+  }
+  function throwReplyError(value) {
+    const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
+    if (!item || typeof item !== 'object' || item.ok !== false) return;
+    const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
+    const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
+    throw new Error('Open Models API error (' + code + '): ' + detail);
+  }
 
   const cur = () => S.chats.find(c => c.id === S.cur);
   function newChat() {
@@ -3324,10 +3615,12 @@ const Chat = (() => {
     ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(t => thread.addEventListener(t, stopFollowing, { passive: true }));
     ta = h('textarea', { rows: 1, placeholder: Modes.current().placeholder, 'aria-label': 'Message', on: { input: onInput, keydown: onKey, paste: onPaste } });
     atts = h('div', { class: 'atts' });
+    openModelsEl = h('div', { class: 'open-model-host', hidden: true });
+    if (typeof OpenModels !== 'undefined') OpenModels.mount(openModelsEl);
     drawAtts();
     micBtn = h('button', { class: 'circ mic', 'aria-label': 'Dictate', on: { click: dictate } }, icon('mic'));
     sendBtn = h('button', { class: 'circ send', 'aria-label': 'Send', hidden: true, on: { click: () => (busy ? stop() : submit()) } }, icon('send'));
-    voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => Voice.open() } }, icon('voice'));
+    voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => { if (Modes.current().id === 'open_models') return toast('Voice mode is unavailable for Open Models.'); Voice.open(); } } }, icon('voice'));
     const plus = h('button', { class: 'circ plus', 'aria-label': 'Add', on: { click: addSheet } }, icon('plus'));
     modeBtn = h('button', { class: 'modebtn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeBtn) } });
     drawMode();
@@ -3335,7 +3628,7 @@ const Chat = (() => {
     callsEl = h('div', { class: 'mcalls', hidden: true });
     root.append(hdrEl, thread,
       h('div', { class: 'dock pad' }, jump, callsEl,
-        h('div', { class: 'box' }, atts, ta, h('div', { class: 'row' }, plus, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn))));
+        h('div', { class: 'box' }, openModelsEl, atts, ta, h('div', { class: 'row' }, plus, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn))));
     Bus.on('ask:answer', onAsk); Bus.on('approve:decide', onApprove);
     Bus.on('memory:undo', ({ msg }) => { const r = msg.reply; S.memories = S.memories.filter(m => m.id !== r.memId); r.gone = true; save(); });
     Bus.on('task:undo', ({ msg }) => { const r = msg.reply; S.tasks = S.tasks.filter(t => t.id !== r.taskId); r.gone = true; save(); });
@@ -3351,6 +3644,8 @@ const Chat = (() => {
     modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, Modes.label(m)), icon('caret', 's'));
     modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
     modeBtn.classList.toggle('on', m.id !== 'standard');
+    if (typeof OpenModels !== 'undefined') OpenModels.render();
+    if (voiceBtn) { voiceBtn.disabled = m.id === 'open_models'; voiceBtn.hidden = m.id === 'open_models'; }
     if (ta) ta.placeholder = m.placeholder;
   }
   function onMode() { drawMode(); const c = cur(); if (!c || !c.msgs.length) renderThread(); }
@@ -3576,6 +3871,12 @@ const Chat = (() => {
     } };
     const r = m.reply;
     const thought = Council.done(r);
+    const openMeta = r.uiMode === 'open_models' && r.openModel;
+    if (openMeta) {
+      const route = openMeta.backend === 'offline' ? 'Offline' : openMeta.backend === 'api' ? 'API / server' : '';
+      const model = [openMeta.model, openMeta.remote_model && openMeta.remote_model !== openMeta.model ? '(' + openMeta.remote_model + ')' : ''].filter(Boolean).join(' ');
+      if (route && model) wrap.append(h('p', { class: 'muted open-model-actual' }, 'Open Models · ' + route + ' · ' + model));
+    }
     if (thought) wrap.append(thought);
     else if (r.type !== 'actions' && r.steps && r.steps.length) wrap.append(h('details', { class: 'steps' }, h('summary', {}, icon('chev', 'chev'), 'Worked through ' + r.steps.length + ' steps'), r.steps.map(s => h('div', { class: 'st-row' }, s))));
     if (callsOn() && r.calls && r.calls.length) {
@@ -3617,7 +3918,7 @@ const Chat = (() => {
     const txt = () => stripMd(speechOf(m.reply)) || '';
     const a = h('div', { class: 'actions' });
     a.append(h('button', { 'aria-label': 'Copy', on: { click: async () => { toast(await copyText(m.reply.text || speechOf(m.reply)) ? 'Copied' : 'Copy yahan available nahi'); } } }, icon('copy', 's')));
-    if (TTS.ok()) a.append(h('button', { 'aria-label': 'Read aloud', on: { click: () => { if (TTS.speaking()) { TTS.stop(); return; } toast('Bol raha hoon… dobara tap = stop'); TTS.speak(m.reply.type === 'text' ? m.reply.text : txt()); } } }, icon('speaker', 's')));
+    if (TTS.ok() && !(m.localOnly && m.openModelsBackend === 'offline')) a.append(h('button', { 'aria-label': 'Read aloud', on: { click: () => { if (TTS.speaking()) { TTS.stop(); return; } toast('Bol raha hoon… dobara tap = stop'); TTS.speak(m.reply.type === 'text' ? m.reply.text : txt()); } } }, icon('speaker', 's')));
     ['up', 'dn'].forEach(k => a.append(h('button', { 'aria-label': k === 'up' ? 'Good answer' : 'Bad answer', 'aria-pressed': String(m.fb === k), on: { click: (e) => { m.fb = m.fb === k ? null : k; save(); e.currentTarget.parentNode.replaceWith(actionsEl(m, isLast)); Bus.emit('feedback', { id: m.id, fb: m.fb }); if (m.reply && m.reply.master && m.fb) { if (m.fb === 'dn') Lessons.feedbackSheet(); else Lessons.good(m); } } } }, icon(k === 'up' ? 'thumbup' : 'thumbdn', 's'))));
     if (isLast && m.reply.type !== 'actions') a.append(h('button', { 'aria-label': 'Retry', title: 'Retry', on: { click: retry } }, icon('refresh', 's')));
     const used = m.reply && m.reply.uiMode && m.reply.uiMode !== 'standard' ? Modes.get(m.reply.uiMode) : null;
@@ -3756,6 +4057,7 @@ const Chat = (() => {
     const fs = [...(e.clipboardData ? e.clipboardData.files : [])]; if (fs.length) { e.preventDefault(); fs.forEach(addFile); }
   }
   function addSheet() {
+    if (Modes.current().id === 'open_models') return toast('Open Models is text-only; attachments and pasted answer sources are unavailable.');
     sheet({ title: 'Add', build(b, close) {
       const row = (ic, t, s, fn) => h('button', { class: 'opt-row', on: { click: () => { close(); fn(); } } }, icon(ic), h('span', { class: 't' }, h('b', {}, t), h('small', {}, s)));
       const rows = [];
@@ -3874,9 +4176,9 @@ const Chat = (() => {
 
   /* ---------- send pipeline ---------- */
   function stop() { if (ctl) { ctl.abort(); settleCalls(true); } }
-  function histText(c = cur()) {
+  function histText(c = cur(), options = {}) {
     const allowPersonal = Productivity.access().personalOnline && Productivity.access().localRead;
-    return (c ? c.msgs : []).filter(m => !m.localOnly && m.requestSource !== 'media' && !(m.reply && ['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(m.reply.type)) && (!m.personalContext || allowPersonal)).slice(-14).map(m => m.role === 'user' ? { role: 'user', text: m.text || (m.answer ? m.answer.map(a => a.answer).join('; ') : (m.decision || '')) } : { role: 'assistant', text: speechOf(m.reply) });
+    return (c ? c.msgs : []).filter(m => options.offline ? !!m.localOnly : !m.localOnly).filter(m => m.requestSource !== 'media' && !(m.reply && ['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(m.reply.type)) && (!m.personalContext || allowPersonal)).slice(-14).map(m => m.role === 'user' ? { role: 'user', text: m.text || (m.answer ? m.answer.map(a => a.answer).join('; ') : (m.decision || '')) } : { role: 'assistant', text: speechOf(m.reply) });
   }
   async function submit(textOverride, meta) {
     const text = (textOverride != null ? textOverride : ta.value).trim(); const files = textOverride != null ? [] : pending;
@@ -3886,36 +4188,70 @@ const Chat = (() => {
     const night = !!(meta && meta.briefing), open0 = cur();
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const source = night ? 'auto' : srcMode(), modeId = (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null;
+    if (modeId === 'open_models') {
+      if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
+      if (source !== 'auto' || validAnswers().length) { toast('Open Models cannot mix manual or pasted answer sources; choose Auto.'); return; }
+      const check = OpenModels.valid(openSnapshot);
+      if (!check.ok) { toast(check.error); return; }
+    }
     const answers = source !== 'auto' ? validAnswers() : [];
     if (source !== 'auto' && !answers.length) { toast('Manual/Hybrid source selected hai. Answer paste karo; source Auto nahi kiya.'); sourceSheet(); return; }
     const c = cur() || newChat();  // continue the open chat: every message used to start a new one, so follow-ups never saw earlier context
     const um = { id: uid('m'), role: 'user', text, ts: Date.now(), requestSource: source, atts: files.map(a => ({ id: a.id, name: a.name, kind: a.kind })) };
     if (night) um.briefing = true;
-    requestMeta.set(um, { source, answers });
+    if (openSnapshot && openSnapshot.backend === 'offline') um.localOnly = true;
+    requestMeta.set(um, { source, answers, openModels: openSnapshot });
     busy = true; // a second submission cannot race asynchronous FileReader work
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
     if (textOverride == null) { ta.value = ''; pending = []; }
     drawAtts(); onInput();
     const attachments = await Promise.all(files.map(readAtt));
-    await runBackend(c, { text, attachments, meta, source, answers, modeId });
+    await runBackend(c, { text, attachments, meta, source, answers, modeId, openModels: openSnapshot });
   }
   function pushUser(c, um) {
     if (!c.msgs.length && um.text) c.title = um.text.slice(0, 42);
     c.msgs.push(um); c.ts = Date.now(); save(); Bus.emit('chats:changed'); renderThread();
   }
-  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id }) {
-    busy = true; ctl = new AbortController(); const t0 = Date.now();
+  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null }) {
+    if (modeId === 'open_models') {
+      openModels = openModels || (typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null);
+      const check = typeof OpenModels !== 'undefined' ? OpenModels.valid(openModels) : { ok: false, error: 'Open Models is unavailable.' };
+      if (!check.ok) { toast(check.error); return; }
+    }
+    busy = true; ctl = new AbortController(); const jobCtl = ctl, signal = ctl.signal, requestId = ++requestSeq, t0 = Date.now();
+    const localOpen = modeId === 'open_models' && openModels && openModels.backend === 'offline';
     const lv = Council.live(); const steps = lv.steps; thinkEl = lv.el;
+    let openDeltaText = '', openDeltaEl = null;
+    if (localOpen) {
+      openDeltaEl = h('div', { class: 'open-delta', 'aria-live': 'polite' }, h('span', { class: 'open-delta-label' }, 'Local response'));
+      thinkEl = openDeltaEl;
+    }
     callRows = []; drawCalls();
     const liveParts = [];  // Part k/N messages shown while the council still writes the next part
     sendBtn.replaceChildren(icon('stop')); sendBtn.setAttribute('aria-label', 'Stop'); onInput(); renderThread();
     Bus.emit('busy', true);
     try {
       const perms = Productivity.access();
-      const personal = Productivity.modelContext(text, c.id);
-      const res = await Backend.send({ chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } },
-        { signal: ctl.signal, onProgress: (s) => {
+      const personal = localOpen ? null : Productivity.modelContext(text, c.id);
+      const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
+        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: openModels, meta: null, source: 'auto', answers: [] }
+        : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
+      const res = await Backend.send(request,
+        { signal, onProgress: (s) => {
+          /* Native Open Models deltas are cumulative and must be consumed before generic call events. */
+          if (localOpen && typeof s === 'string' && s.startsWith('\u0001open_delta ')) {
+            if (requestId !== requestSeq || signal.aborted) return;
+            try {
+              const ev = JSON.parse(s.slice('\u0001open_delta '.length));
+              if (typeof ev.text === 'string') {
+                openDeltaText = ev.text;
+                if (openDeltaEl && openDeltaEl.isConnected) openDeltaEl.replaceChildren(h('span', { class: 'open-delta-label' }, 'Local response'), md(openDeltaText));
+              }
+            } catch (e) { /* ignore malformed progress */ }
+            return;
+          }
           if (typeof s === 'string' && s.startsWith('\u0001part ')) {  // finished Part k/N (see config.emit_part)
             try {
               const ev = JSON.parse(s.slice(s.indexOf('{')));
@@ -3932,7 +4268,10 @@ const Chat = (() => {
           lv.push(s);
         } });
       if (!Backend.isDemo() && Backend.markUp) Backend.markUp();
-      const arr = (Array.isArray(res) ? res : [res]).filter(Boolean).map(normReply);
+      const rawArr = (Array.isArray(res) ? res : [res]).filter(Boolean);
+      throwReplyError(rawArr);
+      let arr = rawArr.map(normReply);
+      if (modeId === 'open_models') arr = arr.map(r => safeOpenReply(r, localOpen, openModels && openModels.backend));
       // the final list carries every part again (checked, with steps / sources / notes): it replaces the live copies
       for (const m of liveParts) { const i = c.msgs.indexOf(m); if (i >= 0) c.msgs.splice(i, 1); }
       if (arr[0] && Array.isArray(arr[0].calls) && arr[0].calls.length) {  // final list from the engine (also for the HTTP backend, which sends no live events)
@@ -3941,6 +4280,7 @@ const Chat = (() => {
       }
       for (const [i, r] of arr.entries()) {
         r.uiMode = modeId;
+        if (localOpen) { r.localOnly = true; r.openModelsBackend = 'offline'; }
         if (i === 0) { holdPdf(r); r.took = Math.round((Date.now() - t0) / 1000); r.thinkLines = steps.slice(); if (steps.length && r.type !== 'actions') r.steps = [...new Set([...steps, ...(Array.isArray(r.steps) ? r.steps : [])])]; }
         if (r.origin === 'local-rule' || ['blocked', 'clarification'].includes(r.type)) { const last = [...c.msgs].reverse().find(m => m.role === 'user' && m.text === text); if (last) last.localOnly = true; }
         if (personal) r.personalContext = true;
@@ -3950,10 +4290,13 @@ const Chat = (() => {
         deliver(c, r);
       }
     } catch (e) {
-      if (ctl.signal.aborted) toast('Rok diya: engine ko bhi stop bhej diya');
+      if (signal.aborted) {
+        if (localOpen && openDeltaText.trim()) deliver(c, { type: 'text', text: openDeltaText + '\n\n_(Incomplete — stopped.)_', localOnly: true, openModelsBackend: 'offline' });
+        toast('Rok diya: engine ko bhi stop bhej diya');
+      }
       else { console.error(e); deliver(c, { type: 'text', text: '⚠️ ' + (e && e.message ? e.message : 'Backend se baat nahi ho payi.') }); }
     } finally {
-      settleCalls(!!(ctl && ctl.signal.aborted));
+      settleCalls(!!signal.aborted);
       busy = false; ctl = null; thinkEl = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
       Bus.emit('busy', false);
     }
@@ -3980,7 +4323,7 @@ const Chat = (() => {
     if (r.learn) Learn.absorb(r);   // a word counts as learned as soon as it was explained
     if (r.briefing) Briefing.absorb(c, r);   // night briefing history (S.briefings)
     if (r.quota) Usage.absorb(c, r);   // Groq quota running low: one toast a day
-    const m = { id: uid('m'), role: 'ai', ts: Date.now(), reply: r, personalContext: !!r.personalContext };
+    const m = { id: uid('m'), role: 'ai', ts: Date.now(), reply: r, personalContext: !!r.personalContext, localOnly: !!r.localOnly, openModelsBackend: r.openModelsBackend || '' };
     if (typeof App !== 'undefined' && App.view === 'chat' && S.cur === c.id && r.type === 'text' && typeof r.text === 'string' && r.text) {
       typedReplies.set(m, { full: r.text, visible: '', rev: null, follow: false });
     }
@@ -8565,17 +8908,38 @@ const backendHeaders = (url) => {
   if (S.conn.token && backendTokenAllowed(url)) headers.Authorization = 'Bearer ' + S.conn.token;
   return headers;
 };
+const throwApiError = (value) => {
+  const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
+  if (!item || typeof item !== 'object' || item.ok !== false) return;
+  const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
+  const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
+  throw new Error('Open Models API error (' + code + '): ' + detail);
+};
 
 const HttpBackend = {
   async send(req, o) {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify({ chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', philosophy: req.philosophy || undefined }) });
+    const payload = { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, philosophy: req.philosophy || undefined };
+    if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
+    const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
-    const j = await r.json(); return Array.isArray(j) ? j : j.replies || j.reply || j;
+    const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
+    throwApiError(result);
+    return result;
+  },
+  async openModels(op) {
+    const value = op && typeof op === 'object' ? op : {};
+    if (value.backend !== 'api') return { ok: false, error: 'Offline Open Models run only in the Android app.' };
+    const url = connUrl(); if (!url) throw new Error('Controller API is not configured.');
+    const r = await fetch(url, { method: 'POST', headers: backendHeaders(url), body: JSON.stringify({ open_models: value }) });
+    if (!r.ok) throw new Error('Controller model catalog error: HTTP ' + r.status);
+    const j = await r.json(); const result = Array.isArray(j) ? j[0] : (j.replies ? j.replies[0] : j);
+    throwApiError(result);
+    return result;
   },
   async lessons(op) {
     try {
@@ -8617,7 +8981,22 @@ const Backend = (() => {
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
     tts(req, ms) { const b = impl(); return b && b.tts ? b.tts(req, ms) : Promise.resolve(null); },
-    send(req, o) { req.abilities = enabledAbilities(); req.lang = S.settings.lang; if (S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000); return impl().send(req, o); },
+    send(req, o) {
+      const open = req && req.mode === 'open_models' && req.open_models;
+      if (open && open.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      req.abilities = enabledAbilities(); req.lang = S.settings.lang;
+      if (!open && S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000);
+      if (open) { delete req.app_context; delete req.philosophy; delete req.truth; delete req.learn; delete req.briefing; }
+      return impl().send(req, o);
+    },
+    openModels(op, o) {
+      const value = op && typeof op === 'object' ? op : {};
+      if (value.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      const b = custom();
+      if (b && b.openModels) return b.openModels(value, o);
+      if (value.backend === 'api') return HttpBackend.openModels(value, o);
+      return Promise.reject(new Error('Offline Open Models bridge unavailable.'));
+    },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();
       const b = custom();

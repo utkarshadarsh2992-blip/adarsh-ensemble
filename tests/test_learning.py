@@ -96,7 +96,8 @@ def test_known_words_from_request_are_bounded_and_deduplicated():
 def test_standard_29_is_short_one_concept_with_deeper_button(std):
     out = run(chat_adapter.handle({"text": "Inertia kya hai?", "mode": "standard", "reply": {"std": "2.9"}}))
     system = std[0][0][0]["content"]
-    assert "STANDARD 2.9" in system and "ONE concept" in system and "HOW SIR LEARNS" in system
+    assert "STANDARD 2.9" in system and "ONE core concept" in system and "HOW SIR LEARNS" in system
+    assert "answer every explicitly requested part" in system and "Never skip requested results" in system
     assert "expand only when asked" in system and "fictional home-support detail" not in system
     assert learning.CHECK_OPEN in system and "Ask 1 question" in system
     rep = out[0]

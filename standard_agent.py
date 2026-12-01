@@ -20,6 +20,7 @@ import re
 import time
 import uuid
 from dataclasses import replace
+from datetime import datetime, timezone
 
 import httpx
 
@@ -28,10 +29,12 @@ import health
 import research
 import sources as source_research
 from llm import _est_tokens, _json, _rate_info, _sem
+from standard_sources import TurnSources
 
 MODEL_LABEL = "gpt-oss-120b"
 MAX_TOOL_ROUNDS = 3
 MAX_RESPONSE_PARTS = 4
+PARTIAL_NOTE = "*Sir, jawab adhura hai: agla hissa current token/time budget mein fit nahi hua. Continue karke baaki hissa le sakte hain.*"
 WIKI_RESULTS = 3
 WIKI_CHARS = 1200
 EVIDENCE_CHARS = 900   # per source: snippet kept for the fact-check (truth.py)
@@ -76,6 +79,64 @@ RESEARCH_HINT_NO_WEB = (
 
 def research_hint(web: bool = True) -> str:
     return RESEARCH_HINT if web else RESEARCH_HINT_NO_WEB
+
+
+_LIVE_QUESTION = re.compile(
+    r"<\s*(?:news|pattern)\b|\b(?:latest|newest|today|yesterday|recently|breaking news|"
+    r"up.to.date|price|prices|pricing|weather|live score)\b|"
+    r"\bcurrent\s+(?:ai\s+|llm\s+)?(?:version|release|news|price|status|president|model|rate)\b|"
+    r"ताज़ा|ताजा|वर्तमान|मौसम", re.I
+)
+_NOW_WORD = re.compile(r"\b(?:aaj|abhi|filhal|now|currently)\b|आज|अभी", re.I)
+_NOW_TOPIC = re.compile(r"\b(?:models?|news|khabar|prices?|weather|mausam|status|updates?|scores?|"
+                        r"launch|stocks?|shares?|kaun|kahan|kahaan|president|rates?)\b|"
+                        r"मॉडल|खबर|दाम|कीमत|समाचार|कहाँ|स्थिति|स्कोर", re.I)
+
+
+def needs_live_research(question: str) -> bool:
+    question = str(question or "")
+    return bool(_LIVE_QUESTION.search(question) or (_NOW_WORD.search(question) and _NOW_TOPIC.search(question)))
+
+
+def _freshness_note(question: str, tools: bool, web: bool) -> str:
+    today = datetime.now(timezone.utc).date().isoformat()
+    note = (f"Current calendar date (UTC): {today}. The clock is not evidence that facts are up to date. "
+            "Do not invent a training cutoff or put 'data updated to 2024' (or any year) above the answer. "
+            "Training memory and sources retrieved in this turn are different. Check publication dates and direct "
+            "support before presenting a current claim; do not call a result verified merely because it was fetched. ")
+    if tools and needs_live_research(question):
+        note += ("This question needs live information. Search before answering, in BOTH short and deep styles; "
+                 "do not substitute an old remembered answer or a cutoff disclaimer for doing the search. "
+                 if tools and web else
+                 "Live research is unavailable for this turn. Say you cannot verify the current answer; do not guess. ")
+    return note
+
+
+def _public_question(messages: list[dict]) -> str:
+    # Older direct callers may not supply an explicit public question. Never search their appended context.
+    text = next((str(m.get("content") or "") for m in reversed(messages) if m.get("role") == "user"), "")
+    return re.split(r"\n\n(?:\[|<ADARSH_DATA_)", text, maxsplit=1)[0].strip()[:2000]
+
+
+def _live_unavailable(tools: bool, web: bool) -> str:
+    reason = "Is turn mein relevant live source nahi mila" if tools and web else "Is turn mein live web research off hai"
+    return (f"Sir, {reason}, isliye latest jaankari verify nahi kar paaya. "
+            "Purane training data ko current update bata kar jawab nahi dunga. Dobara search karein ya official source ka link bhejein.")
+
+
+def _continuation_messages(original: list[dict], pool: TurnSources, tail: str) -> list[dict]:
+    """Do not replay all full answer parts into the next TPM-limited request."""
+    msgs = [dict(m) for m in original]
+    for msg in msgs:
+        if msg.get("role") == "user":
+            msg["content"] = str(msg.get("content") or "").rsplit("\n\n[TURN SOURCES —", 1)[0]
+    msgs.append({"role": "assistant", "content": tail[-2500:]})
+    msgs.append({"role": "user", "content": "Previous answer tail only is shown to keep context bounded. "
+                 "Continue from exactly where it stopped, without repeating the answer. Finish the requested parts."
+                 + pool.block()})
+    return msgs
+
+
 _CITE_RE = re.compile(r"\u3010[^\u3011]{0,60}\u3011")  # 【1†L3-L9】 markers from browser_search
 _THINK_RE = re.compile(r"<think>.*?(?:</think>|$)", re.DOTALL)
 
@@ -143,11 +204,22 @@ def _browser_sources(msg: dict) -> tuple[int, list[dict]]:
         if not isinstance(t, dict):
             continue
         n += 1
+        args = t.get("arguments") or {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {"query": args}
+        query = ""
+        if isinstance(args, dict):
+            value = args.get("query") or args.get("queries") or args.get("search_query") or ""
+            query = " ".join(str(q) for q in value)[:200] if isinstance(value, list) else str(value)[:200]
         res = (t.get("search_results") or {}).get("results") if isinstance(t.get("search_results"), dict) else None
         for r in res or []:
             if isinstance(r, dict) and str(r.get("url", "")).startswith("https://"):
                 snippet = " ".join(str(r.get("content") or r.get("snippet") or "").split())[:EVIDENCE_CHARS]
-                out.append({"title": str(r.get("title") or r["url"])[:120], "url": str(r["url"])[:500], "text": snippet})
+                out.append({"title": str(r.get("title") or r["url"])[:120], "url": str(r["url"])[:500],
+                            "text": snippet, "_query": query})
     return n, out
 
 
@@ -166,14 +238,19 @@ def _split_evidence(sources: list[dict]) -> tuple[list[dict], list[dict]]:
 
 async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, tools: bool = True, web: bool = True,
                       max_tokens: int = 1500, effort: str = "low", temperature: float = 0.6,
-                      budget: float | None = None, supplied_sources: list[dict] | None = None) -> dict:
+                      budget: float | None = None, supplied_sources: list[dict] | None = None,
+                      source_pool: TurnSources | None = None, public_question: str = "") -> dict:
     """Run the Groq-only agent. Returns {"text", "used", "searches", "wiki", "sources", "evidence", "secs"};
     evidence = short snippets of what the tools returned (for truth.check);
     raises StandardError when no Groq key could answer. `web=False` keeps Wikipedia but never sends browser_search."""
     base = _base_spec(model_label)
+    public_question = public_question or _public_question(messages)
+    source_pool = source_pool or TurnSources(public_question)
+    live_required = tools and needs_live_research(public_question)
     if base.provider != "groq":
         return await _answer_other(base, messages, max_tokens=max_tokens, temperature=temperature, budget=budget,
-                                   supplied_sources=supplied_sources)
+                                   supplied_sources=supplied_sources, tools=tools, web=web,
+                                   source_pool=source_pool, public_question=public_question)
     prov = config.PROVIDERS["groq"]
     slots = prov.slots()
     if not slots:
@@ -190,6 +267,23 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
     rounds, forced = 0, False
     response_parts: list[str] = []
     continuation_parts = 0
+    live_retry = False
+    last_answer_spec = base
+
+    def finish_result(incomplete: bool = False) -> dict:
+        secs = time.monotonic() - t0
+        answer_text = clean("\n\n".join(response_parts))
+        if live_required and not source_pool.has_live_text():
+            answer_text = _live_unavailable(tools, web)
+        elif incomplete:
+            answer_text += "\n\n" + PARTIAL_NOTE
+        answer_text, uniq = source_pool.finish(answer_text)
+        health.trace_add(base, last_answer_spec, True, messages=messages, output=answer_text, secs=secs)
+        return {"text": answer_text, "used": last_answer_spec.label, "searches": searches, "wiki": wiki_queries,
+                "sources": uniq, "evidence": source_pool.evidence(), "secs": round(secs, 1), "incomplete": incomplete,
+                "freshness": {"requested": live_required, "status": "sources-retrieved" if source_pool.has_live_text()
+                              else ("unavailable" if live_required else "not-requested")}}
+
     async with _client() as client:
         for slot in slots:
             spec = config.keyed(base, slot)
@@ -305,8 +399,11 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
                     n, found = _browser_sources(msg)
                     searches += n
                     sources += found
+                    # Browser's native citations are not assumed to be our S IDs. Read rows share the pool,
+                    # but only IDs explicitly supplied in our prompt/tool output can resolve inline [S#].
+                    browser_rows = source_pool.add(found, live=True, native_read=True)
                     calls = msg.get("tool_calls") or []
-                    if calls and rounds < MAX_TOOL_ROUNDS:
+                    if calls and tools and rounds < MAX_TOOL_ROUNDS:
                         rounds += 1
                         msgs.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
                         for c in calls:
@@ -320,16 +417,34 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
                                 wiki_queries.append(q[:80])
                                 out, found = await _wikipedia(client, q)
                                 sources += found
+                                admitted = source_pool.add(found, query=q)
+                                out = json.dumps({"query": q, "results": []}, ensure_ascii=False) + source_pool.block(admitted)
                             else:
                                 out = json.dumps({"error": f"unknown tool {fn.get('name')!r}"})
                             msgs.append({"role": "tool", "tool_call_id": str(c.get("id") or ""), "content": out})
+                        if browser_rows:
+                            msgs.append({"role": "user", "content": "Browser sources for this turn:" + source_pool.block(browser_rows)})
                         continue
                     text = clean(msg.get("content") or "")
+                    # Strip guesses against IDs not yet supplied before a later context block makes those IDs visible.
+                    text = source_pool.finish(text)[0]
+                    if text:
+                        last_answer_spec = spec
+                    if (text and live_required and tools and web and not source_pool.has_live_text()
+                            and not live_retry and any(t.get("type") == "browser_search" for t in tool_list)):
+                        # Short style must not silently accept a memory-only first draft. One bounded retry,
+                        # same primary model/key/time/quota accounting; never another model/provider.
+                        live_retry = True
+                        msgs.append({"role": "assistant", "content": text})
+                        msgs.append({"role": "user", "content": "Latest answer abhi verify nahi hua. Use browser_search now "
+                                     "for the original question and check relevant dated sources before answering. "
+                                     "If no relevant live evidence is available, say so, without a remembered latest answer."
+                                     + source_pool.block(browser_rows)})
+                        continue
                     if text and finish == "length" and continuation_parts < MAX_RESPONSE_PARTS:
                         response_parts.append(text)
                         continuation_parts += 1
-                        msgs.append({"role": "assistant", "content": text})
-                        msgs.append({"role": "user", "content": "Pichhle jawab ko bina dohraye agle hissa se continue karo."})
+                        msgs = _continuation_messages(messages, source_pool, text)
                         continue
                     if not text:
                         if calls and not forced:  # tool rounds used up but the model still wants tools: once more, no tools
@@ -342,12 +457,7 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
                     response_parts.append(text)
                     usage = data.get("usage") or {}
                     health.success(spec, int(usage.get("total_tokens") or (_est_tokens(msgs) + len(text) // 3)))
-                    secs = time.monotonic() - t0
-                    answer_text = clean(" ".join(response_parts))
-                    health.trace_add(base, spec, True, messages=messages, output=answer_text, secs=secs)
-                    uniq, evidence = _split_evidence(sources)
-                    return {"text": answer_text, "used": spec.label, "searches": searches, "wiki": wiki_queries,
-                            "sources": uniq, "evidence": evidence, "secs": round(secs, 1)}
+                    return finish_result(incomplete=finish == "length")
                 if code == 429:
                     wait, daily = _rate_info(r, data)
                     health.rate_limited(spec, wait, daily)
@@ -372,6 +482,8 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
                 health.fail(spec, 30)
                 reasons[spec.label] = f"HTTP {code}"
                 break
+    if response_parts:
+        return finish_result(incomplete=True)
     health.trace_add(base, base, False, messages=messages, secs=time.monotonic() - t0, skips=reasons)
     detail = "; ".join(f"key {k.split('#')[1] if '#' in k else '1'}: {v}" for k, v in reasons.items())
     raise StandardError("Sir, Groq ki teeno keys se jawab nahi aaya" + (f" ({detail})" if detail else "") +
@@ -379,9 +491,10 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
 
 
 async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tokens: int, temperature: float,
-                        budget: float | None, supplied_sources: list[dict] | None) -> dict:
+                        budget: float | None, supplied_sources: list[dict] | None, tools: bool = True,
+                        web: bool = True, source_pool: TurnSources | None = None, public_question: str = "") -> dict:
     """Owner allowed other providers (Controller): one plain call to a non-Groq Standard model over its key slots.
-    Groq's browser_search is not available here; Wikipedia is looked up once up front and passed as context."""
+    Groq browser_search is unavailable here. Public-only lookups obey research/web settings, with no model fallback."""
     import llm
     t0 = time.monotonic()
     mode_budget = config.mode_timeout("standard")
@@ -389,15 +502,28 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
     msgs = [dict(m) for m in messages]
     sources, wiki_queries = list(supplied_sources or []), []
     user_i = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].get("role") == "user"), None)
-    question = " ".join(str(msgs[user_i].get("content") or "").split())[:200] if user_i is not None else ""
+    question = " ".join((public_question or _public_question(msgs)).split())[:200]
+    source_pool = source_pool or TurnSources(question)
+    live_required = tools and needs_live_research(question)
+    searches = 0
     async with _client() as client:
-        if question:
-            _, found = await _wikipedia(client, question)
+        if tools and question and user_i is not None:
+            if live_required and web:
+                # Reuse the existing optional web provider; absent key/failure means explicitly unverified,
+                # never silently substituting Wikipedia or training memory for current information.
+                found = await research._tavily(client, question, 3, EVIDENCE_CHARS)
+                searches = int(bool(found))
+                admitted = source_pool.add(found, live=True)
+            elif not live_required:
+                _, found = await _wikipedia(client, question)
+                admitted = source_pool.add(found)
+                if admitted:
+                    wiki_queries.append(question[:80])
+            else:
+                found, admitted = [], []
             if found:
-                wiki_queries.append(question[:80])
                 sources += found
-                ctx = "\n".join(f"- {h['title']} ({h['url']}): {h['text'][:600]}" for h in found)
-                msgs[user_i]["content"] = str(msgs[user_i].get("content") or "") + "\n\n[Wikipedia context]\n" + ctx
+                msgs[user_i]["content"] = str(msgs[user_i].get("content") or "") + source_pool.block(admitted)
         try:
             text = await llm.chat(client, replace(base, fallbacks=()), msgs, temperature=temperature,
                                   max_tokens=max_tokens, budget=max(5.0, budget - (time.monotonic() - t0)),
@@ -407,17 +533,33 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
     text = clean(text)
     if not text:
         raise StandardError(f"{base.label} ({base.provider}) ne khaali jawab diya.")
-    uniq, evidence = _split_evidence(sources)
-    return {"text": text, "used": base.label, "searches": 0, "wiki": wiki_queries, "sources": uniq,
-            "evidence": evidence, "secs": round(time.monotonic() - t0, 1)}
+    if live_required and not source_pool.has_live_text():
+        text = _live_unavailable(tools, web)
+    text, uniq = source_pool.finish(text)
+    return {"text": text, "used": base.label, "searches": searches, "wiki": wiki_queries, "sources": uniq,
+            "evidence": source_pool.evidence(), "secs": round(time.monotonic() - t0, 1),
+            "freshness": {"requested": live_required, "status": "sources-retrieved" if source_pool.has_live_text()
+                          else ("unavailable" if live_required else "not-requested")}}
+
+
 async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, max_tokens: int = 1500,
-                 effort: str = "low", temperature: float = 0.6, budget: float | None = None) -> dict:
+                 effort: str = "low", temperature: float = 0.6, budget: float | None = None,
+                 question: str | None = None, candidate_sources: list[dict] | None = None) -> dict:
     """Answer with the Standard primary model only (no model fallback)."""
     turn_messages = [dict(m) for m in messages]
-    user_text = "\n".join(str(m.get("content") or "") for m in turn_messages if m.get("role") == "user")
+    user_text = str(question) if question is not None else _public_question(turn_messages)
+    source_pool = TurnSources(user_text)
+    if tools:
+        source_pool.add(candidate_sources or [], kind="candidate")
     supplied_sources = await source_research.fetch_supplied_news_sources(user_text, limit=3) if tools else []
-    if supplied_sources:
-        block = source_research.block(supplied_sources)
+    source_pool.add(supplied_sources, relevant=False, live=True)
+    note = _freshness_note(user_text, tools, web)
+    if turn_messages and turn_messages[0].get("role") == "system":
+        turn_messages[0]["content"] = str(turn_messages[0].get("content") or "") + "\n" + note
+    else:
+        turn_messages.insert(0, {"role": "system", "content": note})
+    block = source_pool.block()
+    if block:
         for i in range(len(turn_messages) - 1, -1, -1):
             if turn_messages[i].get("role") == "user":
                 turn_messages[i]["content"] = str(turn_messages[i].get("content") or "") + block
@@ -429,8 +571,9 @@ async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, 
     for label in labels:
         try:
             return await _answer_one(turn_messages, model_label=label, tools=tools, web=web, max_tokens=max_tokens,
-                                     effort=effort, temperature=temperature, budget=budget,
-                                     supplied_sources=supplied_sources)
+                                     effort="medium" if needs_live_research(user_text) else effort,
+                                     temperature=temperature, budget=budget, supplied_sources=supplied_sources,
+                                     source_pool=source_pool, public_question=user_text)
         except StandardError as exc:
             failures.append(f"{label}: {str(exc)[:220]}")
     lead = "Standard model se jawab nahi aaya (fallback band hai). "

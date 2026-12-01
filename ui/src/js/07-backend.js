@@ -133,17 +133,38 @@ const backendHeaders = (url) => {
   if (S.conn.token && backendTokenAllowed(url)) headers.Authorization = 'Bearer ' + S.conn.token;
   return headers;
 };
+const throwApiError = (value) => {
+  const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
+  if (!item || typeof item !== 'object' || item.ok !== false) return;
+  const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
+  const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
+  throw new Error('Open Models API error (' + code + '): ' + detail);
+};
 
 const HttpBackend = {
   async send(req, o) {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify({ chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', philosophy: req.philosophy || undefined }) });
+    const payload = { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, philosophy: req.philosophy || undefined };
+    if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
+    const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
-    const j = await r.json(); return Array.isArray(j) ? j : j.replies || j.reply || j;
+    const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
+    throwApiError(result);
+    return result;
+  },
+  async openModels(op) {
+    const value = op && typeof op === 'object' ? op : {};
+    if (value.backend !== 'api') return { ok: false, error: 'Offline Open Models run only in the Android app.' };
+    const url = connUrl(); if (!url) throw new Error('Controller API is not configured.');
+    const r = await fetch(url, { method: 'POST', headers: backendHeaders(url), body: JSON.stringify({ open_models: value }) });
+    if (!r.ok) throw new Error('Controller model catalog error: HTTP ' + r.status);
+    const j = await r.json(); const result = Array.isArray(j) ? j[0] : (j.replies ? j.replies[0] : j);
+    throwApiError(result);
+    return result;
   },
   async lessons(op) {
     try {
@@ -185,7 +206,22 @@ const Backend = (() => {
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
     tts(req, ms) { const b = impl(); return b && b.tts ? b.tts(req, ms) : Promise.resolve(null); },
-    send(req, o) { req.abilities = enabledAbilities(); req.lang = S.settings.lang; if (S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000); return impl().send(req, o); },
+    send(req, o) {
+      const open = req && req.mode === 'open_models' && req.open_models;
+      if (open && open.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      req.abilities = enabledAbilities(); req.lang = S.settings.lang;
+      if (!open && S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000);
+      if (open) { delete req.app_context; delete req.philosophy; delete req.truth; delete req.learn; delete req.briefing; }
+      return impl().send(req, o);
+    },
+    openModels(op, o) {
+      const value = op && typeof op === 'object' ? op : {};
+      if (value.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      const b = custom();
+      if (b && b.openModels) return b.openModels(value, o);
+      if (value.backend === 'api') return HttpBackend.openModels(value, o);
+      return Promise.reject(new Error('Offline Open Models bridge unavailable.'));
+    },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();
       const b = custom();

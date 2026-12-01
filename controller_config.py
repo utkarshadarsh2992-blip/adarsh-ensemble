@@ -30,6 +30,8 @@ PROVIDERS = {
     "gemini": "generativelanguage.googleapis.com",
     "nvidia": "integrate.api.nvidia.com",
     "cloudflare": "api.cloudflare.com",
+    # Owner-configured portable server. This key is optional in legacy v1 documents.
+    "open_models_server": None,
 }
 CORE = {"groq", "openrouter", "gemini"}
 MODES = {"standard", "verified", "physics", "math", "business", "coding"}
@@ -94,6 +96,30 @@ def _endpoint(provider: str, value: Any) -> str:
     raw = _text(value, f"providers.{provider}.base_url", 500)
     if raw != raw.strip() or any(c.isspace() for c in raw) or "%" in raw or "?" in raw or "#" in raw or "\\" in raw:
         raise ControllerConfigError("provider endpoint contains a forbidden URL component")
+    if provider == "open_models_server":
+        try:
+            parts = urlsplit(raw)
+            hostname = parts.hostname
+            port = parts.port
+        except ValueError as exc:
+            raise ControllerConfigError("provider endpoint URL is malformed") from exc
+        if (parts.scheme not in {"http", "https"} or not parts.netloc or not hostname
+                or parts.username is not None or parts.password is not None
+                or parts.query or parts.fragment or (port is not None and not 1 <= port <= 65535)):
+            raise ControllerConfigError("Laptop / self-hosted endpoint must use HTTP(S) without credentials, query, or fragment")
+        if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", parts.netloc):
+            raise ControllerConfigError("provider endpoint host is ambiguous")
+        host = hostname.lower()
+        if host.startswith(".") or host.endswith(".") or ".." in host:
+            raise ControllerConfigError("provider endpoint host is invalid")
+        if parts.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
+            raise ControllerConfigError("HTTP self-hosted endpoints are limited to localhost loopback")
+        decoded_path = unquote(parts.path)
+        if any(piece in (".", "..") for piece in decoded_path.split("/")) or "%2f" in parts.path.lower() or "%5c" in parts.path.lower():
+            raise ControllerConfigError("provider endpoint path traversal is forbidden")
+        if re.search(r"(?:^|/)chat/completions/?$", decoded_path, re.IGNORECASE):
+            raise ControllerConfigError("base_url must not include /chat/completions")
+        return raw.rstrip("/")
     try:
         parts = urlsplit(raw)
         decoded_path = unquote(parts.path)
@@ -437,7 +463,11 @@ def _apply_document(doc: dict):
     config.DISABLED_SUBSTITUTES = {provider: list(labels) for provider, labels in _substitutes.items()}
 
     for provider, row in doc["providers"].items():
-        config.PROVIDERS[provider] = replace(config.PROVIDERS[provider], base_url=row["base_url"])
+        config.PROVIDERS[provider] = replace(
+            config.PROVIDERS[provider],
+            base_url=row["base_url"],
+            **({"endpoint_configured": True} if provider == "open_models_server" else {}),
+        )
 
     # Re-resolve all controller routes against the current registry. Effective defaults are exact bundled
     # chains; disabling one requires an explicit replacement for every affected route.

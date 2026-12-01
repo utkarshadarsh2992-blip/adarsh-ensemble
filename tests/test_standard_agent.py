@@ -139,12 +139,13 @@ def test_wikipedia_tool_round_trip_and_citation_markers_removed(monkeypatch):
 def test_browser_search_sources_are_collected(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     executed = [{"type": "browser_search", "arguments": "{}", "search_results": {"results": [
-        {"title": "ISRO news", "url": "https://www.isro.gov.in/x", "content": "..."},
+        {"title": "ISRO Chandrayaan-3 landing", "url": "https://www.isro.gov.in/x", "content": "Chandrayaan-3 lander landed on the Moon."},
         {"title": "bad", "url": "http://insecure.example/x"}]}}]
     fake_net(monkeypatch, [final("Aaj ka update.", executed_tools=executed)])
     out = run(standard_agent.answer(Q))
     assert out["searches"] == 1
-    assert out["sources"] == [{"title": "ISRO news", "url": "https://www.isro.gov.in/x"}]
+    assert [(s["n"], s["title"], s["url"]) for s in out["sources"]] == [
+        (1, "ISRO Chandrayaan-3 landing", "https://www.isro.gov.in/x")]
     assert "isro.gov.in" in standard_agent.sources_block(out["sources"])
 
 
@@ -169,7 +170,8 @@ def test_news_links_are_researched_once_and_carried_as_evidence(monkeypatch):
     assert len(seen) == 1 and seen[0][1] == 3
     user_content = log[0]["body"]["messages"][-1]["content"]
     assert "https://reuters.com/world/jera" in user_content and "near power plants in the Tokyo area" in user_content
-    assert out["sources"] == [{"title": "Reuters JERA report", "url": "https://reuters.com/world/jera"}]
+    assert [(s["n"], s["title"], s["url"]) for s in out["sources"]] == [
+        (1, "Reuters JERA report", "https://reuters.com/world/jera")]
     assert out["evidence"] == [{"title": "Reuters JERA report", "url": "https://reuters.com/world/jera",
                                 "text": supplied[0]["text"]}]
 
@@ -337,7 +339,8 @@ def test_standard_answer_strips_citations_without_a_displayed_source(monkeypatch
 
     async def fake_answer(_messages, **_kw):
         return {"text": "Claim [S1] is supported; invented citation [S2] is not.", "used": "gpt-oss-120b",
-                "searches": 0, "wiki": [], "sources": [], "secs": 1.0}
+                "searches": 0, "wiki": [], "sources": [{"n": 1, "title": "Verified report",
+                 "url": "https://reuters.com/story"}], "secs": 1.0}
 
     monkeypatch.setattr(chat_adapter.sources, "gather", fake_gather)
     monkeypatch.setattr(standard_agent, "answer", fake_answer)
@@ -346,7 +349,8 @@ def test_standard_answer_strips_citations_without_a_displayed_source(monkeypatch
 
     assert "Claim [S1] is supported" in out["text"]
     assert "[S2]" not in out["text"]
-    assert "[S1] Reuters: Verified report — https://reuters.com/story" in out["text"]
+    assert "[S1] [Verified report](https://reuters.com/story)" in out["text"]
+    assert out["text"].count("**Sources consulted**") == 1
 def test_owner_allowed_other_provider_answers_with_wikipedia_context(monkeypatch):
     import llm
     import research
@@ -360,12 +364,206 @@ def test_owner_allowed_other_provider_answers_with_wikipedia_context(monkeypatch
         return "Gravity sab ko kheenchti hai."
     monkeypatch.setattr(research, "_wikipedia", wiki)
     monkeypatch.setattr(llm, "chat", chat)
-    out = run(standard_agent.answer(Q, tools=False, web=False))
+    out = run(standard_agent.answer([{"role": "user", "content": "Explain gravity"}], tools=True, web=False))
     assert out["used"] == "gemini-3.1-flash-lite" and out["text"] == "Gravity sab ko kheenchti hai."
     assert seen["spec"].provider == "gemini" and seen["spec"].fallbacks == ()
-    assert "[Wikipedia context]" in seen["messages"][-1]["content"]
+    assert "[TURN SOURCES" in seen["messages"][-1]["content"]
     assert out["sources"][0]["url"] == "https://en.wikipedia.org/wiki/Gravity"
 def test_non_groq_standard_model_is_refused_without_the_owner_flag(monkeypatch):
     monkeypatch.setattr(config, "STANDARD_OTHER_PROVIDERS", False)
     with pytest.raises(standard_agent.StandardError):
         standard_agent._base_spec("gemini-3.1-flash-lite")
+
+
+@pytest.mark.parametrize("style", ["2.9", "9.2"])
+def test_live_answer_researches_on_same_primary_in_both_styles(monkeypatch, style):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    executed = [{"type": "browser_search", "search_results": {"results": [
+        {"title": "ISRO Chandrayaan-3 update", "url": "https://www.isro.gov.in/update",
+         "content": "ISRO reports a Chandrayaan-3 mission update."}]}}]
+    log = fake_net(monkeypatch, [final("Data updated to 2024. An old remembered answer."),
+                                final("ISRO reports a Chandrayaan-3 update.", executed_tools=executed)])
+    out = run(chat_adapter.handle({"text": "Latest ISRO Chandrayaan-3 update batao", "mode": "standard",
+                                   "reply": {"std": style}}))[0]
+    assert len(log) == 2
+    assert all(r["body"]["model"] == "openai/gpt-oss-120b" and r["auth"] == "Bearer gsk_one" for r in log)
+    assert all(r["body"]["reasoning_effort"] == "medium" for r in log)
+    assert "Current calendar date (UTC):" in log[0]["body"]["messages"][0]["content"]
+    assert "2024" not in out["text"] and "An old remembered answer" not in out["text"]
+    assert out["sources"][0]["url"] == "https://www.isro.gov.in/update"
+    assert out["freshness"]["status"] == "sources-retrieved"
+
+
+def test_live_answer_without_relevant_evidence_is_not_presented_as_current(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    unrelated = [{"search_results": {"results": [{"title": "Photosynthesis", "url": "https://example.org/leaf",
+                                                 "content": "Plants and green leaves use sunlight."}]}}]
+    log = fake_net(monkeypatch, [final("Data updated to 2024. Invented latest spacecraft."),
+                                final("An invented latest update.", executed_tools=unrelated)])
+    out = run(standard_agent.answer([{"role": "user", "content": "Latest ISRO Chandrayaan update"}]))
+    assert len(log) == 2 and "latest jaankari verify nahi kar paaya" in out["text"]
+    assert "Invented" not in out["text"] and "2024" not in out["text"] and out["sources"] == []
+    assert out["freshness"]["status"] == "unavailable"
+
+
+def test_live_web_off_never_requests_browser_or_pretends_memory_is_latest(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    log = fake_net(monkeypatch, [final("Old remembered spacecraft update.")])
+    out = run(standard_agent.answer([{"role": "user", "content": "Latest ISRO Chandrayaan update"}], web=False))
+    assert len(log) == 1
+    assert all(t["type"] != "browser_search" for t in log[0]["body"].get("tools", []))
+    assert "live web research off" in out["text"] and "Old remembered" not in out["text"]
+
+
+def test_personal_abhi_question_is_not_discarded_as_a_failed_live_search(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    log = fake_net(monkeypatch, [final("Sir, aapne doctor ki reminder likhi thi.")])
+    out = run(standard_agent.answer([{"role": "user", "content": "Abhi maine kya likha tha?"}], tools=False))
+    assert len(log) == 1 and "tools" not in log[0]["body"]
+    assert "doctor ki reminder" in out["text"]
+
+
+def test_adapter_combines_candidates_and_supplied_pages_once_without_rebinding(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    candidate = {"title": "Gravity physics overview", "label": "Textbook", "url": "https://example.org/candidate"}
+    supplied = {"title": "NASA gravity physics report", "label": "NASA", "url": "https://science.nasa.gov/gravity",
+                "text": "NASA gravity physics report explains free fall."}
+    async def gather(text):
+        return chat_adapter.sources.block([candidate]), [candidate]
+    async def fetch(text, limit=3):
+        assert text == "Explain gravity physics with NASA"
+        return [supplied]
+    monkeypatch.setattr(chat_adapter.sources, "gather", gather)
+    monkeypatch.setattr(standard_agent.source_research, "fetch_supplied_news_sources", fetch)
+    log = fake_net(monkeypatch, [final("The NASA explanation [S2]. Invalid [S3].")])
+    out = run(chat_adapter.handle({"text": "Explain gravity physics with NASA", "mode": "standard"}))[0]
+    prompt = log[0]["body"]["messages"][-1]["content"]
+    assert prompt.count("[TURN SOURCES") == 1 and "[S1]" in prompt and "[S2]" in prompt
+    assert out["sources"][0]["n"] == 2 and len(out["sources"]) == 1
+    assert "[S2] [NASA gravity physics report](https://science.nasa.gov/gravity)" in out["text"]
+    assert "[S1]" not in out["text"] and "[S3]" not in out["text"]
+    assert out["text"].count("**Sources consulted**") == 1
+
+
+def test_source_prompt_is_not_truncated_by_private_context_budget(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    candidate = {"title": "Gravity physics textbook", "label": "Textbook", "url": "https://example.org/textbook"}
+    async def gather(text):
+        return chat_adapter.sources.block([candidate]), [candidate]
+    monkeypatch.setattr(chat_adapter.sources, "gather", gather)
+    monkeypatch.setattr(chat_adapter.app_context, "philosophy", lambda body: "private background " * 700)
+    log = fake_net(monkeypatch, [final("A cited explanation [S1].")])
+    out = run(chat_adapter.handle({"text": "Explain gravity physics", "mode": "standard"}))[0]
+    prompt = log[0]["body"]["messages"][-1]["content"]
+    assert "[S1] Textbook" in prompt and "https://example.org/textbook" in prompt
+    assert "[S1]" in out["text"] and len(out["sources"]) == 1
+
+
+def test_owner_enabled_other_provider_tools_off_never_looks_up_private_context(monkeypatch):
+    import llm
+    import research
+    monkeypatch.setattr(config, "STANDARD_OTHER_PROVIDERS", True)
+    monkeypatch.setattr(config, "STANDARD_CHAIN_LABELS", ("gemini-3.1-flash-lite",))
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("Research is off; private records must not reach Wikipedia or web search")
+    async def chat(client, spec, messages, **kw):
+        assert spec.fallbacks == ()
+        return "Sir, doctor reminder 5pm ki thi."
+    monkeypatch.setattr(research, "_wikipedia", forbidden)
+    monkeypatch.setattr(research, "_tavily", forbidden)
+    monkeypatch.setattr(standard_agent.source_research, "fetch_supplied_news_sources", forbidden)
+    monkeypatch.setattr(llm, "chat", chat)
+    out = run(standard_agent.answer([{"role": "user", "content": "Abhi doctor reminder?\n\n[Private records] 5pm"}], tools=False))
+    assert "5pm" in out["text"] and out["sources"] == []
+
+
+def test_adapter_research_off_disables_all_standard_search_tools(monkeypatch):
+    seen = []
+    async def no_gather(text):
+        raise AssertionError("Disabled research must not gather candidates")
+    async def answer(messages, **kw):
+        seen.append(kw)
+        return {"text": "A stable answer.", "used": "gpt-oss-120b", "searches": 0, "wiki": [], "sources": [], "secs": 0.1}
+    monkeypatch.setattr(chat_adapter.sources, "gather", no_gather)
+    monkeypatch.setattr(standard_agent, "answer", answer)
+    run(chat_adapter.handle({"text": "Explain gravity physics", "mode": "standard", "reply": {"research": "off"}}))
+    assert seen[0]["tools"] is False
+
+
+def test_owner_enabled_other_provider_current_lookup_uses_only_public_question(monkeypatch):
+    import llm
+    import research
+    monkeypatch.setattr(config, "STANDARD_OTHER_PROVIDERS", True)
+    monkeypatch.setattr(config, "STANDARD_CHAIN_LABELS", ("gemini-3.1-flash-lite",))
+    seen = []
+    async def tavily(client, query, limit, chars):
+        seen.append(query)
+        assert query == "Latest AI model"
+        return [{"title": "New AI model release", "url": "https://example.org/ai-release",
+                 "text": "A new AI model release is reported."}]
+    async def wiki(*args, **kwargs):
+        raise AssertionError("Wikipedia is not a substitute for the required current web lookup")
+    async def chat(client, spec, messages, **kw):
+        assert spec.fallbacks == () and "[S1]" in messages[-1]["content"]
+        return "A new AI model is reported [S1]."
+    monkeypatch.setattr(research, "_tavily", tavily)
+    monkeypatch.setattr(research, "_wikipedia", wiki)
+    monkeypatch.setattr(llm, "chat", chat)
+    out = run(standard_agent.answer([{"role": "user", "content": "Latest AI model\n\n[Private history] secret doctor note"}],
+                                    question="Latest AI model"))
+    assert seen == ["Latest AI model"] and out["searches"] == 1
+    assert out["sources"][0]["n"] == 1 and out["freshness"]["status"] == "sources-retrieved"
+
+
+def test_long_continuation_is_bounded_and_sees_stable_browser_source_ids(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    first = "PART_ONE_START " + "x" * 12000
+    executed = [{"search_results": {"results": [{"title": "Gravity physics reference", "url": "https://example.org/gravity",
+                                                  "content": "Gravity physics explains falling objects."}]}}]
+    status, data = final(first, executed_tools=executed)
+    data["choices"][0]["finish_reason"] = "length"
+    log = fake_net(monkeypatch, [(status, data), final("PART_TWO [S1].")])
+    out = run(standard_agent.answer([{"role": "user", "content": "Explain gravity physics"}]))
+    assert len(log) == 2 and out["text"].startswith("PART_ONE_START") and "PART_TWO [S1]" in out["text"]
+    context = log[1]["body"]["messages"]
+    assert len(context[-2]["content"]) == 2500 and "PART_ONE_START" not in context[-2]["content"]
+    assert "[S1]" in context[-1]["content"] and "https://example.org/gravity" in context[-1]["content"]
+    assert out["sources"][0]["n"] == 1 and not out["incomplete"]
+
+
+def test_long_answer_guard_returns_existing_parts_not_an_error(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    monkeypatch.setattr(config, "GROQ_RPM", 0)
+    monkeypatch.setattr(config, "GROQ_TPM_DEFAULT", 1000)
+    monkeypatch.setattr(standard_agent, "_est_tokens", lambda msgs: 100 if len(msgs) <= 2 else 10000)
+    status, data = final("A useful first answer part.")
+    data["choices"][0]["finish_reason"] = "length"
+    log = fake_net(monkeypatch, [(status, data)])
+    out = run(standard_agent.answer(Q))
+    assert len(log) == 1 and out["incomplete"] is True
+    assert out["text"].startswith("A useful first answer part.") and "jawab adhura" in out["text"]
+
+
+def test_partial_note_survives_an_unclosed_hidden_learning_block(monkeypatch):
+    async def answer(messages, **kw):
+        return {"text": "Useful text.\n<<<ADARSH_CHECK\n{\"questions\": [", "incomplete": True,
+                "used": "gpt-oss-120b", "searches": 0, "wiki": [], "sources": [], "secs": 0.1}
+    monkeypatch.setattr(standard_agent, "answer", answer)
+    out = run(chat_adapter.handle({"text": "Explain gravity physics", "mode": "standard"}))[0]
+    assert out["incomplete"] and "jawab adhura" in out["text"] and "<<<ADARSH_CHECK" not in out["text"]
+
+
+def test_model_cannot_execute_unsolicited_tools_when_research_is_off(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    log = fake_net(monkeypatch, [wiki_call("private doctor secret"), final("A private answer.")])
+    out = run(standard_agent.answer(Q, tools=False))
+    assert out["text"] == "A private answer."
+    assert all(r["host"] == "api.groq.com" for r in log) and out["wiki"] == []
+
+
+def test_temporal_request_to_study_is_not_a_current_fact_query(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    log = fake_net(monkeypatch, [final("Inertia is resistance to changes in motion.")])
+    out = run(standard_agent.answer([{"role": "user", "content": "Abhi inertia in physics samjhao"}]))
+    assert len(log) == 1 and "Inertia" in out["text"] and not out["freshness"]["requested"]
+    assert standard_agent.needs_live_research("Abhi kaunsa AI model achha hai")

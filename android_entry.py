@@ -14,7 +14,8 @@ import threading
 # keep in sync with config.SECRET_ENVS (not imported here: config must load after init()).
 # 3 key slots per provider: X, X_2, X_3 (Cloudflare: token + account id per slot), plus Tavily.
 _SLOTTED = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-            "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY")
+            "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
+            "OPEN_MODELS_SERVER_API_KEY")
 KEY_NAMES = tuple(n if s == 1 else f"{n}_{s}" for s in (1, 2, 3) for n in _SLOTTED) + ("TAVILY_API_KEY",)
 _ready = False
 _controller_state = {"ok": True, "source": "bundled", "active": False}
@@ -80,7 +81,8 @@ def set_key(name: str, value: str) -> bool:
 def _forget_marks(env_name: str) -> None:
     """A changed key gets a fresh start: its provider's saved "daily quota used up" / "model gone" marks are dropped."""
     provider = next((p for p, prefix in (("groq", "GROQ_"), ("gemini", "GEMINI_"), ("openrouter", "OPENROUTER_"),
-                                         ("cloudflare", "CLOUDFLARE_"), ("nvidia", "NVIDIA_")) if env_name.startswith(prefix)), "")
+                                         ("cloudflare", "CLOUDFLARE_"), ("nvidia", "NVIDIA_"),
+                                         ("open_models_server", "OPEN_MODELS_SERVER_")) if env_name.startswith(prefix)), "")
     if not provider or "health" not in sys.modules:
         return  # engine not loaded yet: nothing in memory, and the next load reads the file as it is
     try:

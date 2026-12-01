@@ -1,7 +1,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.86.0';
 import { fault, isObject } from './controller.ts';
 
-const APP_PROVIDERS = new Set(['groq', 'openrouter', 'gemini', 'nvidia', 'cloudflare']);
+const APP_PROVIDERS = new Set(['groq', 'openrouter', 'gemini', 'nvidia', 'cloudflare', 'open_models_server']);
 const SCOPED_PROVIDERS = new Set(['groq', 'tavily']);
 const SETUP_PROVIDERS = new Set(['news', 'firebase']);
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
@@ -54,6 +54,12 @@ export function validateCredentialWrite(body: Record<string, unknown>): Credenti
     if (!key && !accountId) fault(400, 'invalid_request');
     if (accountId && !/^[a-fA-F0-9]{32}$/.test(accountId)) fault(400, 'invalid_request');
     return { ...slot, keySet: !!key, accountIdSet: !!accountId, payload: { ...(key ? { key } : {}), ...(accountId ? { account_id: accountId } : {}) } };
+  }
+  if (slot.provider === 'open_models_server') {
+    if (accountId) fault(400, 'invalid_request');
+    // Empty key is intentional for Ollama-style no-auth servers; never invent
+    // a verified credential merely to make the slot look ready.
+    return { ...slot, keySet: !!key, accountIdSet: false, payload: key ? { key } : {} };
   }
   if (!key || accountId) fault(400, 'invalid_request');
   return { ...slot, keySet: true, accountIdSet: false, payload: { key } };

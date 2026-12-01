@@ -21,6 +21,13 @@ class AdarshBridge(
     @JavascriptInterface
     fun send(id: String, requestJson: String) {
         if (!ok()) { deliver(id, null, "Untrusted page"); return }
+        try {
+            val req = JSONObject(requestJson)
+            val cfg = req.optJSONObject("open_models")
+            if (req.optString("mode") == "open_models" && cfg?.optString("backend") == "offline") {
+                MainActivity.openModelsChat(id, requestJson); return
+            }
+        } catch (_: Exception) { /* Engine retains its existing validation/error path. */ }
         Engine.submit(id, requestJson, { msg -> progress(id, msg) }) { result, error -> deliver(id, result, error) }
     }
 
@@ -28,10 +35,19 @@ class AdarshBridge(
     @JavascriptInterface
     fun sendQuiet(id: String, requestJson: String) {
         if (!ok()) { deliver(id, null, "Untrusted page"); return }
+        try {
+            val req = JSONObject(requestJson)
+            val cfg = req.optJSONObject("open_models")
+            if (req.optString("mode") == "open_models" && cfg?.optString("backend") == "offline") {
+                MainActivity.openModelsChat(id, requestJson); return
+            }
+        } catch (_: Exception) { /* Engine retains its existing validation/error path. */ }
         Engine.submit(id, requestJson, { msg -> progress(id, msg) }, foreground = false) { result, error -> deliver(id, result, error) }
     }
     @JavascriptInterface
-    fun cancel(id: String) { if (ok()) Engine.cancel(id) }
+    fun cancel(id: String) { if (ok()) { MainActivity.openModelsCancel(id); Engine.cancel(id) } }
+    @JavascriptInterface
+    fun openModels(id: String, json: String) { if (ok()) MainActivity.openModels(id, json) else deliver(id, null, "Untrusted page") }
     /** Startup animation (07-splash.js): dark system bars while it is on screen, the normal ones after it. */
     @JavascriptInterface
     fun bootBars(dark: Boolean) { if (ok()) MainActivity.bootBars(dark) }

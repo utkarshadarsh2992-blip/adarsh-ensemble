@@ -358,7 +358,7 @@ def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, 
 
 
 async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
-                     require_complete: bool = False) -> str:
+                     require_complete: bool = False, strict_options: bool = False) -> str:
     """Return the answer text, or raise _Skip(reason).
     boost = (max_tokens, extra) handed over by this model's previous key (see _Skip.boost): start with that bigger,
     lighter request; it already IS the thinking retry, so an empty answer is not retried again here."""
@@ -370,7 +370,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
     extra = dict(spec.extra)
     if boost:
         max_tokens, extra = boost[0], dict(boost[1])
-    else:  # council modes: think as much as the question's weight needs AND the budget allows (thinking.py)
+    elif not strict_options:  # Open Models preserves the explicit output budget without council thinking inflation.
         max_tokens, extra, _lvl = thinking.plan(spec.provider, spec.model, extra, max_tokens, _est_tokens(messages),
                                                 tpm, health.stage())
     need = _est_tokens(messages) + (max_tokens or 0)
@@ -382,12 +382,12 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
     slot = spec.key_slot or ((prov.slots() or [1])[0])
     account_snapshot = {name: prov._need(name, slot) for name in prov.needs}
     api_key = prov.key(slot)
-    if not api_key or any(not account_snapshot[name] for name in prov.needs):
+    if (not api_key and not getattr(prov, "optional_auth", False)) or any(not account_snapshot[name] for name in prov.needs):
         raise _Skip(f"{config.slot_env(prov.api_key_env, slot)} not set", retry=False)
     base_url = prov.base_url
     for name, value in account_snapshot.items():
         base_url = base_url.replace("{" + name + "}", value)
-    headers = {"Authorization": f"Bearer {api_key}"}
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     if spec.provider == "openrouter":
         headers["X-Title"] = "multi-model-ensemble"
     accounting_context = health.capture_request_context(spec, api_key, account_snapshot)
@@ -489,7 +489,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 health.fail(spec, 15)
                 raise _Skip("incomplete answer (output token limit reached)", retry=False, whole_model=True)
             if not text:
-                if finish == "length" and not think_retried:
+                if finish == "length" and not think_retried and not strict_options:
                     nxt = _think_retry(spec, extra, max_tokens, _est_tokens(msgs), tpm, recovered)
                     if nxt:  # same model, same key: more room for the answer and less thinking, once
                         think_retried = True
@@ -510,6 +510,8 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
             tokens = usage.get("total_tokens") or (_est_tokens(msgs) + len(text) // 3)
             health.success(spec, int(tokens))
+            if strict_options and token_limited:
+                text += "\n\n[Incomplete: output token limit reached.]"
             return text
 
         if code == 429:
@@ -680,3 +682,113 @@ async def chat(
     config.emit_call({"t": "dead", "stage": health.stage(), "model": spec.label, "provider": spec.provider,
                       "why": "koi model jawab nahi de paya"})
     raise LLMError(f"{spec.role or spec.label}: no model could answer: {reasons}")
+
+
+async def chat_single(
+    client: httpx.AsyncClient,
+    spec: ModelSpec,
+    messages: list[dict],
+    *,
+    temperature: float | None = 0.4,
+    max_tokens: int | None = 1800,
+    timeout: float | None = None,
+    retries: int = 1,
+    budget: float | None = None,
+    require_complete: bool = False,
+    respect_model_timeout: bool = False,
+) -> str:
+    """Call exactly ``spec``; only configured keys of that same provider/model may rotate.
+
+    This is intentionally separate from :func:`chat`: the open-models picker has
+    already selected one current registry alias and must fail rather than using
+    ``_enabled_chain``'s disabled-chain substitutes or a cross-provider fallback.
+    The actual attempt still goes through ``_try_model`` so health, quota,
+    accounting, cancellation, keep-alive, and timeout behavior remain shared.
+    """
+    if spec.fallbacks:
+        raise LLMError("strict single-model calls cannot carry fallbacks")
+    alias = config.base_label(spec.label)
+    current = config.REGISTRY.get(alias)
+    disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
+    if current is None or alias in disabled:
+        raise LLMError(f"{alias}: selected model is missing or disabled")
+    if current.provider != spec.provider or current.model != spec.model:
+        raise LLMError(f"{alias}: selected model changed in the current Controller registry")
+    # Rebuild only the exact selected spec, never a replacement from
+    # DISABLED_SUBSTITUTES.  Preserve Controller-provided extras and role.
+    exact = replace(current, label=alias, role=spec.role or "open_models", fallbacks=(), key_slot=spec.key_slot)
+    mode_limit = config.active_mode_timeout()
+    if mode_limit is not None:
+        budget = mode_limit if budget is None else min(float(budget), mode_limit)
+    chain = expand_keys([exact])
+    reasons: dict[str, str] = {}
+    dead: set[str] = set()
+    boosts: dict[str, tuple] = {}
+    started = time.perf_counter()
+    for round_no in range(2):
+        hints: list[float] = []
+        for index, candidate in enumerate(chain):
+            if candidate.label in dead:
+                continue
+            if budget and time.perf_counter() - started > budget:
+                reasons[candidate.label] = "time budget used up"
+                break
+            config.emit_call({"t": "try", "stage": health.stage(), "model": candidate.label,
+                              "provider": candidate.provider})
+            try:
+                next_candidate = chain[index + 1] if index + 1 < len(chain) else None
+                same_model_next = (next_candidate is not None
+                                   and config.base_label(next_candidate.label) == config.base_label(candidate.label)
+                                   and next_candidate.provider == candidate.provider
+                                   and next_candidate.model == candidate.model)
+                limit = timeout if timeout is not None else config.model_timeout(candidate)
+                if respect_model_timeout:
+                    limit = min(float(limit), config.model_timeout(candidate))
+                mode_limit = config.active_mode_timeout()
+                if mode_limit is not None:
+                    limit = min(float(limit), mode_limit)
+                if budget:
+                    limit = min(float(limit), max(0.001, float(budget) - (time.perf_counter() - started)))
+                async with asyncio.timeout(limit):
+                    text = await _try_model(
+                        client, candidate, messages, temperature, max_tokens, limit,
+                        0 if same_model_next else retries, boosts.get(config.base_label(candidate.label)),
+                        require_complete=require_complete, strict_options=True,
+                    )
+            except TimeoutError:
+                config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
+                                  "provider": candidate.provider, "why": "selected model timed out"})
+                raise LLMError(f"{exact.label}: selected model timed out; no other model was called") from None
+            except _Skip as exc:
+                reasons[candidate.label] = str(exc)
+                config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
+                                  "provider": candidate.provider, "why": str(exc)})
+                if not exc.retry:
+                    dead.add(candidate.label)
+                    if exc.whole_model:
+                        dead.update(c.label for c in chain
+                                    if config.base_label(c.label) == config.base_label(candidate.label))
+                    elif exc.boost:
+                        boosts[config.base_label(candidate.label)] = exc.boost
+                elif exc.retry_in is not None:
+                    hints.append(exc.retry_in)
+                continue
+            health.trace_add(exact, candidate, True, messages=messages, output=text,
+                             secs=time.perf_counter() - started, skips=reasons)
+            config.emit_call({"t": "ok", "stage": health.stage(), "model": candidate.label,
+                              "provider": candidate.provider, "asked": exact.label,
+                              "secs": round(time.perf_counter() - started, 1)})
+            return text
+        if round_no == 0:
+            waits = [w for w in [health.wait_hint([c for c in chain if c.label not in dead]), *hints]
+                     if w is not None]
+            wait = min(waits) if waits else None
+            if wait is None or wait > config.RL_ROUND_WAIT_S:
+                break
+            if budget and time.perf_counter() - started + wait > budget:
+                break
+            await asyncio.sleep(wait + 0.5)
+    health.trace_add(exact, exact, False, messages=messages, secs=time.perf_counter() - started, skips=reasons)
+    config.emit_call({"t": "dead", "stage": health.stage(), "model": exact.label,
+                      "provider": exact.provider, "why": "selected model could not answer"})
+    raise LLMError(f"{exact.role or exact.label}: selected model could not answer: {reasons}")

@@ -45,7 +45,7 @@ test('bundled seed and all bundled route defaults validate', () => {
   const result = validateConfig(config);
   assert.equal(result.schema_version, 1);
   assert.equal(result.models.length, 29);
-  assert.equal(Object.keys(result.providers).length, 5);
+  assert.equal(Object.keys(result.providers).length, 6);
   assert.deepEqual(result.routes, {});
   assert.deepEqual(result.quality, {});
   assert.deepEqual(result.limits, {});
@@ -137,6 +137,34 @@ test('rejects unknown provider hosts, insecure URLs, URL credentials, ports, que
   const cloudflare = validConfig();
   cloudflare.providers.cloudflare.base_url = 'https://api.cloudflare.com/client/v4/accounts/123456/ai/v1';
   assert.throws(() => validateConfig(cloudflare));
+});
+
+test('open_models_server accepts HTTPS custom hosts and loopback HTTP, but never LAN HTTP or unsafe URL parts', () => {
+  for (const base_url of [
+    'https://laptop.example.test/v1',
+    'https://tailnet.example.test:8443/openai/v1',
+    'http://127.0.0.1:11434/v1',
+    'http://[::1]:8080/v1',
+  ]) {
+    const config = validConfig();
+    config.providers.open_models_server.base_url = base_url;
+    config.models.push({ label: 'laptop-qwen', provider: 'open_models_server', model: 'ollama/qwen3.2:latest', enabled: true, extra: {} });
+    const result = validateConfig(config);
+    assert.equal(result.providers.open_models_server.base_url, base_url);
+    assert.equal(result.models.at(-1)?.model, 'ollama/qwen3.2:latest');
+  }
+  for (const base_url of [
+    'http://192.168.1.20:11434/v1',
+    'https://user:pass@laptop.example/v1',
+    'https://laptop.example:65536/v1',
+    'https://laptop.example/v1?key=secret',
+    'https://laptop.example/openai/../v1',
+    'https://laptop.example/v1/chat/completions',
+  ]) {
+    const config = validConfig();
+    config.providers.open_models_server.base_url = base_url;
+    assert.throws(() => validateConfig(config), `expected rejection: ${base_url}`);
+  }
 });
 
 test('all Standard and nonstandard role routes require core providers and a different-provider first fallback', () => {

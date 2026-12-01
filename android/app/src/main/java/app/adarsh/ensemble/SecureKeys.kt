@@ -82,12 +82,13 @@ class SecureKeys(private val ctx: Context) {
         /** Provider env names that have 3 slots: X, X_2, X_3 (Cloudflare: token + account id per slot). */
         private val SLOTTED = listOf(
             "GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-            "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY"
+            "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
+            "OPEN_MODELS_SERVER_API_KEY"
         )
 
         fun slots(base: String): List<String> = (1..KEY_SLOTS).map { if (it == 1) base else "${base}_$it" }
 
-        /** Keep in sync with android_entry.KEY_NAMES / config.SECRET_ENVS: 15 provider keys + 3 Cloudflare ids + Tavily. */
+        /** Keep in sync with android_entry.KEY_NAMES / config.SECRET_ENVS: hosted keys plus optional self-hosted key slots and Tavily. */
         val NAMES: List<String> = (1..KEY_SLOTS).flatMap { s -> SLOTTED.map { if (s == 1) it else "${it}_$s" } } +
             listOf("TAVILY_API_KEY")
     }

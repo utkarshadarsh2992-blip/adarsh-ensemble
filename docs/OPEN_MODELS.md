@@ -1,0 +1,43 @@
+# Open Models mode
+
+Sir ke latest scope ke mutabik ek separate `open_models` chat mode mein phone-offline aur API/server-online dono options hain. Latest explicit request targets Qwen3 0.6B on mobile and authorizes Website Studio plus this work to be pushed to `main`, preserving Standard 2.9/9.2 source/freshness/long-answer fixes and remote changes. Main push automatically runs the existing Android build/release workflow; no duplicate manual APK dispatch, live Controller deployment or production migration is part of this delivery.
+
+Latest clarification: abhi mobile use hoga, lekin future laptop support architecture mein abhi se rakhna hai. Cloud APIs ke saath separate Controller-owned `open_models_server` provider add hoga, jisme compatible laptop/server runtime ka endpoint aur exact model ID configure kiya ja sake. Desktop installer ya laptop par actual runtime/model installation is scope mein nahi hai. Koi universal all-model/all-hardware guarantee nahi: phone GGUF runtime aur remote runtime ki architecture/format/licence requirements apply hongi. Portable API text chat se larger compatible models use kiye ja sakenge.
+
+## Implementation
+
+Existing blue technical UI aur mobile chat composer reuse honge. Open Models ke model control se Offline / API selector, model management aur concise actual execution status milega. Model configuration snapshot har request ke saath jayega; running turn ko selector badalne se kisi doosre model par route nahi kiya jayega. Unsupported attachments/manual council answers clear error denge. Offline chat ko baad ke online turn ki implicit history se local-only mark karke exclude karna hai; offline output read-aloud ko online TTS se automatically nahi bhejna hai.
+
+Offline weights single-file GGUF hain, Android document picker se app-private storage mein imported, or fetched by the explicit fixed Qwen3 0.6B preset below. Runtime pinned llama.cpp CPU C++ via JNI hai, HTTP server nahi. Model IDs opaque hain; arbitrary filesystem paths, caller-supplied download URLs, automatic downloads aur cloud fallback allowed nahi. Import/download atomic, size/storage bounded aur interrupted copies cleaned hain. Context/tokens/threads bounded hain; real free RAM/storage checks, cancellation, serialized inference/load/unload, lifecycle cleanup aur honest errors apply. Compatible format ka matlab guaranteed architecture support nahi; corrupt/incompatible/split/oversized files reject hote hain. Actual-phone speed/RAM compatibility hardware milne tak unverified hai.
+
+API option existing Controller-enabled model registry ka selected alias use karega, configured provider endpoint/credentials, health/quota/accounting/cancellation ko reuse karke. Phone par new API-key fields nahi honge. Selection fail/disabled/missing credential hone par explicit error, Standard/council/other-model fallback nahi. Existing optional HTTP chat backend ko API payload forward karna hai; offline payload usko kabhi forward nahi hoga. Five existing cloud providers ke fixed HTTPS host rules unchanged rahenge. New `open_models_server` provider owner-managed custom trusted HTTPS endpoint/port ya desktop loopback HTTP permit karega; plaintext LAN HTTP nahi. `OPEN_MODELS_SERVER_API_KEY` Controller/native encrypted storage mein rahega; no-auth local server optional hoga. Chat requests URL/key override nahi kar sakti. API context client-side estimated prompt/output budget hai, remote runtime KV configuration nahi. Koi new production schema nahi; live Controller ko later authorized publish chahiye hoga.
+
+## Contracts and project structure
+
+`ui/src/js/03-modes.js` mode register karega; new Open Models UI module settings/model management own karega. `03-chat.js` request snapshot, local-only provenance aur streamed native text render karega. `07-backend.js` offline guard/API transport own karega; `00-android-bridge.js` native async management bind karega.
+
+`AdarshBridge.kt` offline mode ko `Engine.submit` se pehle local runtime par route karega, taaki inference Controller refresh/Python/cloud path na le. Native Open Models files app-private import/model lifecycle aur JNI C++ inference own karenge. CMake pinned llama.cpp source compile karega; Gradle existing ABIs/minSdk preserve karega. Local mode never starts an embedded network listener.
+
+`open_models.py` API-only registry list and selected-model handler own karega; `chat_adapter.py` ko early explicit dispatch milega before Standard/council/local actions. Tests mocked network/CPU use karenge; native compilation evidence real-device inference se alag report hogi.
+
+Management uses `open_models: {op:'models', backend:'api'}` for API catalog. Chat uses `mode:'open_models', open_models:{backend:'offline'|'api', model:'opaque local id or registry alias', context:2048, max_tokens:512, temperature:0.7}`. Native management bridge is `openModels(id, json)` with `op:status|import|download_qwen3_06b|load|unload|delete`; load/delete use `model`, never request ID. Native token progress prefix is `\u0001open_delta ` followed by JSON `{text: cumulativeText}`. Management/result contract is `{ok,models,loaded,busy,importing,device,error}`; models use opaque `id`, display `name` and `bytes`. Completed management responses clear busy/importing; an active-operation rejection does not. A successful preset request returns `downloaded_model`, which the UI selects without loading or running it. API catalog models use `id`, `name`, `provider`, `model`, `ready`. All UI content stays text/escaped DOM, never executes model output.
+
+## Qwen3 0.6B on mobile
+
+In the Android app choose **Open Models → Offline → Get Qwen3 0.6B**, confirm the **639 MB** download, keep the app open, and then tap **Load** beside the selected model. Once downloaded and loaded, text inference does not need internet. Weight download is the only opt-in network operation in the native model manager; chat, load and import never use HTTP or cloud inference. Other compatible GGUFs still use Import GGUF. No weights are bundled in the APK or Git repository.
+
+The preset uses the official `Qwen/Qwen3-0.6B-GGUF` repository, revision `23749fefcc72300e3a2ad315e1317431b06b590a`, file `Qwen3-0.6B-Q8_0.gguf`, **639446688 bytes**, SHA-256 `9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031`, Apache-2.0. The current official repository provides Q8_0, so no nonexistent official Q4 filename is assumed. HTTPS redirects are bounded and restricted to Hugging Face/CDN hosts, without application credentials. Downloaded bytes, size, GGUF header and hash must match before the app-private atomic commit. Interrupted copies are removed; matching installed preset metadata avoids downloading again. A slow connection can time out after 30 minutes and require a fresh download; resumable/background downloads are not implemented.
+
+For Qwen3, the native formatter adds the official empty-thinking assistant prefill so the default **2048-token context / 512 output tokens** is used for the visible answer, not an unbounded thinking phase. Recommended non-thinking top-k/top-p/presence sampling is applied. Byte-level Hindi/emoji tokens are buffered until a complete UTF-8 sequence exists before being sent to Java; token-limit truncation preserves a valid boundary. Runtime speed, thermal behavior and available RAM depend on the actual phone. Keep enough space for the model plus the app reserve; disk model size is not a RAM requirement estimate.
+
+Official preset sources: https://huggingface.co/Qwen/Qwen3-0.6B-GGUF and https://huggingface.co/api/models/Qwen/Qwen3-0.6B-GGUF?blobs=true . Non-thinking template: https://qwen.readthedocs.io/en/latest/_downloads/c101120b5bebcc2f12ec504fc93a965e/qwen3_nonthinking.jinja .
+
+## Verified runtime references
+
+Official Qwen docs confirm GGUF execution and Qwen3 support since llama.cpp b5092; not every open-weight architecture or size can run on a phone. Official llama.cpp Android docs prescribe NDK/CMake, bounded context, portable CPU flags and app-private model loading. Runtime pin selected from the live official release API: `v1.1.0`, commit `171527522610996f5f0acf12334e185156ca8f44`. Download integrity must be pinned too. Model licenses remain the user's responsibility; open weights do not always mean unrestricted open-source licensing.
+
+- https://qwen.readthedocs.io/en/latest/run_locally/llama.cpp.html
+- https://github.com/ggml-org/llama.cpp/blob/master/docs/android.md
+- https://github.com/ggml-org/llama.cpp/tree/master/examples/llama.android
+
+No model file is bundled or automatically downloaded. Compilation/native linking and sandbox/JVM inference evidence must be distinguished from Android-device testing; no actual phone was attached for this delivery.

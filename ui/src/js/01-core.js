@@ -265,7 +265,7 @@ function sourceLine(raw) {
 }
 
 function isSourcesHeading(line) {
-  return /^(?:#{1,4}\s*)?(?:\*{2}\s*)?sources(?:\s*:\s*|\s*\*{2}\s*:?\s*)$/i.test(String(line || '').trim());
+  return /^(?:#{1,4}\s*)?(?:\*{2}\s*)?sources(?: consulted)?(?:\s*:\s*|\s*\*{2}\s*:?\s*)$/i.test(String(line || '').trim());
 }
 
 function isSourceLine(line) {

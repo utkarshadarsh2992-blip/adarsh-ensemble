@@ -124,6 +124,36 @@ async def _read_limited_body(request: Request) -> bytes:
     return b"".join(chunks)
 
 
+async def _chat_until_disconnect(request: Request, body: dict):
+    """Cancel queued/in-flight Open Models work when its HTTP client leaves.
+
+    Native Android cancellation is handled separately by android_entry.  Cancelling
+    this task also cancels httpx's selected-provider await and releases the gate.
+    """
+    async def run():
+        async with _INFLIGHT:
+            return await chat_adapter.handle(body)
+
+    async def disconnected():
+        while not await request.is_disconnected():
+            await asyncio.sleep(0.25)
+
+    work = asyncio.create_task(run())
+    watcher = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait({work, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        if work in done:
+            return await work
+        # Observe monitor errors too; never leave a chargeable provider call behind.
+        await watcher
+        raise HTTPException(status_code=499, detail="Client disconnected")
+    finally:
+        for task in (work, watcher):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(work, watcher, return_exceptions=True)
+
+
 class UserAnswer(BaseModel):
     source: str = Field("", max_length=60)
     text: str = Field(min_length=1, max_length=12000)
@@ -223,6 +253,8 @@ async def api_chat(request: Request):
             raise HTTPException(status_code=400, detail="Body must be JSON") from None
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")
+        if body.get("mode") == "open_models" or isinstance(body.get("open_models"), dict):
+            return JSONResponse(await _chat_until_disconnect(request, body))
         async with _INFLIGHT:
             return JSONResponse(await chat_adapter.handle(body))
     except HTTPException:

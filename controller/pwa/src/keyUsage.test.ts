@@ -9,10 +9,10 @@ const base: Report = {
   providers: [],
 };
 
-test("a report always exposes 5 providers with three slots each, never inventing configured keys", () => {
+test("a report always exposes 6 providers with three slots each, never inventing configured keys", () => {
   const groups = keyUsageGroups(base);
-  assert.equal(groups.length, 5);
-  assert.equal(groups.flatMap((g) => g.slots).length, 15);
+  assert.equal(groups.length, 6);
+  assert.equal(groups.flatMap((g) => g.slots).length, 18);
   assert.ok(groups.every((g) => g.slots.every((s) => s.current === undefined)));
 });
 test("replacement key usage remains separate from previous and legacy slot counters", () => {

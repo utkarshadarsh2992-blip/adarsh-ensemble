@@ -4,6 +4,7 @@ export const PROVIDERS = [
   "gemini",
   "nvidia",
   "cloudflare",
+  "open_models_server",
 ] as const;
 export type Provider = (typeof PROVIDERS)[number];
 export const NAMES: Record<Provider, string> = {
@@ -12,6 +13,7 @@ export const NAMES: Record<Provider, string> = {
   gemini: "Gemini",
   nvidia: "NVIDIA",
   cloudflare: "Cloudflare",
+  open_models_server: "Laptop / self-hosted",
 };
 export const HOSTS: Record<Provider, string> = {
   groq: "api.groq.com",
@@ -19,6 +21,7 @@ export const HOSTS: Record<Provider, string> = {
   gemini: "generativelanguage.googleapis.com",
   nvidia: "integrate.api.nvidia.com",
   cloudflare: "api.cloudflare.com",
+  open_models_server: "custom HTTPS host or localhost loopback",
 };
 export type Model = {
   label: string;
@@ -145,6 +148,24 @@ export function endpointError(provider: Provider, raw: string): string | null {
       /(?:\/\.\.?\/)/i.test(raw)
     )
       return "Unsafe endpoint path.";
+    if (provider === "open_models_server") {
+      const u = new URL(raw);
+      const authority = raw.match(/^[a-z]+:\/\/([^/]+)/i)?.[1] ?? "";
+      if (
+        (u.protocol !== "https:" && u.protocol !== "http:") ||
+        !u.hostname || u.username || u.password || u.search || u.hash ||
+        !/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/.test(authority) ||
+        (u.port !== "" && (Number(u.port) < 1 || Number(u.port) > 65535))
+      ) return "Laptop / self-hosted endpoint ka URL invalid hai.";
+      const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+      if (host.startsWith(".") || host.endsWith(".") || host.includes(".."))
+        return "Endpoint host invalid hai.";
+      if (u.protocol === "http:" && !["localhost", "127.0.0.1", "::1"].includes(host))
+        return "LAN HTTP allowed nahi hai; HTTPS/Tailnet use karo.";
+      if (/\/(?:chat\/completions)\/?$/i.test(u.pathname))
+        return "Base URL do; chat/completions nahi.";
+      return null;
+    }
     const u = new URL(raw.replace("{CLOUDFLARE_ACCOUNT_ID}", "LOCAL_ACCOUNT"));
     const authority = raw.match(/^https:\/\/([^/]+)/i)?.[1]?.toLowerCase();
     if (

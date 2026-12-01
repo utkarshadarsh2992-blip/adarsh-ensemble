@@ -25,6 +25,7 @@ import app_context
 import pdf_make
 import pdf_read
 import sources
+import standard_sources
 import app_knowledge
 import bigtask
 import truth
@@ -344,7 +345,8 @@ def _attach_pdf(reply: dict, asked: str, rows: list[dict], mode: str = "") -> No
 async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice: bool, *,
                        research: bool = True, deep: bool = False, web: bool = True,
                        std: str = "2.9", learn: dict | None = None, deeper: bool = False,
-                       truth_opts: dict | None = None, live_delegate: bool = False) -> dict:
+                       truth_opts: dict | None = None, live_delegate: bool = False,
+                       candidate_sources: list[dict] | None = None) -> dict:
     """Standard mode: the configured Groq-only chain. It searches the web (Groq browser_search) and Wikipedia by itself
     when that helps. Never falls back to another provider; a failure comes back as a clear text reply.
     std "2.9" = short core answer + 'Gehrai mein jao' button; std "9.2" = one concept in full depth (learning.py).
@@ -390,11 +392,14 @@ async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice
             max_tokens=3600 if long_answer else (3000 if (depth == "detailed" or deep) else 1800),
             effort="medium" if (deep or long_answer) else "low", temperature=truth.temperature(truth_opts),
             budget=config.mode_timeout("standard"),
+            question=text, candidate_sources=candidate_sources or [],
         )
     except standard_agent.StandardError as e:
-        return {"type": "text", "text": str(e), "uiMode": "standard", "steps": ["Standard · Groq only"]}
+        return {"type": "text", "text": str(e), "uiMode": "standard", "steps": ["Standard · primary only (fallback off)"]}
     quota_spec = standard_agent._base_spec(out.get("used"))
     text_out, learned = learning.split_checks(out["text"], learn.get("known"))
+    if out.get("incomplete") and standard_agent.PARTIAL_NOTE not in text_out:
+        text_out += "\n\n" + standard_agent.PARTIAL_NOTE
     # fact-check: not for voice, and not for answers about sir's own records (research off = private context)
     checked = None
     wanted = research and truth.should_check(truth_opts, text_out, voice)
@@ -402,11 +407,18 @@ async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice
         wanted = False  # This Groq model's daily quota is running out: the optional call goes first
     if wanted:
         checked = await truth.check(text[:1500], text_out, out.get("evidence"), pipeline._language_hint(text, reply_lang))
+    display_sources = [{**s, "n": s.get("n", i)} for i, s in enumerate(out.get("sources") or [], 1)
+                       if isinstance(s, dict) and str(s.get("url") or "").startswith("https://")]
+    text_out = standard_sources.strip_unknown_citations(text_out, display_sources)
     if not voice or live_delegate:
-        text_out += standard_agent.sources_block(out["sources"])
-    steps = [f"Standard {std} · Groq {out['used']} (sirf Groq)"]
+        text_out += standard_sources.footer(display_sources)
+    provider = quota_spec.provider
+    provider_name = "Groq" if provider == "groq" else provider.title()
+    route = f"Groq {out['used']} (sirf Groq)" if provider == "groq" else f"{out['used']} · {provider_name} (fallback off)"
+    steps = [f"Standard {std} · {route}"]
     if out["searches"]:
-        steps.append(f"Web search x{out['searches']} (Groq built-in)")
+        lookup = "Groq built-in" if provider == "groq" else "Tavily"
+        steps.append(f"Web search x{out['searches']} ({lookup})")
     elif research and not web:
         steps.append("Built-in web search off (Settings) · Wikipedia on")
     if out["wiki"]:
@@ -417,15 +429,18 @@ async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice
         steps.append("Fact-check: chala nahi (Groq busy, ya jawab me check karne layak claim nahi mila)")
     steps.append(f"{out['secs']}s")
     rep = {"type": "text", "text": text_out, "steps": steps, "std": std}
-    if live_delegate:
-        rep["sources"] = [{"title": str(s.get("title") or "")[:160], "url": str(s.get("url") or "")[:500]}
-                          for s in out.get("sources", []) if isinstance(s, dict)]
+    if out.get("incomplete"):
+        rep["incomplete"] = True
+    if not voice or live_delegate:
+        rep["sources"] = display_sources
+    if out.get("freshness"):
+        rep["freshness"] = out["freshness"]
     if checked:
         rep["truth"] = {**checked, "level": truth_opts["level"]}
     left = 1.0 - health.used_frac(quota_spec)
     if left < 0.3:  # rate-limit awareness: the phone warns once a day when Groq's daily quota is running out
-        rep["quota"] = {"provider": "groq", "left": round(max(0.0, left), 2)}
-        steps.insert(-1, f"Groq ka aaj ka quota ~{int(round(max(0.0, left) * 100))}% bacha")
+        rep["quota"] = {"provider": provider, "left": round(max(0.0, left), 2)}
+        steps.insert(-1, f"{provider_name} ka aaj ka quota ~{int(round(max(0.0, left) * 100))}% bacha")
     if learned and not voice:
         if not learn.get("checks", True):
             learned["checks"] = []
@@ -568,6 +583,12 @@ async def handle(body: dict) -> dict | list[dict]:
     body = _bound_request(body)
     if body.get("ping"):
         return {"ok": True}
+    # Open Models is an explicit, text-only route.  Keep it ahead of tts,
+    # local actions, Standard, council, research, and source handling: this
+    # mode must never inherit those paths or their model fallbacks.
+    if isinstance(body.get("open_models"), dict) or body.get("mode") == "open_models":
+        import open_models
+        return await open_models.handle(body)
     if isinstance(body.get("tts"), dict):
         import voice
         return await voice.handle(body["tts"])  # natural voice for a reply: no chat model involved
@@ -664,30 +685,33 @@ async def handle(body: dict) -> dict | list[dict]:
     src_block, src_rows = ("", [])
     if rp.get("research") != "off" and not has_records and len(str(text or "").split()) >= 3:
         src_block, src_rows = await sources.gather(text)
+    quick_standard = QUICK_STANDARD and source == "auto" and ui_mode == "standard"
+    if quick_standard:
+        # Standard merges candidates and fetched/tool sources in ONE ID pool after context fitting. Never
+        # embed a separate S1 table here or attach rows hidden by the private/PDF context character budget.
+        src_block = ""
     # Personal context is marked separately so fallback providers can remove it without losing task material.
     # Legacy ordering contract: (app_context.philosophy(body) + pdf_block + src_block + extra).
     extra = (extra + pdf_block + src_block + task_extra)[:6000]
     learn = learning.options(body)
     truth_opts = _effective_truth_options(body)
-    if QUICK_STANDARD and source == "auto" and ui_mode == "standard":
+    if quick_standard:
         # Permitted personal app records stay out of web/Wikipedia searches: research is off for those questions.
         q_text, q_extra, cut_note = _fit(text, extra)
         quick = await _quick_reply(q_text, q_extra, reply_lang, depth, bool(meta.get("voice")),
-                                   research=not has_records, deep=bool(meta.get("deep")), web=web_search,
+                                   research=not has_records and rp.get("research") != "off",
+                                   deep=bool(meta.get("deep")), web=web_search,
                                    std=learning.std_style(body), learn=learn, deeper=bool(meta.get("deeper")),
-                                   truth_opts=truth_opts, live_delegate=bool(meta.get("live_delegate")))
-        quick["text"] = sources.strip_invalid_citations(quick.get("text") or "", src_rows)
+                                   truth_opts=truth_opts, live_delegate=bool(meta.get("live_delegate")),
+                                   candidate_sources=src_rows)
         if cut_note:
             quick["text"] += "\n\n" + cut_note
-        if src_rows:
-            quick["sources"] = src_rows
-            quick["text"] += sources.footer(src_rows)
         if pdf_names:
             quick["text"] += "\n\n*PDF padha: " + ", ".join(pdf_names) + "*"
         elif body.get("attachments"):
             quick["text"] += "\n\n*Attachment nahi padha; sirf text gaya.*"
         if _wants_pdf(text):
-            _attach_pdf(quick, text, src_rows, str(body.get("mode") or ui_mode))
+            _attach_pdf(quick, text, quick.get("sources") or [], str(body.get("mode") or ui_mode))
         return [quick]
     q_text, q_extra, cut_note = _fit(text, extra)
     question = q_text + q_extra

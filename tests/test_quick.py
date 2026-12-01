@@ -143,7 +143,7 @@ def test_live_delegate_returns_clickable_sources_and_respects_search_setting(mon
         "access": {"localRead": False, "personalOnline": False, "currentChat": False, "oldChats": False},
     }))
     assert quick[-1][2]["web"] is False, "Live delegation respects the app's web-search-off setting"
-    assert out[0]["sources"] == [{"title": "Lunar eclipse", "url": "https://en.wikipedia.org/wiki/Lunar_eclipse"}]
+    assert out[0]["sources"] == [{"n": 1, "title": "Lunar eclipse", "url": "https://en.wikipedia.org/wiki/Lunar_eclipse"}]
     assert "[Lunar eclipse](https://en.wikipedia.org/wiki/Lunar_eclipse)" in out[0]["text"]
 
 

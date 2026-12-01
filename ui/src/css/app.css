@@ -148,7 +148,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .prose p{margin:0 0 .9em}.prose p:last-child{margin-bottom:0}
 .prose ul,.prose ol{margin:0 0 .9em;padding-left:1.35em}.prose li{margin:.3em 0}.prose li::marker{color:var(--muted)}
 .prose strong{font-weight:600}
-.prose h3,.prose h4{position:relative;display:flex;align-items:baseline;gap:8px;overflow-wrap:anywhere;cursor:pointer}
+.prose h3,.prose h4{position:relative;display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%;overflow-wrap:anywhere;cursor:pointer}
 .prose h3{margin:1.25em 0 .4em;font:500 21px/1.3 var(--reply)}
 .prose h4{margin:1.05em 0 .35em;font:500 18px/1.35 var(--reply)}
 .prose h3:first-child,.prose h4:first-child{margin-top:0}
@@ -167,7 +167,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .copy-list>ul,.copy-list>ol{padding-right:28px}
 
 /* code block: language label + copy */
-.codeblock{margin:.3em 0 1em;background:var(--code);border:1px solid var(--line);border-radius:var(--r-m);overflow:hidden;font-family:var(--sans)}
+.codeblock{margin:.3em 0 1em;max-width:100%;background:var(--code);border:1px solid var(--line);border-radius:var(--r-m);overflow:hidden;font-family:var(--sans)}
 .cb-head{display:flex;align-items:center;justify-content:space-between;padding:4px 6px 4px 14px;border-bottom:1px solid var(--line);color:var(--muted)}
 .cb-lang{font:500 11.5px var(--mono);letter-spacing:.04em;text-transform:lowercase}
 .cb-copy{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:8px;font:500 12px var(--sans);color:var(--muted)}
@@ -176,7 +176,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .prose .codeblock code{background:none;padding:0;font:400 13px/1.6 var(--mono);color:var(--fg)}
 
 /* tables */
-.mdtable{margin:.3em 0 1em;border:1px solid var(--line);border-radius:var(--r-m);overflow-x:auto;font-family:var(--sans);background:var(--paper);-webkit-overflow-scrolling:touch}
+.mdtable{margin:.3em 0 1em;max-width:100%;border:1px solid var(--line);border-radius:var(--r-m);overflow-x:auto;font-family:var(--sans);background:var(--paper);-webkit-overflow-scrolling:touch}
 table.md{border-collapse:collapse;width:100%;font-size:14px;line-height:1.45}
 table.md th{background:var(--card);font-weight:600;font-size:12.5px;text-align:left;white-space:nowrap}
 table.md th,table.md td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
@@ -193,8 +193,8 @@ table.md td:first-child{font-weight:500}
 
 /* maths (01-math.js) */
 :is(.math,.mathblock){font-family:var(--reply);line-height:1.2}
-.math{font-size:1.04em;white-space:nowrap}
-.mathblock{display:block;text-align:center;margin:.45em 0 1em;font-size:1.2em;overflow-x:auto;padding:6px 2px;line-height:1.55}
+.math{font-size:1.04em;white-space:normal;overflow-wrap:anywhere}
+.mathblock{display:block;max-width:100%;text-align:center;margin:.45em 0 1em;font-size:1.2em;overflow-x:auto;padding:6px 2px;line-height:1.55}
 :is(.math,.mathblock) i{font-style:italic}
 :is(.math,.mathblock) .rm{font-style:normal}
 :is(.math,.mathblock) .fn{margin-right:.14em}
@@ -208,7 +208,7 @@ table.md td:first-child{font-weight:500}
 :is(.math,.mathblock) .frac{display:inline-flex;flex-direction:column;align-items:center;vertical-align:middle;margin:0 .15em;font-size:.95em;line-height:1.25}
 :is(.math,.mathblock) .frac .n{padding:0 .25em .06em;border-bottom:1px solid currentColor}
 :is(.math,.mathblock) .frac .d{padding:.06em .25em 0}
-:is(.math,.mathblock) .sqrt{white-space:nowrap}
+:is(.math,.mathblock) .sqrt{white-space:normal;overflow-wrap:anywhere}
 :is(.math,.mathblock) .sqrt .rad{display:inline-block;border-top:1px solid currentColor;padding:0 .12em;line-height:1.1;margin-left:-.04em}
 :is(.math,.mathblock) .sqrt .ri{font-size:.55em;margin-right:-.2em;vertical-align:.7em}
 :is(.math,.mathblock) .ov{border-top:1px solid currentColor}
@@ -818,3 +818,30 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 /* Thinking indicator: three nodes in a tilted 3D triangle, rotating, with edges that light up in turn (connecting) */
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
+/* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
+.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans)}
+.open-model-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.open-model-head b{font:600 13px/1.2 var(--mono);letter-spacing:.04em;color:var(--sel);text-transform:uppercase}
+.open-model-head small,.open-model-note,.open-model-device{color:var(--muted);font-size:12.5px;line-height:1.4;margin:0}
+.open-model-active{font:500 10px/1 var(--mono);color:var(--sel);white-space:nowrap;padding-top:3px}
+.open-model-backend{margin-bottom:10px}
+.open-model-body{display:flex;flex-direction:column;gap:9px}
+.open-model-buttons{display:flex;gap:8px;flex-wrap:wrap}
+.open-model-buttons .btn{height:36px;padding:0 13px;font-size:13px}
+.open-model-error{margin:0;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--bad) 10%,transparent);color:var(--bad);font-size:12.5px;line-height:1.4}
+.open-model-list{display:flex;flex-direction:column;gap:6px}
+.open-model-row{display:flex;align-items:stretch;gap:6px;min-width:0}
+.open-model-pick{display:flex;align-items:center;gap:9px;flex:1;min-width:0;text-align:left;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--paper)}
+.open-model-pick.selected{border-color:var(--sel);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sel) 30%,transparent)}
+.open-model-pick:disabled{opacity:.48}
+.open-model-radio{width:12px;height:12px;border:1.5px solid var(--muted);border-radius:50%;flex:none}
+.open-model-pick.selected .open-model-radio{border:4px solid var(--sel)}
+.open-model-copy{display:flex;flex-direction:column;gap:2px;min-width:0;overflow:hidden}
+.open-model-copy b{font:500 13px/1.25 var(--sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-model-copy small{font:400 11px/1.3 var(--mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-model-actions{display:flex;align-items:center;gap:4px;flex:none}
+.open-model-actions .btn{height:auto;min-height:32px;padding:0 8px;font-size:11px}
+.open-delta{padding:9px 0;color:var(--fg);font-family:var(--reply);font-size:17px;line-height:1.68}
+.open-delta-label{display:block;margin-bottom:5px;color:var(--accent);font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.open-delta .prose{font:inherit;color:inherit}

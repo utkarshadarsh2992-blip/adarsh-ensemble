@@ -36,7 +36,7 @@ test("slot catalog distinguishes Answer/research Tavily from News Tavily scopes"
   assert.equal(
     CREDENTIAL_SLOTS.filter((s) => s.scope === "app" && s.provider !== "tavily")
       .length,
-    15,
+    18,
   );
   assert.equal(
     CREDENTIAL_SLOTS.filter(

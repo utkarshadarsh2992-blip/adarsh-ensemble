@@ -4,6 +4,7 @@ export const PROVIDER_HOSTS = {
   gemini: 'generativelanguage.googleapis.com',
   nvidia: 'integrate.api.nvidia.com',
   cloudflare: 'api.cloudflare.com',
+  open_models_server: '',
 } as const;
 
 export type ProviderId = keyof typeof PROVIDER_HOSTS;
@@ -101,6 +102,7 @@ const labelPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const knownFeatures = new Set(['standard', 'briefing', 'checks', 'factcheck', 'guard', 'voice', 'news', 'council', 'other']);
 const providerNames: Record<ProviderId, string> = {
   groq: 'Groq', openrouter: 'OpenRouter', gemini: 'Gemini', nvidia: 'NVIDIA', cloudflare: 'Cloudflare',
+  open_models_server: 'Laptop / self-hosted',
 };
 
 export const DEFAULT_PROVIDERS: ControllerConfig['providers'] = {
@@ -109,6 +111,7 @@ export const DEFAULT_PROVIDERS: ControllerConfig['providers'] = {
   gemini: { base_url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   nvidia: { base_url: 'https://integrate.api.nvidia.com/v1' },
   cloudflare: { base_url: 'https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1' },
+  open_models_server: { base_url: 'http://127.0.0.1:11434/v1' },
 };
 
 // Registry labels, IDs, and safe extras mirror the bundled config.py registry. Keys and endpoint credentials are never included.
@@ -262,7 +265,27 @@ const routePattern = /^mode:(?:standard|verified|physics|math|business|coding):(
 function validateBaseUrl(provider: ProviderId, raw: unknown): string {
   const value = boundedString(raw, 500, 'invalid_config');
   if (looksSecretLike(value)) fault(400, 'invalid_config');
-  if (value !== value.trim() || /[\s\u0000-\u001f\u007f\\]/.test(value) || /[?#]/.test(value)) fault(400, 'invalid_config');
+  if (value !== value.trim() || /[\s\u0000-\u001f\u007f\\]/.test(value) || /[%?#]/.test(value)) fault(400, 'invalid_config');
+  if (provider === 'open_models_server') {
+    let url: URL;
+    try { url = new URL(value); } catch { fault(400, 'invalid_config'); }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') fault(400, 'invalid_config');
+    if (url.username || url.password || url.search || url.hash || !url.hostname) fault(400, 'invalid_config');
+    if (url.port && (!/^\d+$/.test(url.port) || Number(url.port) < 1 || Number(url.port) > 65535)) fault(400, 'invalid_config');
+    const authority = value.match(/^[a-z]+:\/\/([^/]+)/i)?.[1] || '';
+    if (!/^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/.test(authority)) fault(400, 'invalid_config');
+    const rawPath = value.match(/^[a-z]+:\/\/[^/]+(\/[^?#]*)?$/i)?.[1] || '/';
+    if (rawPath.split('/').some((segment) => segment === '.' || segment === '..')) fault(400, 'invalid_config');
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (host.startsWith('.') || host.endsWith('.') || host.includes('..')) fault(400, 'invalid_config');
+    if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '::1'].includes(host)) fault(400, 'invalid_config');
+    if (url.pathname.includes('%')) fault(400, 'invalid_config');
+    for (const segment of url.pathname.split('/')) {
+      if (segment === '.' || segment === '..' || segment.includes('\\') || /[\u0000-\u001f\u007f]/.test(segment)) fault(400, 'invalid_config');
+    }
+    if (/\/(?:chat\/completions)\/?$/i.test(url.pathname)) fault(400, 'invalid_config');
+    return value.replace(/\/$/, '');
+  }
   const match = /^https:\/\/([^/?#]+)([^?#]*)$/i.exec(value);
   if (!match) fault(400, 'invalid_config');
   const authority = match[1];
@@ -308,7 +331,9 @@ export function validateConfig(input: unknown): ControllerConfig {
   exactKeys(input.providers, providerIds);
   const providers = {} as ControllerConfig['providers'];
   for (const id of providerIds) {
-    const provider = input.providers[id];
+    const provider = input.providers[id] === undefined && id === 'open_models_server'
+      ? DEFAULT_PROVIDERS.open_models_server
+      : input.providers[id];
     if (!isObject(provider)) fault(400, 'invalid_config');
     exactKeys(provider, ['base_url']);
     providers[id] = { base_url: validateBaseUrl(id, provider.base_url) };

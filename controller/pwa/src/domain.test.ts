@@ -26,6 +26,7 @@ const base: Config = {
       base_url:
         "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
     },
+    open_models_server: { base_url: "http://127.0.0.1:11434/v1" },
   },
   models: [
     {
