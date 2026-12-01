@@ -12,7 +12,9 @@ const SITE_SRC = read('src/js/04-site.js');
 
 function load(backend, extra = {}) {
   const calls = [];
-  const ctx = { Backend: { site: async (op, o) => { calls.push(op); return backend(op, o); } }, App: { show() {} },
+  const fakeBackend = { site: async (op, o) => { calls.push(op); return backend(op, o); } };
+  if (extra.native !== undefined) fakeBackend.isNative = () => !!extra.native;
+  const ctx = { Backend: fakeBackend, App: { show() {} },
     confirmSheet: (o) => { ctx._sheets.push(o); }, _sheets: [], toast() {}, h() { throw new Error('no DOM in this test'); }, icon() {}, console,
     AbortController, DOMException, setTimeout, clearTimeout, atob, Uint8Array, Blob, URL, document: {}, window: {}, ...extra };
   vm.createContext(ctx);
@@ -110,7 +112,7 @@ test('back(): home+idle is not handled (app leaves); dirty opens the discard she
 test('flow: generate sends brief, answers and confirmed proposal; success opens the project', async () => {
   const { Site, calls } = load((op) => op.op === 'list' ? ok({ projects: [] }) : ok({ project: P() }));
   Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio', pagesText: 'Home, Projects', direction: 'dark',
-    plan: { questions: [{ id: 'aud', question: 'Audience?' }] }, answers: { aud: 'Recruiters' } });
+    plan: { questions: [{ id: 'aud', question: 'Audience?' }], proposal: { pages: ['Home', 'Projects'], direction: 'dark' } }, answers: { aud: 'Recruiters' } });
   await Site.flows.generate();
   const g = calls.find(c => c.op === 'generate');
   assert.deepEqual(J(g.proposal), { pages: ['Home', 'Projects'], direction: 'dark' });
@@ -194,7 +196,7 @@ test('flow: native preview failure is reported and nothing is marked', async () 
 test('flow: export saves through native saveZip and reports it as exported, not published', async () => {
   let saved;
   const win = { AdarshNative: { saveZip: (n, b) => { saved = [n, b]; return JSON.stringify({ ok: true, name: n, path: 'Download/Adarsh/' + n }); } } };
-  const { Site, calls } = load((op) => op.op === 'export' ? ok({ name: 'robot-v1.zip', base64: 'UEsDBA==' }) : op.op === 'get' ? ok({ project: P({ exported_version: 1 }) }) : ok({ projects: [] }), { window: win });
+  const { Site, calls } = load((op) => op.op === 'export' ? ok({ name: 'robot-v1.zip', base64: 'UEsDBA==' }) : op.op === 'get' ? ok({ project: P({ exported_version: 1 }) }) : op.op === 'mark' ? ok({ project: P({ exported_version: 1 }) }) : ok({ projects: [] }), { window: win });
   Site._set({ ...Site.initial(), screen: 'project', project: P() });
   await Site.flows.exportZip();
   assert.deepEqual(saved, ['robot-v1.zip', 'UEsDBA==']);
@@ -286,4 +288,184 @@ test('flow: skip questions omits their answers but retains the choices if genera
   assert.deepEqual(J(calls[0].answers), []);
   assert.equal(Site.state.answers.audience, 'Teams');
   assert.equal(Site.state.screen, 'plan');
+});
+
+
+test('home Continue chooses the retained plan or brief and does not dismiss a failure', async () => {
+  const { Site } = load(() => ok({ projects: [] }));
+  Site._set({ ...Site.initial(), screen: 'home', draftAvailable: true, brief: 'robotics portfolio',
+    plan: { questions: [], proposal: { pages: ['Home'], direction: 'blue' } },
+    error: { code: 'model_failed', message: 'kept failure' } });
+  await Site.flows.continueDraft();
+  assert.equal(Site.state.screen, 'plan');
+  assert.equal(Site.state.error.code, 'model_failed');
+
+  Site._set({ ...Site.initial(), screen: 'home', draftAvailable: true, brief: 'robotics portfolio' });
+  await Site.flows.continueDraft();
+  assert.equal(Site.state.screen, 'brief');
+});
+
+test('malformed plan never reaches the engine and malformed project success is rejected', async () => {
+  const { Site, calls } = load((op) => op.op === 'generate' ? ok({ project: { id: 'robot-ab12cd' } }) : ok({ projects: [] }), { native: true });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio',
+    plan: { questions: [{ id: 'bad', question: 4 }], proposal: { pages: ['Home'], direction: 'blue' } } });
+  await Site.flows.generate();
+  assert.equal(calls.some(c => c.op === 'generate'), false);
+
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio',
+    plan: { questions: [], proposal: { pages: ['Home'], direction: 'blue' } } });
+  await Site.flows.generate();
+  assert.equal(Site.state.error.code, 'bad_response');
+  assert.equal(Site.state.project, null);
+});
+
+test('a failed running workspace save blocks the provider and clears the transient job', async () => {
+  let saves = 0;
+  const { Site, calls } = load((op) => {
+    if (op.op === 'workspace_save') return ++saves === 1 ? ok({}) : { ok: false, code: 'storage', error: 'phone full' };
+    return ok({ projects: [] });
+  }, { native: true });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio',
+    plan: { questions: [], proposal: { pages: ['Home'], direction: 'blue' } } });
+  await Site.flows.generate();
+  assert.equal(calls.some(c => c.op === 'generate'), false);
+  assert.equal(Site.state.phase, 'idle');
+  assert.equal(Site.state.job, null);
+  assert.equal(Site.state.storageError.code, 'storage');
+});
+
+test('Back waits for a real workspace flush and does not navigate after a failed save', async () => {
+  const { Site } = load((op) => op.op === 'workspace_save' ? { ok: false, code: 'storage', error: 'phone full' } : ok({}), { native: true });
+  Site._set({ ...Site.initial(), screen: 'brief', brief: 'robotics portfolio' });
+  assert.equal(Site.back(), true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(Site.state.screen, 'brief');
+});
+
+test('a late file read cannot reopen an edit after Back changes context', async () => {
+  let resolveRead;
+  const { Site } = load((op) => op.op === 'read_file' ? new Promise(resolve => { resolveRead = resolve; }) : ok({}), { native: false });
+  Site._set({ ...Site.initial(), screen: 'project', tab: 'files', project: P() });
+  const readRun = Site.flows.openFile('index.html');
+  assert.equal(Site.back(), true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  resolveRead(ok({ content: '<h1>stale</h1>' }));
+  await readRun;
+  assert.equal(Site.state.screen, 'home');
+  assert.equal(Site.state.edit, null);
+});
+
+
+test('native flow: malformed success is an explicit bad_response and keeps the last-good project', async () => {
+  const { Site } = load((op) => op.op === 'generate' ? ok({}) : ok({ projects: [] }), { native: true });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio', plan: { questions: [], proposal: { pages: ['Home'], direction: '' } }, project: P() });
+  await Site.flows.generate();
+  assert.equal(Site.state.error.code, 'bad_response');
+  assert.equal(Site.state.project.id, 'robot-ab12cd');
+});
+
+test('native flow: late cancelled result is ignored and saved-project list is refreshed', async () => {
+  let resolveGenerate;
+  const calls = [];
+  const { Site } = load(async (op) => {
+    calls.push(op.op);
+    if (op.op === 'generate') return new Promise(resolve => { resolveGenerate = resolve; });
+    if (op.op === 'list') return ok({ projects: [P({ current: 2, latest: 2 })] });
+    return ok({});
+  }, { native: true });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio', plan: { questions: [], proposal: { pages: ['Home'], direction: '' } } });
+  const run = Site.flows.generate();
+  await new Promise(r => setTimeout(r, 0));
+  Site.flows.cancel();
+  assert.equal(Site.state.error.code, 'cancelled');
+  resolveGenerate(ok({ project: P({ current: 2, latest: 2 }) }));
+  await run;
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(Site.state.error.code, 'cancelled');
+  assert.ok(calls.filter(x => x === 'list').length >= 1);
+});
+
+test('native workspace recovery restores choices, edit, error and reopens only the saved project id', async () => {
+  const workspace = { schema: 1, screen: 'project', tab: 'files', brief: 'phone draft', plan: { questions: [{ id: 'audience', question: 'Audience?' }], proposal: { pages: ['Home'], direction: 'blue' } }, answers: { audience: 'Teams' }, pagesText: 'Home', direction: 'blue', instruction: 'smaller header', project_id: 'robot-ab12cd', log: [{ who: 'you', text: 'x' }], edit: { path: 'index.html', text: 'draft', orig: 'old' }, error: { code: 'model_failed', message: 'kept error' }, job: { op: 'generate', stage: 'Writing index.html', startedAt: 10, status: 'failed', endedAt: 20 } };
+  const { Site, calls } = load((op) => op.op === 'workspace_get' ? ok({ workspace }) : op.op === 'get' ? ok({ project: P() }) : ok({}), { native: true });
+  await Site.flows.recover();
+  assert.equal(Site.state.screen, 'project');
+  assert.equal(Site.state.tab, 'files');
+  assert.equal(Site.state.answers.audience, 'Teams');
+  assert.equal(Site.state.edit.text, 'draft');
+  assert.equal(Site.state.error.code, 'model_failed');
+  assert.deepEqual(calls.map(x => x.op), ['workspace_get', 'get']);
+});
+
+test('native workspace recovery makes a running job explicit interrupted error', async () => {
+  const workspace = { schema: 1, screen: 'plan', tab: 'chat', brief: 'phone draft', plan: null, answers: {}, pagesText: '', direction: '', instruction: '', project_id: null, log: [], edit: null, error: null, job: { op: 'generate', stage: 'Writing website', startedAt: 10, status: 'running' } };
+  const { Site } = load((op) => op.op === 'workspace_get' ? ok({ workspace }) : ok({}), { native: true });
+  await Site.flows.recover();
+  assert.equal(Site.state.error.code, 'interrupted');
+  assert.equal(Site.state.job.status, 'failed');
+});
+
+test('native workspace saves are serialized and never let an older write finish last', async () => {
+  const order = [];
+  let releaseFirst;
+  const { Site } = load(async (op) => {
+    if (op.op !== 'workspace_save') return ok({ projects: [] });
+    order.push(op.workspace.brief);
+    if (order.length === 1) await new Promise(resolve => { releaseFirst = resolve; });
+    return ok({});
+  }, { native: true });
+  Site._set({ ...Site.initial(), brief: 'first' });
+  const first = Site.flows.flush();
+  await new Promise(r => setTimeout(r, 0));
+  Site._set({ ...Site.initial(), brief: 'second' });
+  const second = Site.flows.flush();
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ['first', 'second']);
+});
+
+test('native progress stores actual stage and elapsed job data without percentage text', async () => {
+  let resolveGenerate, request;
+  const { Site } = load(async (op, opts) => {
+    if (op.op === 'generate') { request = opts; return new Promise(resolve => { resolveGenerate = resolve; }); }
+    return ok({ projects: [] });
+  }, { native: true });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio', plan: { questions: [], proposal: { pages: ['Home'], direction: '' } } });
+  const run = Site.flows.generate();
+  await new Promise(r => setTimeout(r, 0));
+  request.onProgress('Writing index.html');
+  assert.equal(Site.state.job.stage, 'Writing index.html');
+  assert.equal(Site.state.job.status, 'running');
+  assert.doesNotMatch(Site.state.job.stage, /%/);
+  resolveGenerate(ok({ project: P() }));
+  await run;
+});
+
+test('native retry reuses the exact last request, including skip-questions and replacement fields', async () => {
+  const requests = [];
+  const { Site } = load(async (op) => {
+    if (op.op === 'generate') { requests.push(op); return requests.length === 1 ? { ok: false, code: 'model_failed', error: 'try again' } : ok({ project: P() }); }
+    return ok({ projects: [] });
+  }, { native: true });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio', pagesText: 'Home', direction: 'blue', plan: { questions: [{ id: 'a', question: 'Audience?' }], proposal: { pages: ['Home'], direction: 'blue' } }, answers: { a: 'Teams' } });
+  await Site.flows.generate(undefined, true);
+  const first = JSON.parse(JSON.stringify(requests[0]));
+  await Site.flows.retry();
+  assert.deepEqual(J(requests[1]), first);
+  assert.equal(Site.state.screen, 'project');
+});
+
+test('native delete: active project clears the saved workspace after deletion', async () => {
+  const order = [];
+  const { Site, ctx } = load(async (op) => {
+    order.push(op.op);
+    if (op.op === 'delete') return ok({ deleted: op.project_id });
+    return ok({ projects: [] });
+  }, { native: true });
+  Site._set({ ...Site.initial(), screen: 'project', project: P(), projects: [P()] });
+  Site.flows.deleteProject(P());
+  await ctx._sheets[0].onYes();
+  assert.equal(Site.state.screen, 'home');
+  assert.equal(Site.state.draftAvailable, false);
+  assert.ok(order.indexOf('workspace_clear') > order.indexOf('delete'));
 });

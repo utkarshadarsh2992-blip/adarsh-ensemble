@@ -297,16 +297,15 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
         if not site_builder.is_model_op(op):
             return json.dumps(site_builder.handle_local(op))
         if not any(v.api_key for v in config.PROVIDERS.values()):
-            return json.dumps({"ok": False, "code": "no_keys", "error": "No API key is set. Add one in Settings > API keys."})
-        if progress is not None:
-            progress.accept("Website builder: Website model se likh raha hai…")
+            return json.dumps({"ok": False, "code": "no_keys", "error": "No Website model is configured. Add or enable one in Controller > Keys & settings."})
+        site_progress = (lambda message: progress.accept(message)) if progress is not None else None
         budget_kind = "callBudgetSeconds" if op.get("op") == "plan" else "generationSeconds"
         budget_default = site_builder.CALL_BUDGET_S if op.get("op") == "plan" else site_builder.GENERATION_BUDGET_S
         # The native guard covers cleanup/storage too, but must not preempt the owner's Website budget.
         limit = max(float(os.getenv("ANDROID_SITE_TIMEOUT_S", "900")),
                     config.website_timeout(budget_kind, budget_default) + 30)
         try:
-            return json.dumps(_run_cancellable(lambda: site_builder.handle_model(op), limit, request_id))
+            return json.dumps(_run_cancellable(lambda: site_builder.handle_model(op, on_progress=site_progress), limit, request_id))
         except asyncio.CancelledError:
             return json.dumps({"ok": False, "code": "cancelled", "error": "Stopped. Your project was not changed."})
         except asyncio.TimeoutError:

@@ -41,7 +41,9 @@ const App = (() => {
     clearTimeout(navTimer); navTimer = setTimeout(() => el.classList.remove('nav-in'), 700);
   }
   function show(name) {
-    const prev = view; view = name;
+    const prev = view;
+    if (prev === 'site' && name !== 'site') Site.suspend();
+    view = name;
     if (prev !== name) document.documentElement.setAttribute('data-nav', name === 'chat' ? 'back' : 'fwd');
     $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
     if (prev !== name) navIn($('#v-' + name));

@@ -422,7 +422,8 @@ def test_uses_dedicated_website_route_not_coding_route_or_a_hardcoded_model(monk
     assert seen and all(s["label"].split("#")[0] in allowed or s["label"] in allowed for s in seen)
     assert seen[0]["label"] == "gemini-3.8-flash"
     assert seen[0]["max_tokens"] == sb.MANIFEST_MAX_TOKENS
-    assert all(s["require_complete"] for s in seen)
+    assert all(s["require_complete"] for s in seen if s["stage"] != "site:file")
+    assert all(not s["require_complete"] for s in seen if s["stage"] == "site:file")
     assert all(s["max_tokens"] == sb.FILE_MAX_TOKENS for s in seen if s["stage"] == "site:file")
     assert seen[0]["timeout"] == sb.CALL_TIMEOUT_S
     assert p["state"] == "generated"
@@ -473,10 +474,10 @@ def test_error_text_has_no_keys(monkeypatch):
         raise llm.LLMError("x: no model could answer: {'m': 'HTTP 401 Bearer abcdefghijklmnopqrstuvwx'}")
 
     monkeypatch.setattr(llm, "chat", boom)
-    import android_entry
     r = run(sb.handle_model({"op": "generate", "brief": "A clean robotics portfolio"}))
     assert r["ok"] is False and r["code"] == "model_failed"
-    assert "abcdefghijklmnopqrstuvwx" not in android_entry._scrub(r["error"])
+    assert "abcdefghijklmnopqrstuvwx" not in r["error"]
+    assert "Bearer" not in r["error"]
 
 
 # ----------------------------------------------------------------------------- plan / questions
@@ -661,3 +662,146 @@ def test_android_website_guard_accommodates_controller_budget(monkeypatch, entry
     monkeypatch.setattr(entry, "_run_cancellable", fake_run)
     result = json.loads(entry.handle(json.dumps({"site": {"op": op, "brief": "A robotics portfolio"}})))
     assert result["ok"] and limits == [expected]
+
+
+# ----------------------------------------------------------------------------- native-only workspace and contextual website progress
+
+def _workspace(**overrides):
+    value = {
+        "schema": 1, "screen": "plan", "tab": "chat", "brief": "A robotics portfolio",
+        "plan": {"ready": True, "questions": [{"id": "audience", "question": "Who is it for?",
+                                                  "options": ["Clients", "Teams"]}],
+                 "proposal": {"pages": ["Home", "Projects"], "direction": "calm and technical"}},
+        "answers": {"audience": "Clients"}, "pagesText": "Home, Projects", "direction": "calm",
+        "instruction": "Make the header clearer", "project_id": None,
+        "log": [{"who": "you", "text": "Build it"}, {"who": "adarsh", "text": "Plan ready"}],
+        "edit": None, "error": None, "job": None,
+    }
+    value.update(overrides)
+    return value
+
+
+def test_workspace_round_trip_is_fixed_and_not_a_project(tmp_path):
+    saved = sb.handle_local({"op": "workspace_save", "workspace": _workspace()})
+    assert saved["ok"] and saved["workspace"]["schema"] == 1
+    assert os.path.isfile(os.path.join(sb.sites_root(), ".workspace.json"))
+    assert sb.list_projects() == []
+    got = sb.handle_local({"op": "workspace_get"})
+    assert got == saved
+    assert sb.handle_local({"op": "workspace_clear"}) == {"ok": True}
+    assert sb.handle_local({"op": "workspace_get"}) == {"ok": True, "workspace": None}
+
+
+@pytest.mark.parametrize("bad", [
+    {"brief": "x" * (sb.MAX_BRIEF_CHARS + 1)},
+    {"instruction": "x" * (sb.MAX_INSTRUCTION_CHARS + 1)},
+    {"edit": {"path": "../escape.html", "text": "x", "orig": None}},
+    {"brief": "Bearer " + "a" * 30},
+    {"api_key": "gsk_" + "a" * 30},
+])
+def test_workspace_rejects_limits_secrets_and_dangerous_paths(bad):
+    value = _workspace(**bad)
+    result = sb.handle_local({"op": "workspace_save", "workspace": value})
+    assert result["ok"] is False and result["code"] in {"workspace_limit", "workspace_secret", "bad_path"}
+    assert sb.handle_local({"op": "workspace_get"})["workspace"] is None
+
+
+def test_workspace_running_job_is_returned_as_interrupted_without_losing_choices():
+    sb.handle_local({"op": "workspace_save", "workspace": _workspace(
+        job={"op": "generate", "stage": "writing file 1/2", "startedAt": "123", "status": "running"})})
+    got = sb.handle_local({"op": "workspace_get"})
+    workspace = got["workspace"]
+    assert workspace["job"]["status"] == "failed"
+    assert workspace["job"]["endedAt"]
+    assert workspace["error"]["code"] == "interrupted"
+    assert workspace["plan"]["proposal"]["pages"] == ["Home", "Projects"]
+    assert workspace["answers"] == {"audience": "Clients"}
+
+
+def test_progress_is_contextual_bounded_and_callback_failures_are_ignored(monkeypatch):
+    Script(monkeypatch, ["not json", good()])
+    seen = []
+
+    def consume(message):
+        seen.append(message)
+        raise RuntimeError("UI callback is gone")
+
+    result = run(sb.handle_model({"op": "generate", "brief": "A clean robotics portfolio"}, on_progress=consume))
+    assert result["ok"]
+    assert any("creating the file plan" in message for message in seen)
+    assert any("repairing the file plan" in message for message in seen)
+    assert any("writing file 1/2" in message for message in seen)
+    assert any("validating files" in message for message in seen)
+    assert any("saving the website" in message for message in seen)
+    assert seen[-1].endswith("completed.")
+
+
+def test_progress_reports_failure_and_file_output_limit_gets_one_recovery(monkeypatch):
+    manifest = json.dumps({"title": "NEXORA", "summary": "site", "design": "clean",
+                           "files": [{"path": "index.html", "purpose": "Homepage"}]})
+    calls = []
+
+    async def respond(messages, stage, **kwargs):
+        calls.append((stage, kwargs))
+        if stage == "site:generate:manifest":
+            return manifest
+        if len([item for item in calls if item[0] == "site:file"]) == 1:
+            raise sb.SiteError("model_failed", "The Website model hit its output limit.")
+        marker = messages[-1]["content"].rsplit("The exact completion marker to place on the final line is:\n", 1)[1].splitlines()[0]
+        return "<!doctype html><h1>complete</h1>\n" + marker
+
+    monkeypatch.setattr(sb, "_ask_model", respond)
+    progress = []
+    result = run(sb.handle_model({"op": "generate", "brief": "A clean NEXORA website"}, on_progress=progress.append))
+    assert result["ok"] and len([item for item in calls if item[0] == "site:file"]) == 2
+    assert calls[1][1]["require_complete"] is False
+    assert any("repairing file 1/1" in message for message in progress)
+
+    async def always_bad(messages, stage, **kwargs):
+        if stage == "site:generate:manifest":
+            return manifest
+        raise sb.SiteError("model_failed", "The Website model hit its output limit.")
+
+    monkeypatch.setattr(sb, "_ask_model", always_bad)
+    failed_progress = []
+    failed = run(sb.handle_model({"op": "generate", "brief": "Another clean website"}, on_progress=failed_progress.append))
+    assert failed["ok"] is False and failed["code"] == "model_failed"
+    assert any("failed" in message for message in failed_progress)
+
+
+@pytest.mark.parametrize("timestamp", [1_795_000_123_456, "1795000123456"])
+def test_workspace_accepts_mobile_millisecond_job_timestamps(timestamp):
+    job = {"op": "generate", "stage": "Writing index.html", "startedAt": timestamp,
+           "status": "completed", "endedAt": 1_795_000_124_000}
+    result = sb.handle_local({"op": "workspace_save", "workspace": _workspace(job=job)})
+    assert result["ok"], result
+    assert result["workspace"]["job"]["startedAt"] == int(timestamp)
+    assert result["workspace"]["job"]["endedAt"] == 1_795_000_124_000
+    assert sb.handle_local({"op": "workspace_get"}) == result
+
+
+@pytest.mark.parametrize("timestamp", [True, -1, "today", float("nan"), float("inf"), None])
+def test_workspace_rejects_invalid_job_timestamps(timestamp):
+    job = {"op": "generate", "stage": "Writing index.html", "startedAt": timestamp, "status": "running"}
+    result = sb.handle_local({"op": "workspace_save", "workspace": _workspace(job=job)})
+    assert not result["ok"] and result["code"] == "workspace_invalid"
+
+
+@pytest.mark.parametrize("detail", ["HTTP 401 Bearer abcdefghijklmnopqrstuvwx", "HTTP 500 gsk_abcdefghijklmnopqrstuvwxyz1234", "own rate window full nvapi-abcdefghijklmnopqrstuvwxyz"])
+def test_android_website_response_never_exposes_raw_provider_error(tmp_path, monkeypatch, entry, detail):
+    import config
+    import llm
+    entry.init(str(tmp_path / "engine"))
+    monkeypatch.setattr(config, "PROVIDERS", {"fake": type("P", (), {"api_key": "unit-test-only"})()})
+
+    async def rejected(*args, **kwargs):
+        raise llm.LLMError(detail)
+
+    monkeypatch.setattr(llm, "chat", rejected)
+    response = entry.handle(json.dumps({"site": {"op": "generate", "brief": "A robotics portfolio"}}), None, "safe-website-error")
+    result = json.loads(response)
+    assert not result["ok"] and result["code"] == "model_failed"
+    assert detail not in response
+    assert "abcdefghijklmnopqrstuvwxyz" not in response
+    assert "abcdefghijklmnopqrstuvwx" not in response
+    assert "Bearer" not in response

@@ -13,12 +13,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import io
 import json
 import os
 import re
 import secrets
 import shutil
+import threading
 import time
 import zipfile
 from dataclasses import dataclass, field
@@ -42,6 +44,14 @@ MAX_VERSIONS_KEPT = 5
 MAX_REVISIONS_PER_PROJECT = 50
 MAX_PROJECTS = 30
 MAX_CONTEXT_CHARS = 24_000         # how much of the current site a revision manifest may carry
+MAX_WORKSPACE_BYTES = 500_000
+MAX_WORKSPACE_LOG_ENTRIES = 40
+MAX_WORKSPACE_TEXT_CHARS = 12_000
+MAX_WORKSPACE_ANSWER_KEY_CHARS = 120
+MAX_WORKSPACE_ANSWER_CHARS = 2_000
+MAX_WORKSPACE_LOG_CHARS = 3_000
+MAX_WORKSPACE_ERROR_CHARS = 500
+MAX_WORKSPACE_JOB_STAGE_CHARS = 200
 MODEL_MAX_TOKENS = int(os.getenv("SITE_MAX_TOKENS", "16000"))
 MANIFEST_MAX_TOKENS = max(256, min(MODEL_MAX_TOKENS, int(os.getenv("SITE_MANIFEST_MAX_TOKENS", "3000"))))
 FILE_MAX_TOKENS = max(512, min(MODEL_MAX_TOKENS, int(os.getenv("SITE_FILE_MAX_TOKENS", "4000"))))
@@ -53,8 +63,11 @@ ALLOWED_EXTENSIONS = frozenset({".html", ".htm", ".css", ".js", ".json", ".svg",
 _PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
 _SECRET_RE = re.compile(r"(?i)(?:\bsk-[A-Za-z0-9_-]{16,}|\bgsk_[A-Za-z0-9]{16,}|\bnvapi-[A-Za-z0-9_-]{16,}|\bAIza[A-Za-z0-9_-]{20,}|Bearer\s+[A-Za-z0-9._~+/=-]{24,})")
+_WORKSPACE_SECRET_FIELD_RE = re.compile(r"(?i)(?:api[_-]?key|secret|password|credential|access[_-]?token|auth[_-]?token)")
 _EXTERNAL_RE = re.compile(r"""(?i)(?:src|href|action|poster)\s*=\s*["']\s*(?:https?:)?//|url\(\s*["']?\s*(?:https?:)?//|@import\s+(?:url\()?\s*["']?\s*(?:https?:)?//""")
 _JS_NETWORK_RE = re.compile(r"(?i)\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon)\b")
+_WORKSPACE_PROGRESS: contextvars.ContextVar = contextvars.ContextVar("site_workspace_progress", default=None)
+_WORKSPACE_LOCK = threading.RLock()
 class SiteError(Exception):
     """A user-presentable failure. `code` is stable (the UI branches on it); `message` is short and key-free."""
 
@@ -62,6 +75,29 @@ class SiteError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def _emit_progress(message: str) -> None:
+    """Send a plain UI progress line without ever allowing a consumer failure to affect the work."""
+    callback = _WORKSPACE_PROGRESS.get()
+    if callback is None:
+        return
+    try:
+        callback(str(message)[:500])
+    except BaseException:
+        pass
+
+
+def _progress_failure(error: Exception) -> str:
+    """Return only stable, human-readable failure classes; never forward provider/exception text to the UI."""
+    code = str(getattr(error, "code", "") or "")
+    return {
+        "timeout": "the Website model took too long",
+        "model_failed": "no configured Website model could answer",
+        "cancelled": "the operation was cancelled",
+        "storage": "device storage could not be read or written",
+        "bad_request": "the website request was invalid",
+    }.get(code, "the website operation could not be completed")
 
 
 # ----------------------------------------------------------------------------- paths and trees
@@ -222,11 +258,218 @@ def _pdir(pid: str) -> str:
 
 def _atomic_write(path: str, data: str) -> None:
     tmp = f"{path}.{secrets.token_hex(4)}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+
+
+def _workspace_path() -> str:
+    return os.path.join(sites_root(), ".workspace.json")
+
+
+def _workspace_string(value, field: str, limit: int, *, default: str = "") -> str:
+    if value is None:
+        value = default
+    if not isinstance(value, str):
+        raise SiteError("workspace_invalid", f"Workspace field {field} must be text.")
+    if len(value) > limit:
+        raise SiteError("workspace_limit", f"Workspace field {field} is too long.")
+    if _SECRET_RE.search(value) or _env_secret_in(value):
+        raise SiteError("workspace_secret", "Workspace data must not contain API keys or secrets.")
+    return value
+
+
+def _normalize_workspace_plan(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise SiteError("workspace_invalid", "Workspace plan must be an object or null.")
+    proposal = value.get("proposal") if isinstance(value.get("proposal"), dict) else {}
+    pages = proposal.get("pages") or []
+    if not isinstance(pages, list) or len(pages) > 10:
+        raise SiteError("workspace_invalid", "Workspace plan pages are invalid.")
+    clean_pages = [_workspace_string(page, "plan.proposal.pages", 40) for page in pages]
+    direction = _workspace_string(proposal.get("direction") or "", "plan.proposal.direction", 200)
+    questions = _normalize_plan_questions(value.get("questions"))
+    clean_questions = []
+    for question in questions[:3]:
+        clean_questions.append({
+            "id": _workspace_string(question.get("id"), "plan.questions.id", 24),
+            "question": _workspace_string(question.get("question"), "plan.questions.question", 200),
+            "options": [_workspace_string(option, "plan.questions.options", 60) for option in (question.get("options") or [])[:4]],
+        })
+    return {"ready": bool(value.get("ready")), "questions": clean_questions,
+            "proposal": {"pages": clean_pages, "direction": direction}}
+
+
+def _workspace_secret_field(value) -> bool:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if _WORKSPACE_SECRET_FIELD_RE.search(str(key)):
+                return True
+            if _workspace_secret_field(item):
+                return True
+    elif isinstance(value, list):
+        return any(_workspace_secret_field(item) for item in value)
+    elif isinstance(value, str):
+        return bool(_SECRET_RE.search(value) or _env_secret_in(value))
+    return False
+
+
+def _workspace_timestamp(value, field: str) -> int:
+    """UI job timestamps are epoch milliseconds; accept numeric strings from older drafts."""
+    if isinstance(value, bool):
+        raise SiteError("workspace_invalid", f"Workspace field {field} must be a timestamp.")
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        value = int(value)
+    if not isinstance(value, (int, float)) or not 0 <= value <= 8_640_000_000_000_000:
+        raise SiteError("workspace_invalid", f"Workspace field {field} must be a timestamp.")
+    return int(value)
+
+
+def _normalize_workspace(raw) -> dict:
+    if not isinstance(raw, dict):
+        raise SiteError("workspace_invalid", "Workspace must be an object.")
+    if _workspace_secret_field(raw):
+        raise SiteError("workspace_secret", "Workspace data must not contain API keys or secrets.")
+    schema = raw.get("schema", 1)
+    if schema != 1:
+        raise SiteError("workspace_invalid", "Unsupported workspace schema.")
+    screen = raw.get("screen", "home")
+    tab = raw.get("tab", "chat")
+    if screen not in {"home", "brief", "plan", "project"} or tab not in {"chat", "files", "preview"}:
+        raise SiteError("workspace_invalid", "Workspace screen or tab is invalid.")
+
+    answers = raw.get("answers", {})
+    if not isinstance(answers, dict) or len(answers) > MAX_WORKSPACE_LOG_ENTRIES:
+        raise SiteError("workspace_limit", "Workspace answers are too large.")
+    clean_answers = {}
+    for key, value in answers.items():
+        if not isinstance(key, str) or len(key) > MAX_WORKSPACE_ANSWER_KEY_CHARS:
+            raise SiteError("workspace_invalid", "Workspace answer keys are invalid.")
+        clean_answers[key] = _workspace_string(value, "answers", MAX_WORKSPACE_ANSWER_CHARS)
+
+    log = raw.get("log", [])
+    if not isinstance(log, list) or len(log) > MAX_WORKSPACE_LOG_ENTRIES:
+        raise SiteError("workspace_limit", "Workspace log is too large.")
+    clean_log = []
+    for row in log:
+        if not isinstance(row, dict) or row.get("who") not in {"you", "adarsh"}:
+            raise SiteError("workspace_invalid", "Workspace log entries are invalid.")
+        clean_log.append({"who": row["who"], "text": _workspace_string(row.get("text"), "log.text", MAX_WORKSPACE_LOG_CHARS)})
+
+    project_id = raw.get("project_id")
+    if project_id is not None:
+        project_id = _pid_ok(project_id)
+
+    edit = raw.get("edit")
+    clean_edit = None
+    if edit is not None:
+        if not isinstance(edit, dict):
+            raise SiteError("workspace_invalid", "Workspace edit must be an object or null.")
+        path = validate_path(edit.get("path"))
+        text = _workspace_string(edit.get("text"), "edit.text", MAX_FILE_BYTES)
+        orig = edit.get("orig")
+        if orig is not None:
+            orig = _workspace_string(orig, "edit.orig", MAX_FILE_BYTES)
+        clean_edit = {"path": path, "text": text, "orig": orig}
+
+    error = raw.get("error")
+    clean_error = None
+    if error is not None:
+        if not isinstance(error, dict):
+            raise SiteError("workspace_invalid", "Workspace error must be an object or null.")
+        code = _workspace_string(error.get("code"), "error.code", 80)
+        message = _workspace_string(error.get("message"), "error.message", MAX_WORKSPACE_ERROR_CHARS)
+        clean_error = {"code": code, "message": message}
+
+    job = raw.get("job")
+    clean_job = None
+    if job is not None:
+        if not isinstance(job, dict) or job.get("status") not in {"running", "completed", "failed", "cancelled"}:
+            raise SiteError("workspace_invalid", "Workspace job is invalid.")
+        clean_job = {"op": _workspace_string(job.get("op"), "job.op", 80),
+                     "stage": _workspace_string(job.get("stage"), "job.stage", MAX_WORKSPACE_JOB_STAGE_CHARS),
+                     "startedAt": _workspace_timestamp(job.get("startedAt"), "job.startedAt"),
+                     "status": job["status"]}
+        if "endedAt" in job and job.get("endedAt") is not None:
+            clean_job["endedAt"] = _workspace_timestamp(job.get("endedAt"), "job.endedAt")
+
+    clean = {"schema": 1, "screen": screen, "tab": tab,
+             "brief": _workspace_string(raw.get("brief"), "brief", MAX_BRIEF_CHARS),
+             "plan": _normalize_workspace_plan(raw.get("plan")),
+             "answers": clean_answers,
+             "pagesText": _workspace_string(raw.get("pagesText"), "pagesText", MAX_WORKSPACE_TEXT_CHARS),
+             "direction": _workspace_string(raw.get("direction"), "direction", 1_000),
+             "instruction": _workspace_string(raw.get("instruction"), "instruction", MAX_INSTRUCTION_CHARS),
+             "project_id": project_id, "log": clean_log, "edit": clean_edit,
+             "error": clean_error, "job": clean_job}
+    encoded = json.dumps(clean, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(encoded) > MAX_WORKSPACE_BYTES:
+        raise SiteError("workspace_limit", "Workspace is too large to save on this device.")
+    return clean
+
+
+def _workspace_get() -> dict:
+    path = _workspace_path()
+    with _WORKSPACE_LOCK:
+        try:
+            if os.path.islink(path):
+                raise SiteError("workspace_storage", "Workspace storage is not a regular file.")
+            if not os.path.isfile(path):
+                if os.path.exists(path):
+                    raise SiteError("workspace_storage", "Workspace storage is not a regular file.")
+                return {"ok": True, "workspace": None}
+            with open(path, encoding="utf-8") as f:
+                workspace = _normalize_workspace(json.load(f))
+        except SiteError:
+            raise
+        except (OSError, ValueError, TypeError):
+            raise SiteError("workspace_storage", "Could not read the saved workspace.") from None
+        job = workspace.get("job")
+        if isinstance(job, dict) and job.get("status") == "running":
+            job = dict(job)
+            job.update(status="failed", endedAt=int(time.time() * 1000))
+            workspace["job"] = job
+            workspace["error"] = {"code": "interrupted",
+                                   "message": "Previous build was interrupted. Check saved projects before retrying; your draft is kept."}
+            try:
+                _atomic_write(path, json.dumps(workspace, ensure_ascii=False, separators=(",", ":")))
+            except OSError:
+                pass
+        return {"ok": True, "workspace": workspace}
+
+
+def _workspace_save(raw) -> dict:
+    workspace = _normalize_workspace(raw)
+    with _WORKSPACE_LOCK:
+        _atomic_write(_workspace_path(), json.dumps(workspace, ensure_ascii=False, separators=(",", ":")))
+    return {"ok": True, "workspace": workspace}
+
+
+def _workspace_clear() -> dict:
+    with _WORKSPACE_LOCK:
+        path = _workspace_path()
+        try:
+            if os.path.islink(path) or os.path.isfile(path):
+                os.unlink(path)
+        except OSError:
+            raise SiteError("workspace_storage", "Could not clear the saved workspace.") from None
+        for name in os.listdir(sites_root()):
+            if name.startswith(".workspace.json.") and name.endswith(".tmp"):
+                try:
+                    os.unlink(os.path.join(sites_root(), name))
+                except OSError:
+                    pass
+    return {"ok": True}
 
 
 def _read_meta(pid: str) -> dict:
@@ -396,7 +639,7 @@ def mark(pid: str, what: str) -> dict:
     else:
         raise SiteError("bad_op", "Unknown mark.")
     _atomic_write(os.path.join(_pdir(pid), "meta.json"), json.dumps(meta, ensure_ascii=False))
-    return _public(meta)
+    return get_project(pid)
 
 
 # ----------------------------------------------------------------------------- export
@@ -493,7 +736,8 @@ def _remaining_budget(deadline: float | None) -> float:
 
 
 async def _ask_model(messages: list[dict], stage: str, *, temperature: float = 0.3,
-                     max_tokens: int | None = None, budget: float | None = None) -> str:
+                     max_tokens: int | None = None, budget: float | None = None,
+                     require_complete: bool = True) -> str:
     import config
     import health
     import llm
@@ -506,7 +750,7 @@ async def _ask_model(messages: list[dict], stage: str, *, temperature: float = 0
                 llm.chat(client, _route(), messages, temperature=temperature,
                          max_tokens=MODEL_MAX_TOKENS if max_tokens is None else max_tokens,
                          timeout=config.website_timeout("callSeconds", CALL_TIMEOUT_S), retries=1,
-                         budget=effective_budget, require_complete=True, respect_model_timeout=True),
+                         budget=effective_budget, require_complete=require_complete, respect_model_timeout=True),
                 timeout=effective_budget,
             )
     except llm.LLMError as e:
@@ -518,14 +762,19 @@ async def _ask_model(messages: list[dict], stage: str, *, temperature: float = 0
 
 
 def _short_error(e: Exception) -> str:
-    text = str(e)
+    text = str(e).lower()
     if "disabled" in text:
         return "The Website model route is disabled in Controller. Enable a Website model there, then try again."
     if "incomplete answer (output token limit reached)" in text:
         return "The Website model hit its output limit. Try a simpler site or shorter page; nothing was saved."
     if "time budget used up" in text:
         return "Website generation ran out of time before all files were complete. Nothing was saved; try a smaller site."
-    return "No configured Website model could answer right now. Your project was not changed. (" + text[:160] + ")"
+    if any(marker in text for marker in ("http 401", "http 403", "unauthorized", "invalid api key")):
+        return "The Website provider rejected its credentials. Check the provider key in Controller > Keys & settings. Your project was not changed."
+    if any(marker in text for marker in ("rate limit", "rate window full", "http 429", "quota")):
+        return "The configured Website models are rate-limited or out of quota. Try again later or select an available Website model in Controller. Your project was not changed."
+    # Provider responses may echo credentials or request content. Never return raw exception text.
+    return "No configured Website model could answer right now. Check Website models and provider status in Controller, then retry. Your project was not changed."
 
 
 async def _with_repair(messages: list[dict], stage: str, parse, *,
@@ -545,6 +794,8 @@ async def _with_repair(messages: list[dict], stage: str, parse, *,
             last = e
             if attempt >= MAX_REPAIR_ATTEMPTS:
                 break
+            _emit_progress("Website builder: repairing the file plan…" if "manifest" in stage
+                           else "Website builder: repairing the response…")
             repair_context = raw if len(raw) <= MAX_REPAIR_CONTEXT_CHARS else raw[:2_000] + "\n…[middle omitted]…\n" + raw[-8_000:]
             fix = messages + [
                 {"role": "assistant", "content": repair_context},
@@ -741,11 +992,14 @@ def _file_order(item: dict) -> tuple[int, str]:
 
 async def _generate_one_file(site_text: str, manifest: dict, item: dict, *,
                              generated: dict[str, str], base: dict[str, str] | None,
-                             instruction: str, deadline: float) -> str:
+                             instruction: str, deadline: float, file_number: int = 1,
+                             file_total: int = 1) -> str:
     marker = f"<<<ADARSH_FILE_END_{secrets.token_hex(12)}>>>"
     messages = _file_messages(site_text, manifest, item, marker, generated=generated, base=base, instruction=instruction)
     last: SiteError | None = None
     for attempt in range(1 + MAX_REPAIR_ATTEMPTS):
+        _emit_progress(f"Website builder: {'repairing' if attempt else 'writing'} file "
+                       f"{file_number}/{file_total}: {item['path']}…")
         if attempt:
             retry = dict(messages[-1])
             retry["content"] += ("\n\nThe previous response was incomplete or invalid. Regenerate this file from scratch, "
@@ -753,12 +1007,16 @@ async def _generate_one_file(site_text: str, manifest: dict, item: dict, *,
             call_messages = [messages[0], retry]
         else:
             call_messages = messages
-        raw = await _ask_model(call_messages, "site:file", temperature=0.2, max_tokens=FILE_MAX_TOKENS,
-                               budget=_remaining_budget(deadline))
         try:
+            # A nonempty response stopped by an output limit must reach the marker parser so this
+            # bounded repair can shorten and regenerate it. It is never accepted without the marker.
+            raw = await _ask_model(call_messages, "site:file", temperature=0.2, max_tokens=FILE_MAX_TOKENS,
+                                   budget=_remaining_budget(deadline), require_complete=False)
             return _extract_completed_file(raw, marker, item["path"])
         except SiteError as e:
             last = e
+            if e.code == "model_failed" and "output limit" not in e.message.lower():
+                raise
     raise SiteError(last.code, f"{item['path']} could not be generated as a complete file. {last.message} Nothing was saved.")
 
 
@@ -778,16 +1036,20 @@ async def _build_from_manifest(brief: str, answers, proposal, *, base: dict[str,
                                                       f"\n\nRequested revision:\n{instruction[:MAX_INSTRUCTION_CHARS]}")}]
         stage = "site:revise:manifest"
         parse = lambda raw: _parse_manifest_output(raw, base=base)
+    _emit_progress("Website builder: creating the file plan (manifest)…")
     manifest = await _with_repair(messages, stage, parse, max_tokens=MANIFEST_MAX_TOKENS, deadline=deadline)
 
     generated = {}
-    for item in sorted(manifest["files"], key=_file_order):
+    ordered = sorted(manifest["files"], key=_file_order)
+    for number, item in enumerate(ordered, 1):
         generated[item["path"]] = await _generate_one_file(site_text, manifest, item, generated=generated,
-                                                            base=base, instruction=instruction, deadline=deadline)
+                                                            base=base, instruction=instruction, deadline=deadline,
+                                                            file_number=number, file_total=len(ordered))
     merged = dict(base or {})
     for path in manifest["delete"]:
         merged.pop(path, None)
     merged.update(generated)
+    _emit_progress("Website builder: validating files…")
     validated = validate_files(merged)
     return Parsed(manifest["title"], manifest["summary"], validated, manifest["delete"])
 
@@ -796,6 +1058,7 @@ async def plan(op: dict) -> dict:
     brief = str(op.get("brief") or "").strip()
     if len(brief) < 8:
         raise SiteError("bad_request", "Describe the website first (at least a sentence).")
+    _emit_progress("Website builder: planning the website…")
     raw = await _ask_model([{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": brief[:MAX_BRIEF_CHARS]}], "site:plan")
     data = _extract_json(raw)
     qs = _normalize_plan_questions(data.get("questions"))
@@ -815,6 +1078,7 @@ async def generate(op: dict) -> dict:
         if op.get("confirm_replace") is not True:
             raise SiteError("confirm_required", "This would replace the project's current site. Confirm first (the old version is kept).")
     parsed = await _build_from_manifest(brief, op.get("answers"), op.get("proposal"))
+    _emit_progress("Website builder: saving the website…")
     if existing:
         meta = _commit(existing, _read_meta(existing), parsed.files, "Regenerated")
     else:
@@ -858,6 +1122,7 @@ async def revise(op: dict) -> dict:
     brief = str(meta.get("brief") or "")
     proposal = {"pages": list(base), "direction": "Keep the existing site's visual style."}
     parsed = await _build_from_manifest(brief, None, proposal, base=base, instruction=instruction)
+    _emit_progress("Website builder: saving the revision…")
     meta = _read_meta(pid)  # re-read: another action may have run while the model worked
     if parsed.title and parsed.title != meta.get("title"):
         meta["title"] = parsed.title
@@ -880,6 +1145,14 @@ def handle_local(op: dict) -> dict:
     """Ops that need no model: always available, even with zero keys."""
     try:
         kind = op.get("op")
+        if kind == "workspace_get":
+            return _workspace_get()
+        if kind == "workspace_save":
+            if not isinstance(op.get("workspace"), dict):
+                raise SiteError("workspace_invalid", "Workspace save needs a workspace object.")
+            return _workspace_save(op["workspace"])
+        if kind == "workspace_clear":
+            return _workspace_clear()
         if kind == "list":
             return {"ok": True, "projects": list_projects()}
         if kind == "get":
@@ -903,10 +1176,21 @@ def handle_local(op: dict) -> dict:
         return {"ok": False, "code": "storage", "error": "Could not read or write the project on this device."}
 
 
-async def handle_model(op: dict) -> dict:
+async def handle_model(op: dict, on_progress=None) -> dict:
+    """Run one website model operation with request-local progress propagation."""
+    token = _WORKSPACE_PROGRESS.set(on_progress)
     try:
-        return {"ok": True, **({"plan": await plan(op)} if op.get("op") == "plan" else {"project": await MODEL_OPS[op["op"]](op)})}
+        result = {"ok": True, **({"plan": await plan(op)} if op.get("op") == "plan" else {"project": await MODEL_OPS[op["op"]](op)})}
+        _emit_progress("Website builder: completed.")
+        return result
     except SiteError as e:
+        _emit_progress(f"Website builder: failed — {_progress_failure(e)}")
         return {"ok": False, "code": e.code, "error": e.message}
+    except asyncio.CancelledError:
+        _emit_progress("Website builder: failed — operation cancelled.")
+        raise
     except OSError:
+        _emit_progress("Website builder: failed — could not read or write device storage.")
         return {"ok": False, "code": "storage", "error": "Could not read or write the project on this device."}
+    finally:
+        _WORKSPACE_PROGRESS.reset(token)

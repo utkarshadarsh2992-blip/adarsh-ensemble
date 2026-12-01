@@ -24,7 +24,10 @@
     try { p.res(JSON.parse(json)); } catch (e) { p.rej(new Error('The engine returned something unreadable.')); }
   };
   window.__adarshProgress = function (id, text) {
-    const p = pending[id]; if (p && p.onProgress && text) p.onProgress(text);
+    const p = pending[id];
+    if (p && p.onProgress && text) {
+      try { p.onProgress(text); } catch (e) { /* A view callback must not break native delivery. */ }
+    }
   };
 
   /* Voice typing: Android's SpeechRecognizer behind the same interface STT uses for platform dictation
@@ -88,17 +91,21 @@
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
       return new Promise((res, rej) => {
+        const signal = o && o.signal;
+        if (signal && signal.aborted) return rej(new DOMException('Aborted', 'AbortError'));
         const id = 'r' + (++seq) + '_' + Date.now();
-        pending[id] = { res, rej, onProgress: o && o.onProgress };
-        if (o && o.signal) o.signal.addEventListener('abort', () => {
+        const cleanup = () => { if (signal) signal.removeEventListener('abort', stop); };
+        const stop = () => {
           if (!pending[id]) return;
-          delete pending[id]; try { N.cancel(id); } catch (e) {}
+          delete pending[id]; cleanup(); try { N.cancel(id); } catch (e) {}
           rej(new DOMException('Aborted', 'AbortError'));
-        });
+        };
+        pending[id] = { res: v => { cleanup(); res(v); }, rej: e => { cleanup(); rej(e); }, onProgress: o && o.onProgress };
+        if (signal) signal.addEventListener('abort', stop, { once: true });
         /* attachments are not understood by the engine yet; do not push large data URLs across the bridge */
         const slim = Object.assign({}, req, { attachments: (req.attachments || []).map(a => ({ name: a.name, kind: a.kind, type: a.type, size: a.size })) });
         try { N.send(id, JSON.stringify(slim)); }
-        catch (e) { delete pending[id]; rej(new Error('Could not reach the on-device engine.')); }
+        catch (e) { delete pending[id]; cleanup(); rej(new Error('Could not reach the on-device engine.')); }
       });
     },
     /* Website Builder: plan/generate/revise use the Website model route (progress + Stop); everything else is local file work */
