@@ -150,11 +150,18 @@ export default function Models({ config, onChange, editable }: Props) {
 
     let models: Model[];
     let routes = config.routes;
+    let timeouts = config.timeouts;
     if (editingLabel) {
       models = config.models.map((m) =>
         m.label === editingLabel ? candidate : m,
       );
       if (editingLabel !== candidate.label) {
+        const modelTimeouts = { ...timeouts.models };
+        if (Object.hasOwn(modelTimeouts, editingLabel)) {
+          modelTimeouts[candidate.label] = modelTimeouts[editingLabel];
+          delete modelTimeouts[editingLabel];
+        }
+        timeouts = { ...timeouts, models: modelTimeouts };
         const renamed = Object.fromEntries(
           Object.entries(config.routes).map(([key, labels]) => [
             key,
@@ -175,7 +182,7 @@ export default function Models({ config, onChange, editable }: Props) {
         routes = renamed;
       }
     } else models = [...config.models, candidate];
-    onChange({ ...config, models, routes });
+    onChange({ ...config, models, routes, timeouts });
     setDraft(null);
     setEditingLabel(null);
   }
@@ -243,6 +250,9 @@ export default function Models({ config, onChange, editable }: Props) {
       onChange({
         ...config,
         routes: result.routes,
+        timeouts: action === "remove"
+          ? { ...config.timeouts, models: Object.fromEntries(Object.entries(config.timeouts.models).filter(([key]) => key !== label)) }
+          : config.timeouts,
         models:
           action === "remove"
             ? config.models.filter((m) => m.label !== label)
@@ -257,6 +267,7 @@ export default function Models({ config, onChange, editable }: Props) {
     if (action === "remove")
       onChange({
         ...config,
+        timeouts: { ...config.timeouts, models: Object.fromEntries(Object.entries(config.timeouts.models).filter(([key]) => key !== label)) },
         models: config.models.filter((m) => m.label !== label),
       });
     else

@@ -48,6 +48,11 @@ const base: Config = {
   ],
   routes: {},
   quality: {},
+  timeouts: {
+    modes: { standard: 300, verified: 480, physics: 480, math: 480, business: 480, coding: 480 },
+    modelDefaultSeconds: 301,
+    models: {},
+  },
   limits: {},
 };
 test("endpoint validator permits fixed provider HTTPS hosts and Cloudflare account placeholder only", () => {

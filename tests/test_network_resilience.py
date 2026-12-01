@@ -226,6 +226,14 @@ def test_a_caller_timeout_still_wins_for_every_model():
     assert {x["read_timeout"] for x in s.calls} == {60.0}
 
 
+def test_controller_mode_timeout_caps_model_attempts(monkeypatch):
+    monkeypatch.setitem(config.REMOTE_MODE_TIMEOUTS, "math", 45.0)
+    s = Server({(GEMINI_FLASH, k("gemini", 1)): [httpx.Response(503, json={})]})
+    with config.mode_timeout_scope("math"):
+        assert run(ask(s, config.use("gemini-3.8-flash", "judge", ["gpt-oss-20b"]))) == "ok"
+    assert {x["read_timeout"] for x in s.calls} == {45.0}
+
+
 def test_model_timeouts_setting_is_parsed_per_label_and_shared_by_all_keys(monkeypatch):
     assert config._timeouts("mistral-large-4=300, nemotron-ultra = 240,bad,x=abc,y=0,=5") == {
         "mistral-large-4": 300.0, "nemotron-ultra": 240.0}

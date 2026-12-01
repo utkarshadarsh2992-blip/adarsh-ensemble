@@ -56,6 +56,54 @@ def test_wire_schema_accepts_only_supported_data_and_whitelisted_extras():
         controller.validate_document({**doc, "python": "print(1)"})
 
 
+def test_timeout_schema_defaults_for_legacy_v1_and_rejects_invalid_values():
+    checked = controller.validate_document(document())
+    assert checked["timeouts"] == {
+        "modes": {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480},
+        "modelDefaultSeconds": 301,
+        "models": {},
+    }
+    accepted = document(timeouts={
+        "modes": {"standard": 600, "math": 720},
+        "modelDefaultSeconds": 240,
+        "models": {"gpt-oss-120b": 360},
+    })
+    normalized = controller.validate_document(accepted)["timeouts"]
+    assert normalized["modes"]["standard"] == 600
+    assert normalized["modes"]["math"] == 720
+    assert normalized["modes"]["coding"] == 480
+    assert normalized["modelDefaultSeconds"] == 240
+    assert normalized["models"] == {"gpt-oss-120b": 360}
+
+    for timeouts in (
+        {"modes": {"unknown": 60}},
+        {"modes": {"standard": 4}},
+        {"modes": {"standard": 3601}},
+        {"modes": {"standard": 30.5}},
+        {"modes": {"standard": True}},
+        {"modelDefaultSeconds": 0},
+        {"models": {"not-a-model": 60}},
+        {"models": {"gpt-oss-120b": False}},
+    ):
+        with pytest.raises(controller.ControllerConfigError):
+            controller.validate_document(document(timeouts=timeouts))
+
+
+def test_controller_mode_and_model_timeouts_apply_to_runtime():
+    _apply(document(timeouts={
+        "modes": {"standard": 180, "math": 720},
+        "modelDefaultSeconds": 240,
+        "models": {"gpt-oss-120b": 360},
+    }))
+    assert config.mode_timeout("standard") == 180
+    assert config.mode_timeout("verified") == 480
+    assert config.model_timeout(config.REGISTRY["gpt-oss-120b"]) == 360
+    assert config.model_timeout(config.REGISTRY["gpt-oss-20b"]) == 240
+    with config.mode_timeout_scope("math"):
+        assert config.mode_timeout() == 720
+    assert config.mode_timeout() == 180
+
+
 def test_endpoint_host_and_url_components_are_fixed():
     good = document(providers={"groq": {"base_url": "https://api.groq.com/openai/v1"}})
     assert controller.validate_document(good)["providers"]["groq"]["base_url"].endswith("/openai/v1")

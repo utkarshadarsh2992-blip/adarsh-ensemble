@@ -18,10 +18,18 @@ on:
   workflow_dispatch:
     inputs:
       deploy_functions:
-        description: "Deploy the five News Edge Functions to the configured Supabase project"
+        description: "Deploy Edge Functions to the configured Supabase project"
         type: boolean
         required: true
         default: true
+      function_scope:
+        description: "Deploy all functions, or only Controller config functions"
+        type: choice
+        required: true
+        default: all
+        options:
+          - all
+          - controller
       apply_migrations:
         description: "Apply pending SQL migrations. Leave off if the migration was already run manually in the Dashboard."
         type: boolean
@@ -119,4 +127,14 @@ jobs:
 
       - name: Deploy Edge Functions
         if: ${{ inputs.deploy_functions }}
-        run: supabase functions deploy --yes --remote="$SUPABASE_PROJECT_REF"
+        env:
+          FUNCTION_SCOPE: ${{ inputs.function_scope }}
+        run: |
+          set -euo pipefail
+          if [[ "$FUNCTION_SCOPE" == "controller" ]]; then
+            for function in controller-admin controller-device; do
+              supabase functions deploy "$function" --yes --remote="$SUPABASE_PROJECT_REF"
+            done
+          else
+            supabase functions deploy --yes --remote="$SUPABASE_PROJECT_REF"
+          fi

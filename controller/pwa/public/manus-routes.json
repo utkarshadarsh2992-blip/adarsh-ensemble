@@ -3,8 +3,11 @@
     { "path": "/", "title": "Overview" },
     { "path": "/#models", "title": "Model registry" },
     { "path": "/#routing", "title": "Routing" },
-    { "path": "/#quality", "title": "Quality safeguards" },
+    { "path": "/#quality", "title": "Quality controls" },
+    { "path": "/#timeouts", "title": "Timeouts" },
     { "path": "/#usage", "title": "Usage" },
-    { "path": "/#devices", "title": "Devices and changes" }
+    { "path": "/#news", "title": "News & alerts" },
+    { "path": "/#settings", "title": "Keys & settings" },
+    { "path": "/#devices", "title": "Devices & changes" }
   ]
 }

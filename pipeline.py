@@ -18,6 +18,7 @@ import random
 import re
 import string
 import time
+from functools import wraps
 
 import httpx
 
@@ -90,7 +91,7 @@ async def _ask_member(client, spec, question, task, lang) -> tuple[str, str | No
                 temperature=0.5,
                 max_tokens=config.PANEL_MAX_TOKENS,
             ),
-            timeout=config.PANEL_TIMEOUT_S,
+            timeout=config.mode_timeout(),
         )
         call = health.last_call(stage) or {}
         config.emit(f"{title}: draft mila ({call.get('used', spec.label)}, {len(text.split())} shabd, {time.perf_counter() - t0:.0f}s)")
@@ -111,7 +112,7 @@ async def _debater_turn(client, spec, question, drafts, others, lang):
                 temperature=0.3,
                 max_tokens=config.FALSIFIER_MAX_TOKENS,
             ),
-            timeout=config.PANEL_TIMEOUT_S,
+            timeout=config.mode_timeout(),
         )
         return text, None
     except (LLMError, asyncio.TimeoutError) as e:
@@ -167,6 +168,15 @@ async def _general() -> str:
     return "general"
 
 
+def _mode_timeout_scoped(function):
+    @wraps(function)
+    async def wrapped(*args, **kwargs):
+        with config.mode_timeout_scope(kwargs.get("mode", "standard")):
+            return await function(*args, **kwargs)
+    return wrapped
+
+
+@_mode_timeout_scoped
 async def run(
     question: str,
     *,

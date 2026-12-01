@@ -40,7 +40,8 @@ def fake_net(monkeypatch, groq_replies):
         host = request.url.host
         body = json.loads(request.content) if request.content else None
         log.append({"host": host, "auth": request.headers.get("authorization", ""), "body": body,
-                    "params": dict(request.url.params)})
+                    "params": dict(request.url.params),
+                    "read_timeout": (request.extensions.get("timeout") or {}).get("read")})
         if host == "api.groq.com":
             status, data = replies.pop(0)
             return httpx.Response(status, json=data)
@@ -84,6 +85,14 @@ def test_request_uses_only_gpt_oss_120b_with_both_tools(monkeypatch):
     types = [t["type"] for t in body["tools"]]
     assert types == ["browser_search", "function"]
     assert body["tools"][1]["function"]["name"] == "wikipedia_search"
+
+
+def test_controller_model_timeout_applies_to_direct_standard_groq(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, "gpt-oss-120b", 17.0)
+    log = fake_net(monkeypatch, [final("23 August 2023 ko.")])
+    run(standard_agent.answer(Q, tools=False, web=False, budget=40))
+    assert log[0]["read_timeout"] == 17.0
 
 
 def test_completed_short_requests_settle_their_tpm_reservations(monkeypatch):

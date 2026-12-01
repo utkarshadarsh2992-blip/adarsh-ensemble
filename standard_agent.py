@@ -179,7 +179,8 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
     if not slots:
         raise StandardError("Standard mode sirf Groq se chalta hai: Settings > API keys mein kam se kam ek Groq key daalo.")
     t0 = time.monotonic()
-    budget = config.STANDARD_TIMEOUT_S if budget is None else min(float(budget), config.STANDARD_TIMEOUT_S)
+    mode_budget = config.mode_timeout("standard")
+    budget = mode_budget if budget is None else min(float(budget), mode_budget)
     deadline = t0 + budget
     msgs = [dict(m) for m in messages]
     reasons: dict[str, str] = {}
@@ -271,8 +272,9 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
                     async with _sem("groq"):
                         health.note_request(spec, accounting_context)
                         request_noted = True
+                        remaining = max(0.1, deadline - time.monotonic())
                         r = await client.post(f"{prov.url_for(slot)}/chat/completions", json=payload, headers=headers,
-                                              timeout=max(5.0, min(45.0, deadline - time.monotonic())))
+                                              timeout=min(config.model_timeout(spec), remaining))
                 except httpx.HTTPError as e:
                     close_reservation()
                     health.provider_error("groq", slot)
@@ -382,7 +384,8 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
     Groq's browser_search is not available here; Wikipedia is looked up once up front and passed as context."""
     import llm
     t0 = time.monotonic()
-    budget = config.STANDARD_TIMEOUT_S if budget is None else min(float(budget), config.STANDARD_TIMEOUT_S)
+    mode_budget = config.mode_timeout("standard")
+    budget = mode_budget if budget is None else min(float(budget), mode_budget)
     msgs = [dict(m) for m in messages]
     sources, wiki_queries = list(supplied_sources or []), []
     user_i = next((i for i in range(len(msgs) - 1, -1, -1) if msgs[i].get("role") == "user"), None)

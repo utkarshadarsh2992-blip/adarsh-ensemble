@@ -7,9 +7,11 @@ How it works: every ROLE has a PRIMARY model plus FALLBACKS (a chain). If the pr
 rate-limited, out of daily quota, has no API key, or is gone, the next model in the chain
 answers (see llm.py / health.py). That is what makes free quotas last longer.
 """
+import contextvars
 import json
 import os
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from dotenv import load_dotenv
@@ -527,8 +529,13 @@ MODEL_TIMEOUT_S: dict[str, float] = {
 
 
 def model_timeout(spec: "ModelSpec") -> float:
-    """Seconds one attempt of this model may take ("gemini-3.8-flash#2" uses the "gemini-3.8-flash" entry)."""
-    return MODEL_TIMEOUT_S.get(base_label(spec.label), LLM_TIMEOUT_S)
+    """Seconds one attempt may take; Controller overrides are keyed by base registry label."""
+    label = base_label(spec.label)
+    if label in REMOTE_MODEL_TIMEOUTS:
+        return float(REMOTE_MODEL_TIMEOUTS[label])
+    if REMOTE_MODEL_TIMEOUT_DEFAULT_S is not None:
+        return float(REMOTE_MODEL_TIMEOUT_DEFAULT_S)
+    return MODEL_TIMEOUT_S.get(label, LLM_TIMEOUT_S)
 
 
 APP_API_KEY = os.getenv("APP_API_KEY", "")  # if set, clients must send X-API-Key or Authorization: Bearer <key>
@@ -548,6 +555,9 @@ RESEARCH_ENABLED = os.getenv("RESEARCH", "1") == "1"
 REMOTE_QUALITY: dict = {}
 REMOTE_LIMITS: dict = {}
 REMOTE_MODEL_EXTRAS: dict = {}
+REMOTE_MODE_TIMEOUTS: dict[str, float] = {}
+REMOTE_MODEL_TIMEOUTS: dict[str, float] = {}
+REMOTE_MODEL_TIMEOUT_DEFAULT_S: float | None = None
 CONTROLLER_CONFIG_ACTIVE = False
 # Models switched off in ADARSH Controller. llm.chat never calls these, even from a hard-coded config.use() chain.
 DISABLED_LABELS: frozenset = frozenset()
@@ -588,6 +598,42 @@ RL_ROUND_WAIT_S = float(os.getenv("RL_ROUND_WAIT_S", "45"))    # if EVERY model 
 STANDARD_RL_MAX_WAIT_S = float(os.getenv("STANDARD_RL_MAX_WAIT_S", "60"))
 STANDARD_TIMEOUT_S = float(os.getenv("STANDARD_TIMEOUT_S", "300"))  # owner: Standard answer may take 300 s
 STANDARD_OUTPUT_RESERVE = int(os.getenv("STANDARD_OUTPUT_RESERVE", "1200"))
+
+_ACTIVE_MODE = contextvars.ContextVar("adarsh_active_mode", default=None)
+
+
+def mode_timeout(mode: str | None = None) -> float:
+    """Controller timeout: Standard is an answer budget; other modes use it per AI stage."""
+    active = str(mode or _ACTIVE_MODE.get()).lower()
+    if active == "v":
+        active = "verified"
+    if active not in {"standard", "verified", "physics", "math", "business", "coding"}:
+        active = "standard"
+    configured = REMOTE_MODE_TIMEOUTS.get(active)
+    if configured is not None:
+        return float(configured)
+    return STANDARD_TIMEOUT_S if active == "standard" else PANEL_TIMEOUT_S
+
+
+def active_mode_timeout() -> float | None:
+    """Return a mode cap only inside the corresponding request scope."""
+    active = _ACTIVE_MODE.get()
+    return mode_timeout(active) if active is not None else None
+
+
+@contextmanager
+def mode_timeout_scope(mode: str):
+    """Propagate the selected mode into async stage calls without global cross-request state."""
+    active = str(mode or "standard").lower()
+    if active == "v":
+        active = "verified"
+    if active not in {"standard", "verified", "physics", "math", "business", "coding"}:
+        active = "standard"
+    token = _ACTIVE_MODE.set(active)
+    try:
+        yield
+    finally:
+        _ACTIVE_MODE.reset(token)
 
 # Quota saving (see health.py). Stages that may use the LAST part of a daily quota (QUOTA_RESERVE_MARGIN):
 CRITICAL_STAGES = ("judge", "repair", "refine", "revise", "synth", "single", "classify", "architect")

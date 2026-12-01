@@ -40,12 +40,19 @@ export type Quality = {
   review?: boolean;
   debate?: boolean;
 };
+export type Mode = "standard" | "verified" | "physics" | "math" | "business" | "coding";
+export type Timeouts = {
+  modes: Record<Mode, number>;
+  modelDefaultSeconds: number;
+  models: Record<string, number>;
+};
 export type Config = {
   schema_version: 1;
   providers: Record<Provider, { base_url: string }>;
   models: Model[];
   routes: Record<string, string[]>;
   quality: Quality;
+  timeouts: Timeouts;
   limits: Partial<
     Record<Provider, { daily_tokens?: number; daily_requests?: number }>
   >;

@@ -14,6 +14,12 @@ export type ControllerModel = {
   enabled: boolean;
   extra: Record<string, string>;
 };
+export type ControllerMode = 'standard' | 'verified' | 'physics' | 'math' | 'business' | 'coding';
+export type ControllerTimeouts = {
+  modes: Record<ControllerMode, number>;
+  modelDefaultSeconds: number;
+  models: Record<string, number>;
+};
 export type ControllerConfig = {
   schema_version: 1;
   revision?: number;
@@ -24,6 +30,7 @@ export type ControllerConfig = {
   routes: Record<string, string[]>;
   quality: Record<string, string | boolean>;
   limits: Record<string, Record<string, number>>;
+  timeouts: ControllerTimeouts;
 };
 
 export class ControllerFault extends Error {
@@ -72,6 +79,13 @@ function bool(value: unknown, code: string): boolean {
 }
 
 const providerIds = Object.keys(PROVIDER_HOSTS) as ProviderId[];
+const controllerModes: ControllerMode[] = ['standard', 'verified', 'physics', 'math', 'business', 'coding'];
+const DEFAULT_MODE_TIMEOUTS: ControllerTimeouts['modes'] = {
+  standard: 300, verified: 480, physics: 480, math: 480, business: 480, coding: 480,
+};
+const DEFAULT_MODEL_TIMEOUT_SECONDS = 301;
+const MIN_TIMEOUT_SECONDS = 5;
+const MAX_TIMEOUT_SECONDS = 3600;
 const modelIdPattern = /^[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,127}$/;
 const labelPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const knownFeatures = new Set(['standard', 'briefing', 'checks', 'factcheck', 'guard', 'voice', 'news', 'council', 'other']);
@@ -279,7 +293,7 @@ function routeInvariantIssue(labels: string[], models: Map<string, ControllerMod
 
 export function validateConfig(input: unknown): ControllerConfig {
   if (!isObject(input)) fault(400, 'invalid_config');
-  exactKeys(input, ['schema_version', 'revision', 'issued_at', 'rollback_of', 'providers', 'models', 'routes', 'quality', 'limits']);
+  exactKeys(input, ['schema_version', 'revision', 'issued_at', 'rollback_of', 'providers', 'models', 'routes', 'quality', 'limits', 'timeouts']);
   if (input.schema_version !== 1 || (input.revision !== undefined && (typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1)) || (input.rollback_of !== undefined && (typeof input.rollback_of !== 'number' || !Number.isSafeInteger(input.rollback_of) || input.rollback_of < 1)) || (input.issued_at !== undefined && (typeof input.issued_at !== 'string' || Number.isNaN(Date.parse(input.issued_at)))) || !isObject(input.providers) || !isObject(input.routes) || !isObject(input.quality) || !isObject(input.limits) || !Array.isArray(input.models)) fault(400, 'invalid_config');
   exactKeys(input.providers, providerIds);
   const providers = {} as ControllerConfig['providers'];
@@ -363,7 +377,30 @@ export function validateConfig(input: unknown): ControllerConfig {
     for (const [key, value] of Object.entries(rawLimits)) row[key] = integer(value, 0, 1_000_000_000_000, 'invalid_config');
     limits[provider] = row;
   }
-  return { schema_version: 1, ...(input.revision === undefined ? {} : { revision: input.revision as number }), ...(input.issued_at === undefined ? {} : { issued_at: input.issued_at as string }), ...(input.rollback_of === undefined ? {} : { rollback_of: input.rollback_of as number }), providers, models, routes, quality, limits };
+  const timeoutInput = input.timeouts === undefined ? {} : input.timeouts;
+  if (!isObject(timeoutInput)) fault(400, 'invalid_config');
+  exactKeys(timeoutInput, ['modes', 'modelDefaultSeconds', 'models']);
+  const rawModeTimeouts = timeoutInput.modes === undefined ? {} : timeoutInput.modes;
+  if (!isObject(rawModeTimeouts)) fault(400, 'invalid_config');
+  exactKeys(rawModeTimeouts, controllerModes);
+  const modeTimeouts = { ...DEFAULT_MODE_TIMEOUTS };
+  for (const mode of controllerModes) {
+    if (rawModeTimeouts[mode] !== undefined) {
+      modeTimeouts[mode] = integer(rawModeTimeouts[mode], MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, 'invalid_config');
+    }
+  }
+  const modelDefaultSeconds = timeoutInput.modelDefaultSeconds === undefined
+    ? DEFAULT_MODEL_TIMEOUT_SECONDS
+    : integer(timeoutInput.modelDefaultSeconds, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, 'invalid_config');
+  const rawModelTimeouts = timeoutInput.models === undefined ? {} : timeoutInput.models;
+  if (!isObject(rawModelTimeouts) || Object.keys(rawModelTimeouts).length > 100) fault(400, 'invalid_config');
+  const modelTimeouts: Record<string, number> = {};
+  for (const [label, value] of Object.entries(rawModelTimeouts)) {
+    if (!labelPattern.test(label) || !labels.has(label)) fault(400, 'invalid_config');
+    modelTimeouts[label] = integer(value, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, 'invalid_config');
+  }
+  const timeouts: ControllerTimeouts = { modes: modeTimeouts, modelDefaultSeconds, models: modelTimeouts };
+  return { schema_version: 1, ...(input.revision === undefined ? {} : { revision: input.revision as number }), ...(input.issued_at === undefined ? {} : { issued_at: input.issued_at as string }), ...(input.rollback_of === undefined ? {} : { rollback_of: input.rollback_of as number }), providers, models, routes, quality, limits, timeouts };
 }
 
 function dateOnly(value: unknown, code: string): string {

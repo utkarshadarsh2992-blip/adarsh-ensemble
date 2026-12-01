@@ -236,5 +236,17 @@
   ],
   "routes": {},
   "quality": {},
-  "limits": {}
+  "limits": {},
+  "timeouts": {
+    "modes": {
+      "standard": 300,
+      "verified": 480,
+      "physics": 480,
+      "math": 480,
+      "business": 480,
+      "coding": 480
+    },
+    "modelDefaultSeconds": 301,
+    "models": {}
+  }
 }

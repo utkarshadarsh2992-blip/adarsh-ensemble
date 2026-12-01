@@ -33,6 +33,10 @@ PROVIDERS = {
 }
 CORE = {"groq", "openrouter", "gemini"}
 MODES = {"standard", "verified", "physics", "math", "business", "coding"}
+DEFAULT_MODE_TIMEOUTS = {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480}
+DEFAULT_MODEL_TIMEOUT_SECONDS = 301
+MIN_TIMEOUT_SECONDS = 5
+MAX_TIMEOUT_SECONDS = 3600
 FEATURE_ROUTES = {"website"}
 ROLE_NAMES = {
     "architect", "theorist", "empiricist", "specialist", "pattern", "skeptic", "debater",
@@ -123,7 +127,7 @@ def route_keys() -> set[str]:
 def validate_document(document: Any) -> dict:
     """Validate the wire schema and URL/model constraints without importing engine modules."""
     doc = _object(document, "config")
-    _keys(doc, {"schema_version", "revision", "issued_at", "rollback_of", "providers", "models", "routes", "quality", "limits"}, "config")
+    _keys(doc, {"schema_version", "revision", "issued_at", "rollback_of", "providers", "models", "routes", "quality", "limits", "timeouts"}, "config")
     if type(doc.get("schema_version")) is not int or doc["schema_version"] != SCHEMA_VERSION:
         raise ControllerConfigError("unsupported schema_version")
     if "revision" in doc and (type(doc["revision"]) is not int or doc["revision"] < 1):
@@ -214,8 +218,31 @@ def validate_document(document: Any) -> dict:
             clean[key] = value
         limits[provider] = clean
 
+    raw_timeouts = _object(doc.get("timeouts", {}), "timeouts")
+    _keys(raw_timeouts, {"modes", "modelDefaultSeconds", "models"}, "timeouts")
+    raw_modes = _object(raw_timeouts.get("modes", {}), "timeouts.modes")
+    _keys(raw_modes, MODES, "timeouts.modes")
+    mode_timeouts = {}
+    for mode, default in DEFAULT_MODE_TIMEOUTS.items():
+        value = raw_modes.get(mode, default)
+        if type(value) is not int or not MIN_TIMEOUT_SECONDS <= value <= MAX_TIMEOUT_SECONDS:
+            raise ControllerConfigError(f"timeouts.modes.{mode} must be an integer from {MIN_TIMEOUT_SECONDS} to {MAX_TIMEOUT_SECONDS}")
+        mode_timeouts[mode] = value
+    model_default = raw_timeouts.get("modelDefaultSeconds", DEFAULT_MODEL_TIMEOUT_SECONDS)
+    if type(model_default) is not int or not MIN_TIMEOUT_SECONDS <= model_default <= MAX_TIMEOUT_SECONDS:
+        raise ControllerConfigError(f"timeouts.modelDefaultSeconds must be an integer from {MIN_TIMEOUT_SECONDS} to {MAX_TIMEOUT_SECONDS}")
+    raw_model_timeouts = _object(raw_timeouts.get("models", {}), "timeouts.models")
+    if len(raw_model_timeouts) > 100:
+        raise ControllerConfigError("timeouts.models may contain at most 100 model labels")
+    model_timeouts = {}
+    for label, value in raw_model_timeouts.items():
+        if label not in labels or type(value) is not int or not MIN_TIMEOUT_SECONDS <= value <= MAX_TIMEOUT_SECONDS:
+            raise ControllerConfigError("timeouts.models must map existing model labels to bounded integer seconds")
+        model_timeouts[label] = value
+    timeouts = {"modes": mode_timeouts, "modelDefaultSeconds": model_default, "models": model_timeouts}
+
     return {"schema_version": SCHEMA_VERSION, **({"revision": doc["revision"]} if "revision" in doc else {}), **({"issued_at": doc["issued_at"]} if "issued_at" in doc else {}), **({"rollback_of": doc["rollback_of"]} if "rollback_of" in doc else {}), "providers": providers, "models": models,
-            "routes": routes, "quality": dict(quality), "limits": limits}
+            "routes": routes, "quality": dict(quality), "limits": limits, "timeouts": timeouts}
 
 
 def _capture_base():
@@ -261,6 +288,9 @@ def _reset_bundled():
     config.REMOTE_QUALITY = {}
     config.REMOTE_LIMITS = {}
     config.REMOTE_MODEL_EXTRAS = {}
+    config.REMOTE_MODE_TIMEOUTS = {}
+    config.REMOTE_MODEL_TIMEOUTS = {}
+    config.REMOTE_MODEL_TIMEOUT_DEFAULT_S = None
     config.CONTROLLER_CONFIG_ACTIVE = False
     config.DISABLED_LABELS = frozenset()
     config.DISABLED_SUBSTITUTES = {}
@@ -486,6 +516,9 @@ def _apply_document(doc: dict):
     config.REMOTE_QUALITY = dict(quality)
     config.REMOTE_LIMITS = copy.deepcopy(doc["limits"])
     config.REMOTE_MODEL_EXTRAS = remote_extras
+    config.REMOTE_MODE_TIMEOUTS = {key: float(value) for key, value in doc["timeouts"]["modes"].items()}
+    config.REMOTE_MODEL_TIMEOUTS = {key: float(value) for key, value in doc["timeouts"]["models"].items()}
+    config.REMOTE_MODEL_TIMEOUT_DEFAULT_S = float(doc["timeouts"]["modelDefaultSeconds"])
     flags = {"audit": "AUDIT_ENABLED", "ground": "GROUND_ENABLED", "research": "RESEARCH_ENABLED",
              "review": "REVIEW_ENABLED", "debate": "DEBATE_ENABLED"}
     for source, target in flags.items():

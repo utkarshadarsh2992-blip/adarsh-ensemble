@@ -613,6 +613,9 @@ async def chat(
     timeout = seconds per model attempt for every model of the chain; None = each model's own value
     (config.model_timeout: every model 301 s by default, config.LLM_TIMEOUT_S). When require_complete is true, a
     nonempty answer stopped by the token limit is rejected and the next model in the chain is tried."""
+    mode_limit = config.active_mode_timeout()
+    if mode_limit is not None:
+        budget = mode_limit if budget is None else min(float(budget), mode_limit)
     chain = expand_keys(balance(_enabled_chain(spec)))
     reasons: dict[str, str] = {}
     dead: set[str] = set()  # failed for a reason waiting will not fix: not tried again in round 2
@@ -634,6 +637,9 @@ async def chat(
                 nxt = chain[i + 1] if i + 1 < len(chain) else None
                 same_next = nxt is not None and config.base_label(nxt.label) == config.base_label(cand.label)
                 limit = timeout if timeout is not None else config.model_timeout(cand)
+                mode_limit = config.active_mode_timeout()
+                if mode_limit is not None:
+                    limit = min(float(limit), mode_limit)
                 text = await _try_model(client, cand, messages, temperature, max_tokens, limit,
                                         0 if same_next else retries, boosts.get(config.base_label(cand.label)),
                                         require_complete=require_complete)

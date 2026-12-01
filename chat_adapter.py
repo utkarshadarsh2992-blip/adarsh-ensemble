@@ -389,7 +389,7 @@ async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice
             tools=research, web=web,
             max_tokens=3600 if long_answer else (3000 if (depth == "detailed" or deep) else 1800),
             effort="medium" if (deep or long_answer) else "low", temperature=truth.temperature(truth_opts),
-            budget=100 if long_answer else (90 if deep else 75),
+            budget=config.mode_timeout("standard"),
         )
     except standard_agent.StandardError as e:
         return {"type": "text", "text": str(e), "uiMode": "standard", "steps": ["Standard · Groq only"]}
@@ -624,8 +624,9 @@ async def handle(body: dict) -> dict | list[dict]:
         if source != "auto":
             return {"type": "text", "text": "Photo analysis ke liye Answer source ko Auto par rakho; Manual/Hybrid photo nahi bhejte.", "uiMode": "standard"}
         pdf_block, pdf_names = pdf_read.attachments_text(body.get("attachments"))
-        vision = await _vision_reply(text, image_inputs, pdf_block, reply_lang, depth, learning.std_style(body),
-                                     learning.options(body), body)
+        with config.mode_timeout_scope("standard"):
+            vision = await _vision_reply(text, image_inputs, pdf_block, reply_lang, depth, learning.std_style(body),
+                                         learning.options(body), body)
         if _wants_pdf(text):
             _attach_pdf(vision, text, [], "Standard")
         if pdf_names:
@@ -699,7 +700,8 @@ async def handle(body: dict) -> dict | list[dict]:
         if (source == "auto" and ui_mode != "standard" and config.CHAT_ENGINE == "roles" and bigtask.BIG_INPUT_CHARS > 0
                 and bigtask.is_big(text)):
             async with make_client() as client:
-                topics = await bigtask.decompose(client, text, {})
+                with config.mode_timeout_scope(ui_mode):
+                    topics = await bigtask.decompose(client, text, {})
             if len(topics) >= 2:
                 ctx = extra[:1500]
                 question = bigtask.brief(text, topics, MAX_QUESTION_CHARS - len(ctx)) + ctx

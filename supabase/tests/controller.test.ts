@@ -49,11 +49,45 @@ test('bundled seed and all bundled route defaults validate', () => {
   assert.deepEqual(result.routes, {});
   assert.deepEqual(result.quality, {});
   assert.deepEqual(result.limits, {});
+  assert.deepEqual(result.timeouts.modes, {
+    standard: 300, verified: 480, physics: 480, math: 480, business: 480, coding: 480,
+  });
+  assert.equal(result.timeouts.modelDefaultSeconds, 301);
+  assert.deepEqual(result.timeouts.models, {});
   assert.equal(Object.keys(BUNDLED_ROUTE_CHAINS).length, 101);
   assert.deepEqual(BUNDLED_ROUTE_CHAINS['feature:website'], [
     'glm-5-3-flash', 'gemini-3.8-flash', 'nemotron-ultra', 'gpt-oss-20b', 'laguna-xs-2.1',
   ]);
   assert.equal('standard:single' in BUNDLED_ROUTE_CHAINS, false);
+});
+
+test('Controller accepts bounded mode/model timeouts and normalizes partial v1 values', () => {
+  const explicit = {
+    ...validConfig(),
+    timeouts: {
+      modes: { standard: 900, math: 600 },
+      modelDefaultSeconds: 240,
+      models: { 'gpt-oss-120b': 360 },
+    },
+  };
+  const result = validateConfig(explicit);
+  assert.equal(result.timeouts.modes.standard, 900);
+  assert.equal(result.timeouts.modes.math, 600);
+  assert.equal(result.timeouts.modes.coding, 480);
+  assert.equal(result.timeouts.modelDefaultSeconds, 240);
+  assert.equal(result.timeouts.models['gpt-oss-120b'], 360);
+
+  for (const timeouts of [
+    { modes: { unknown: 60 } },
+    { modes: { standard: 4 } },
+    { modes: { standard: 3601 } },
+    { modes: { standard: 30.5 } },
+    { modelDefaultSeconds: 0 },
+    { models: { missingModel: 60 } },
+    { models: { 'gpt-oss-120b': true } },
+  ]) {
+    assert.throws(() => validateConfig({ ...validConfig(), timeouts }));
+  }
 });
 
 test('accepts valid partial overrides and only the permitted extra fields', () => {
