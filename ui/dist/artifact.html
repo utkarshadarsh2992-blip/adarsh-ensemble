@@ -5799,8 +5799,13 @@ const Site = (() => {
   const answersList = () => ((ST.plan && ST.plan.questions) || []).map(q => ({ id: q.id, question: q.question, answer: ST.answers[q.id] || '' })).filter(a => a.answer);
 
   const doPlan = () => modelOp({ op: 'plan', brief: ST.brief }, 'PLAN_START', 'PLAN_OK', 'PLAN_FAIL');
-  const doGenerate = (replaceId) => modelOp({ op: 'generate', brief: ST.brief, answers: answersList(), proposal: { pages: pagesList(), direction: ST.direction },
-    ...(replaceId ? { project_id: replaceId, confirm_replace: true } : {}) }, 'GEN_START', 'GEN_OK', 'GEN_FAIL');
+  const doGenerate = (replaceId, skipQuestions = false) => {
+    // A new site can only be generated from a successfully returned plan; rebuilding an existing
+    // site remains an explicit replacement action from its project screen.
+    if (!replaceId && (ST.screen !== 'plan' || !ST.plan)) return;
+    return modelOp({ op: 'generate', brief: ST.brief, answers: skipQuestions ? [] : answersList(), proposal: { pages: pagesList(), direction: ST.direction },
+      ...(replaceId ? { project_id: replaceId, confirm_replace: true } : {}) }, 'GEN_START', 'GEN_OK', 'GEN_FAIL');
+  };
   const doRevise = () => {
     const instruction = ST.instruction.trim(); if (!instruction || !ST.project) return;
     return modelOp({ op: 'revise', project_id: ST.project.id, instruction }, 'REV_START', 'REV_OK', 'REV_FAIL', { instruction });
@@ -5896,15 +5901,18 @@ const Site = (() => {
   }
   function plan(s) {
     const qs = (s.plan && s.plan.questions) || [];
-    const pages = h('input', { type: 'text', value: s.pagesText, 'aria-label': 'Pages, separated by commas', on: { input: () => quiet({ type: 'PAGES', text: pages.value }) } }); pages.value = s.pagesText;
-    const dir = h('input', { type: 'text', value: s.direction, 'aria-label': 'Visual direction', on: { input: () => quiet({ type: 'DIRECTION', text: dir.value }) } }); dir.value = s.direction;
+    const pages = h('input', { type: 'text', value: s.pagesText, disabled: busy(s), 'aria-label': 'Pages, separated by commas', on: { input: () => quiet({ type: 'PAGES', text: pages.value }) } }); pages.value = s.pagesText;
+    const dir = h('input', { type: 'text', value: s.direction, disabled: busy(s), 'aria-label': 'Visual direction', on: { input: () => quiet({ type: 'DIRECTION', text: dir.value }) } }); dir.value = s.direction;
     return [
-      qs.length ? h('p', { class: 'site-lead' }, 'A few quick questions (optional, but they make the result better):') : h('p', { class: 'site-lead' }, 'Confirm the structure and look, or change them.'),
+      h('p', { class: 'site-lead' }, 'Optional choices can refine the proposal. Select an option, type your own answer, or skip questions and use the proposal.'),
       qs.map(q => h('fieldset', { class: 'site-q' }, h('legend', {}, q.question),
         h('div', { class: 'site-opts', role: 'radiogroup', 'aria-label': q.question }, (q.options || []).map(o =>
-          h('button', { class: 'chip' + (s.answers[q.id] === o ? ' on' : ''), role: 'radio', 'aria-checked': String(s.answers[q.id] === o), on: { click: () => dispatch({ type: 'ANSWER', id: q.id, value: o }) } }, o))))),
+          h('button', { class: 'chip' + (s.answers[q.id] === o ? ' on' : ''), disabled: busy(s), role: 'radio', 'aria-checked': String(s.answers[q.id] === o), on: { click: () => dispatch({ type: 'ANSWER', id: q.id, value: o }) } }, o))),
+        (() => { const answer = h('input', { type: 'text', value: s.answers[q.id] || '', disabled: busy(s), placeholder: 'Type a custom answer (optional)', 'aria-label': 'Custom answer for ' + q.question, on: { input: () => quiet({ type: 'ANSWER', id: q.id, value: answer.value }) } }); answer.value = s.answers[q.id] || ''; return answer; })())),
       field('Pages', pages), field('Visual direction', dir), progress(s),
-      btn('pri', 'Build website', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(); }, { disabled: busy(s) })
+      h('div', { class: 'frow' },
+        btn('pri', 'Use proposal & build website', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(); }, { disabled: busy(s) }),
+        btn('ghost', 'Skip questions / use proposal', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(undefined, true); }, { disabled: busy(s) }))
     ];
   }
   function projectView(s) {
