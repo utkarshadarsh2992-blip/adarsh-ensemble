@@ -19,6 +19,11 @@ export type ControllerTimeouts = {
   modes: Record<ControllerMode, number>;
   modelDefaultSeconds: number;
   models: Record<string, number>;
+  website: {
+    callSeconds: number;
+    callBudgetSeconds: number;
+    generationSeconds: number;
+  };
 };
 export type ControllerConfig = {
   schema_version: 1;
@@ -84,6 +89,11 @@ const DEFAULT_MODE_TIMEOUTS: ControllerTimeouts['modes'] = {
   standard: 300, verified: 480, physics: 480, math: 480, business: 480, coding: 480,
 };
 const DEFAULT_MODEL_TIMEOUT_SECONDS = 301;
+const DEFAULT_WEBSITE_TIMEOUTS: ControllerTimeouts['website'] = {
+  callSeconds: 240,
+  callBudgetSeconds: 420,
+  generationSeconds: 780,
+};
 const MIN_TIMEOUT_SECONDS = 5;
 const MAX_TIMEOUT_SECONDS = 3600;
 const modelIdPattern = /^[A-Za-z0-9@][A-Za-z0-9._:/@+-]{0,127}$/;
@@ -379,7 +389,7 @@ export function validateConfig(input: unknown): ControllerConfig {
   }
   const timeoutInput = input.timeouts === undefined ? {} : input.timeouts;
   if (!isObject(timeoutInput)) fault(400, 'invalid_config');
-  exactKeys(timeoutInput, ['modes', 'modelDefaultSeconds', 'models']);
+  exactKeys(timeoutInput, ['modes', 'modelDefaultSeconds', 'models', 'website']);
   const rawModeTimeouts = timeoutInput.modes === undefined ? {} : timeoutInput.modes;
   if (!isObject(rawModeTimeouts)) fault(400, 'invalid_config');
   exactKeys(rawModeTimeouts, controllerModes);
@@ -399,7 +409,16 @@ export function validateConfig(input: unknown): ControllerConfig {
     if (!labelPattern.test(label) || !labels.has(label)) fault(400, 'invalid_config');
     modelTimeouts[label] = integer(value, MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, 'invalid_config');
   }
-  const timeouts: ControllerTimeouts = { modes: modeTimeouts, modelDefaultSeconds, models: modelTimeouts };
+  const rawWebsiteTimeouts = timeoutInput.website === undefined ? {} : timeoutInput.website;
+  if (!isObject(rawWebsiteTimeouts)) fault(400, 'invalid_config');
+  exactKeys(rawWebsiteTimeouts, ['callSeconds', 'callBudgetSeconds', 'generationSeconds']);
+  const website = { ...DEFAULT_WEBSITE_TIMEOUTS };
+  for (const kind of Object.keys(DEFAULT_WEBSITE_TIMEOUTS) as Array<keyof ControllerTimeouts['website']>) {
+    if (rawWebsiteTimeouts[kind] !== undefined) {
+      website[kind] = integer(rawWebsiteTimeouts[kind], MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, 'invalid_config');
+    }
+  }
+  const timeouts: ControllerTimeouts = { modes: modeTimeouts, modelDefaultSeconds, models: modelTimeouts, website };
   return { schema_version: 1, ...(input.revision === undefined ? {} : { revision: input.revision as number }), ...(input.issued_at === undefined ? {} : { issued_at: input.issued_at as string }), ...(input.rollback_of === undefined ? {} : { rollback_of: input.rollback_of as number }), providers, models, routes, quality, limits, timeouts };
 }
 

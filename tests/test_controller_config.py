@@ -62,6 +62,7 @@ def test_timeout_schema_defaults_for_legacy_v1_and_rejects_invalid_values():
         "modes": {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480},
         "modelDefaultSeconds": 301,
         "models": {},
+        "website": {"callSeconds": 240, "callBudgetSeconds": 420, "generationSeconds": 780},
     }
     accepted = document(timeouts={
         "modes": {"standard": 600, "math": 720},
@@ -102,6 +103,69 @@ def test_controller_mode_and_model_timeouts_apply_to_runtime():
     with config.mode_timeout_scope("math"):
         assert config.mode_timeout() == 720
     assert config.mode_timeout() == 180
+
+
+def test_website_timeout_schema_defaults_boundaries_and_successive_runtime_configs():
+    controller.restore_bundled_for_test()
+    assert config.WEBSITE_TIMEOUTS == {}
+    assert config.website_timeout("callSeconds", 17) == 17
+    legacy = controller.validate_document(document())
+    assert legacy["timeouts"]["website"] == {
+        "callSeconds": 240,
+        "callBudgetSeconds": 420,
+        "generationSeconds": 780,
+    }
+
+    partial = controller.validate_document(document(timeouts={"website": {
+        "callSeconds": 5,
+        "generationSeconds": 3600,
+    }}))
+    assert partial["timeouts"]["website"] == {
+        "callSeconds": 5,
+        "callBudgetSeconds": 420,
+        "generationSeconds": 3600,
+    }
+
+    for website in (
+        {"unknown": 60},
+        {"callSeconds": 4},
+        {"callSeconds": 3601},
+        {"callSeconds": 5.0},
+        {"callSeconds": True},
+        {"callSeconds": None},
+    ):
+        with pytest.raises(controller.ControllerConfigError):
+            controller.validate_document(document(timeouts={"website": website}))
+
+    _apply(document(timeouts={"website": {
+        "callSeconds": 100,
+        "callBudgetSeconds": 200,
+        "generationSeconds": 300,
+    }}))
+    assert config.WEBSITE_TIMEOUTS == {
+        "callSeconds": 100.0,
+        "callBudgetSeconds": 200.0,
+        "generationSeconds": 300.0,
+    }
+    assert config.website_timeout("callSeconds", 999) == 100.0
+    assert config.website_timeout("callBudgetSeconds", 999) == 200.0
+    assert config.website_timeout("generationSeconds", 999) == 300.0
+    assert config.website_timeout("not-a-website-kind", 999) == 999
+
+    _apply(document(timeouts={"website": {"callSeconds": 111}}))
+    assert config.WEBSITE_TIMEOUTS == {
+        "callSeconds": 111.0,
+        "callBudgetSeconds": 420.0,
+        "generationSeconds": 780.0,
+    }
+    _apply(document())
+    assert config.WEBSITE_TIMEOUTS == {
+        "callSeconds": 240.0,
+        "callBudgetSeconds": 420.0,
+        "generationSeconds": 780.0,
+    }
+    assert config.mode_timeout("standard") == 300
+    assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-120b",)
 
 
 def test_endpoint_host_and_url_components_are_fixed():
@@ -350,3 +414,19 @@ def test_standard_other_providers_flag_uses_whole_owner_ordered_quick_chain():
     assert config.STANDARD_CHAIN_LABELS == ("gemini-3.1-flash-lite",)  # primary only, never a fallback
     with pytest.raises(controller.ControllerConfigError):
         controller.validate_document(document(quality={"standardOtherProviders": "yes"}))
+
+
+def test_controller_website_default_and_reset_match_pwa_chain():
+    from pathlib import Path
+    pwa = Path(__file__).resolve().parents[1] / "controller" / "pwa" / "src"
+    bundled = json.loads((pwa / "bundled.json").read_text())
+    expected = json.loads((pwa / "default-routes.json").read_text())["feature:website"]
+    assert list(controller.DEFAULT_WEBSITE_ROUTE) == expected
+    doc = document(models=bundled["models"])
+    _apply(doc)
+    assert [item.label for item in config.chain_of(config.WEBSITE_BUILDER)] == expected
+    selected = {**doc, "routes": {"feature:website": ["gemini-3.8-flash", "gpt-oss-20b", "nemotron-ultra"]}}
+    _apply(selected)
+    assert config.WEBSITE_BUILDER.label == "gemini-3.8-flash"
+    _apply(doc)
+    assert [item.label for item in config.chain_of(config.WEBSITE_BUILDER)] == expected

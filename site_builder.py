@@ -458,9 +458,21 @@ PLAN_SYSTEM = (
     "You plan a static website before it is built. Reply with ONE JSON object only:\n"
     '{"ready": true|false, "questions": [{"id": "short_id", "question": "...", "options": ["...", "..."]}], '
     '"proposal": {"pages": ["Home", "..."], "direction": "visual direction in one sentence"}}\n'
-    "Ask at most 3 short questions, and only for what is essential and truly missing (audience, purpose, key content). "
-    "Each question has 2-4 options. If the brief is enough, set ready=true and questions=[]. Always give a proposal."
+    "Ask 2-3 short, optional questions even when the brief is detailed: use audience, purpose, or core capability only "
+    "when it is truly missing, otherwise ask useful design or structure refinements. Do not re-ask anything the brief "
+    "already answers. Each question should have 2-4 selectable options when useful; an open-ended question may use an "
+    "empty options array because the user can type a custom answer. Always give a proposal. Questions never block using "
+    "the proposal and do not trigger a build."
 )
+
+_FALLBACK_PLAN_QUESTIONS = [
+    {"id": "visual-tone", "question": "Which visual tone should guide the site?",
+     "options": ["Calm and minimal", "Bold and energetic", "Warm and editorial", "Dark and technical"]},
+    {"id": "content-focus", "question": "What should visitors notice first?",
+     "options": ["Your work", "Your story", "Your services", "A clear call to action"]},
+    {"id": "site-structure", "question": "Which structure fits the content best?",
+     "options": ["Focused one-page", "Story-led sections", "Project showcase", "Landing page plus details"]},
+]
 
 
 def _route():
@@ -470,25 +482,33 @@ def _route():
 
 
 def _remaining_budget(deadline: float | None) -> float:
+    import config
+    call_budget = config.website_timeout("callBudgetSeconds", CALL_BUDGET_S)
     if deadline is None:
-        return CALL_BUDGET_S
+        return call_budget
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise SiteError("timeout", "Website generation took too long. Nothing was saved.")
-    return min(CALL_BUDGET_S, remaining)
+    return min(call_budget, remaining)
 
 
 async def _ask_model(messages: list[dict], stage: str, *, temperature: float = 0.3,
                      max_tokens: int | None = None, budget: float | None = None) -> str:
+    import config
     import health
     import llm
+    call_budget = config.website_timeout("callBudgetSeconds", CALL_BUDGET_S)
+    effective_budget = call_budget if budget is None else min(call_budget, float(budget))
     health.set_stage(stage)
     try:
         async with llm.make_client() as client:
-            return await llm.chat(client, _route(), messages, temperature=temperature,
-                                  max_tokens=MODEL_MAX_TOKENS if max_tokens is None else max_tokens,
-                                  timeout=CALL_TIMEOUT_S, retries=1,
-                                  budget=CALL_BUDGET_S if budget is None else budget, require_complete=True)
+            return await asyncio.wait_for(
+                llm.chat(client, _route(), messages, temperature=temperature,
+                         max_tokens=MODEL_MAX_TOKENS if max_tokens is None else max_tokens,
+                         timeout=config.website_timeout("callSeconds", CALL_TIMEOUT_S), retries=1,
+                         budget=effective_budget, require_complete=True, respect_model_timeout=True),
+                timeout=effective_budget,
+            )
     except llm.LLMError as e:
         raise SiteError("model_failed", _short_error(e)) from None
     except asyncio.TimeoutError:
@@ -550,6 +570,52 @@ def _brief_text(brief: str, answers, proposal) -> str:
         if proposal.get("direction"):
             parts.append("Confirmed visual direction: " + str(proposal["direction"])[:200])
     return "\n\n".join(parts)
+
+
+def _normalize_plan_questions(raw) -> list[dict]:
+    """Normalize untrusted model questions into safe, bounded, UI-ready values.
+
+    Empty option arrays are intentional: they leave a question answerable by the custom text field.
+    """
+    questions = []
+    used_ids = set()
+    if isinstance(raw, list):
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            question = str(item.get("question") or "").strip()[:200]
+            if not question:
+                continue
+            raw_id = str(item.get("id") or "").lower()
+            qid = re.sub(r"[^a-z0-9_]", "", raw_id)[:24] if raw_id else f"q{len(questions) + 1}"
+            if not qid or not qid[0].isalpha():
+                qid = "q" + qid
+            base_id = qid
+            suffix = 2
+            while qid in used_ids:
+                suffix_text = f"_{suffix}"
+                qid = (base_id[:24 - len(suffix_text)] + suffix_text)[:24]
+                suffix += 1
+            used_ids.add(qid)
+
+            options = []
+            raw_options = item.get("options")
+            if isinstance(raw_options, list):
+                seen_options = set()
+                for option in raw_options:
+                    value = str(option or "").strip()[:60]
+                    key = value.casefold()
+                    if value and key not in seen_options:
+                        seen_options.add(key)
+                        options.append(value)
+                    if len(options) >= 4:
+                        break
+            if len(options) < 2:
+                options = []
+            questions.append({"id": qid, "question": question, "options": options})
+            if len(questions) >= 3:
+                break
+    return questions or [dict(q) for q in _FALLBACK_PLAN_QUESTIONS]
 
 
 def _parse_manifest_output(text: str, *, base: dict[str, str] | None = None) -> dict:
@@ -698,7 +764,8 @@ async def _generate_one_file(site_text: str, manifest: dict, item: dict, *,
 
 async def _build_from_manifest(brief: str, answers, proposal, *, base: dict[str, str] | None = None,
                                instruction: str = "") -> Parsed:
-    deadline = time.monotonic() + GENERATION_BUDGET_S
+    import config
+    deadline = time.monotonic() + config.website_timeout("generationSeconds", GENERATION_BUDGET_S)
     site_text = _brief_text(brief, answers, proposal)
     if base is None:
         messages = [{"role": "system", "content": MANIFEST_SYSTEM}, {"role": "user", "content": site_text}]
@@ -731,14 +798,9 @@ async def plan(op: dict) -> dict:
         raise SiteError("bad_request", "Describe the website first (at least a sentence).")
     raw = await _ask_model([{"role": "system", "content": PLAN_SYSTEM}, {"role": "user", "content": brief[:MAX_BRIEF_CHARS]}], "site:plan")
     data = _extract_json(raw)
-    qs = []
-    for q in (data.get("questions") or [])[:3]:
-        if isinstance(q, dict) and q.get("question"):
-            opts = [str(o)[:60] for o in (q.get("options") or [])[:4] if o]
-            qs.append({"id": re.sub(r"[^a-z0-9_]", "", str(q.get("id") or f"q{len(qs) + 1}").lower())[:20] or f"q{len(qs) + 1}",
-                       "question": str(q["question"])[:200], "options": opts})
+    qs = _normalize_plan_questions(data.get("questions"))
     prop = data.get("proposal") if isinstance(data.get("proposal"), dict) else {}
-    return {"ready": bool(data.get("ready")) and not qs, "questions": qs,
+    return {"ready": bool(data.get("ready")), "questions": qs,
             "proposal": {"pages": [str(p)[:40] for p in (prop.get("pages") or ["Home"])[:10]],
                          "direction": str(prop.get("direction") or "")[:200]}}
 

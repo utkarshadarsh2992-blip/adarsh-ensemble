@@ -35,9 +35,11 @@ CORE = {"groq", "openrouter", "gemini"}
 MODES = {"standard", "verified", "physics", "math", "business", "coding"}
 DEFAULT_MODE_TIMEOUTS = {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480}
 DEFAULT_MODEL_TIMEOUT_SECONDS = 301
+DEFAULT_WEBSITE_TIMEOUTS = {"callSeconds": 240, "callBudgetSeconds": 420, "generationSeconds": 780}
 MIN_TIMEOUT_SECONDS = 5
 MAX_TIMEOUT_SECONDS = 3600
 FEATURE_ROUTES = {"website"}
+DEFAULT_WEBSITE_ROUTE = ("glm-5-3-flash", "gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1")
 ROLE_NAMES = {
     "architect", "theorist", "empiricist", "specialist", "pattern", "skeptic", "debater",
     "judge", "method", "evidence", "refiner", "verifier", "falsifier1", "falsifier2", "falsifier3",
@@ -219,7 +221,7 @@ def validate_document(document: Any) -> dict:
         limits[provider] = clean
 
     raw_timeouts = _object(doc.get("timeouts", {}), "timeouts")
-    _keys(raw_timeouts, {"modes", "modelDefaultSeconds", "models"}, "timeouts")
+    _keys(raw_timeouts, {"modes", "modelDefaultSeconds", "models", "website"}, "timeouts")
     raw_modes = _object(raw_timeouts.get("modes", {}), "timeouts.modes")
     _keys(raw_modes, MODES, "timeouts.modes")
     mode_timeouts = {}
@@ -239,7 +241,16 @@ def validate_document(document: Any) -> dict:
         if label not in labels or type(value) is not int or not MIN_TIMEOUT_SECONDS <= value <= MAX_TIMEOUT_SECONDS:
             raise ControllerConfigError("timeouts.models must map existing model labels to bounded integer seconds")
         model_timeouts[label] = value
-    timeouts = {"modes": mode_timeouts, "modelDefaultSeconds": model_default, "models": model_timeouts}
+    raw_website_timeouts = _object(raw_timeouts.get("website", {}), "timeouts.website")
+    _keys(raw_website_timeouts, set(DEFAULT_WEBSITE_TIMEOUTS), "timeouts.website")
+    website_timeouts = {}
+    for kind, default in DEFAULT_WEBSITE_TIMEOUTS.items():
+        value = raw_website_timeouts.get(kind, default)
+        if type(value) is not int or not MIN_TIMEOUT_SECONDS <= value <= MAX_TIMEOUT_SECONDS:
+            raise ControllerConfigError(f"timeouts.website.{kind} must be an integer from {MIN_TIMEOUT_SECONDS} to {MAX_TIMEOUT_SECONDS}")
+        website_timeouts[kind] = value
+    timeouts = {"modes": mode_timeouts, "modelDefaultSeconds": model_default, "models": model_timeouts,
+                "website": website_timeouts}
 
     return {"schema_version": SCHEMA_VERSION, **({"revision": doc["revision"]} if "revision" in doc else {}), **({"issued_at": doc["issued_at"]} if "issued_at" in doc else {}), **({"rollback_of": doc["rollback_of"]} if "rollback_of" in doc else {}), "providers": providers, "models": models,
             "routes": routes, "quality": dict(quality), "limits": limits, "timeouts": timeouts}
@@ -256,7 +267,7 @@ def _capture_base():
         "PANEL", "DEBATERS", "CLASSIFIER", "GUARD", "GUARD_LLM", "STRIPPER", "VERIFIER", "JUDGE",
         "SYNTHESIZER", "QUICK", "AUDITOR", "MASTER_WRITER", "MASTER_AUDITOR", "ARCHITECT", "THEORIST",
         "EMPIRICIST", "SPECIALISTS", "SKEPTIC", "DEBATER", "METHOD_REVIEWER", "EVIDENCE_REVIEWER", "REFINER",
-        "WEBSITE_BUILDER", "AUDIT_ENABLED", "GROUND_ENABLED", "REVIEW_ENABLED", "DEBATE_ENABLED", "RESEARCH_ENABLED",
+        "WEBSITE_BUILDER", "WEBSITE_TIMEOUTS", "AUDIT_ENABLED", "GROUND_ENABLED", "REVIEW_ENABLED", "DEBATE_ENABLED", "RESEARCH_ENABLED",
     )
     _base_config = {"providers": dict(config.PROVIDERS), "registry": dict(config.REGISTRY),
                     "values": {name: getattr(config, name) for name in names},
@@ -276,6 +287,7 @@ def _reset_bundled():
     config.REGISTRY.update(_base_config["registry"])
     for name, value in _base_config["values"].items():
         setattr(config, name, value)
+    config.WEBSITE_TIMEOUTS = dict(_base_config["values"]["WEBSITE_TIMEOUTS"])
     mode_plans.PLANS.clear()
     mode_plans.PLANS.update(_base_plans)
     for name, value in _base_config["plan_constants"].items():
@@ -508,6 +520,10 @@ def _apply_document(doc: dict):
     website_base = _base_config["values"]["WEBSITE_BUILDER"]
     if website_key in routes:
         config.WEBSITE_BUILDER = _route_spec(website_base, routes[website_key], disabled, website_key)
+    elif any(row["label"] == DEFAULT_WEBSITE_ROUTE[0] for row in doc["models"]):
+        # Controller bundles use a distinct GLM registry label from legacy native bundles.
+        # Reset/omission must run exactly the chain advertised by the Controller, not a repaired native chain.
+        config.WEBSITE_BUILDER = _route_spec(website_base, list(DEFAULT_WEBSITE_ROUTE), disabled, website_key)
     else:
         config.WEBSITE_BUILDER = _resolve_default(website_base, disabled, strict=True, route=website_key)
     _check_chain(config.WEBSITE_BUILDER, website_key)
@@ -519,6 +535,7 @@ def _apply_document(doc: dict):
     config.REMOTE_MODE_TIMEOUTS = {key: float(value) for key, value in doc["timeouts"]["modes"].items()}
     config.REMOTE_MODEL_TIMEOUTS = {key: float(value) for key, value in doc["timeouts"]["models"].items()}
     config.REMOTE_MODEL_TIMEOUT_DEFAULT_S = float(doc["timeouts"]["modelDefaultSeconds"])
+    config.WEBSITE_TIMEOUTS = {key: float(value) for key, value in doc["timeouts"]["website"].items()}
     flags = {"audit": "AUDIT_ENABLED", "ground": "GROUND_ENABLED", "research": "RESEARCH_ENABLED",
              "review": "REVIEW_ENABLED", "debate": "DEBATE_ENABLED"}
     for source, target in flags.items():

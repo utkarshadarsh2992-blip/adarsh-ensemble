@@ -608,11 +608,13 @@ async def chat(
     retries: int = 1,
     budget: float | None = None,
     require_complete: bool = False,
+    respect_model_timeout: bool = False,
 ) -> str:
     """budget = most seconds this whole call may take (all models together). None = no limit.
     timeout = seconds per model attempt for every model of the chain; None = each model's own value
     (config.model_timeout: every model 301 s by default, config.LLM_TIMEOUT_S). When require_complete is true, a
-    nonempty answer stopped by the token limit is rejected and the next model in the chain is tried."""
+    nonempty answer stopped by the token limit is rejected and the next model in the chain is tried.
+    respect_model_timeout also caps an explicit attempt timeout by the owner's model-specific value."""
     mode_limit = config.active_mode_timeout()
     if mode_limit is not None:
         budget = mode_limit if budget is None else min(float(budget), mode_limit)
@@ -637,6 +639,8 @@ async def chat(
                 nxt = chain[i + 1] if i + 1 < len(chain) else None
                 same_next = nxt is not None and config.base_label(nxt.label) == config.base_label(cand.label)
                 limit = timeout if timeout is not None else config.model_timeout(cand)
+                if respect_model_timeout:
+                    limit = min(float(limit), config.model_timeout(cand))
                 mode_limit = config.active_mode_timeout()
                 if mode_limit is not None:
                     limit = min(float(limit), mode_limit)

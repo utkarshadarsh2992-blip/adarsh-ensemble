@@ -33,3 +33,9 @@ The existing PWA includes its authenticated admin transport, controller shell, m
 ### Current PWA update — 27 November 2026
 
 `pnpm test` passed (26 tests), `pnpm check` passed, and `pnpm build` passed. These are local PWA checks only. Parent-owned backend wiring, canonical publication, and live-device/native credential acceptance are not asserted by this result.
+
+## Website controls — 1 December 2026
+
+- [ ] **Website model and timers:** Expose a dedicated Website screen in the Controller sidebar with an enabled-model primary selector on `feature:website`, independent of Standard and Coding. Retain valid enabled fallback coverage and offer a bundled-route reset. Show Website per-attempt, per-AI-stage, and total generation/revision timers on Website and Timeouts screens, normalized defaults 240/420/780 seconds and bounded whole-second values 5–3600. Respect per-model caps during Website calls and preserve old config compatibility.
+- [ ] **Optional Website planning selections:** Keep the post-prompt selection/confirmation screen visible even for detailed briefs; provide bounded relevant optional questions, tap-select options and custom typed answers, and a skip/use-proposal path. Do not generate before plan success; keep drafts/answers on generation failure. The reported generation error is outside this structure change.
+- [ ] **Authorized release:** Sir approved publishing Controller/backend, pushing to `adarsh-audit-fixes-website-builder`, and building a new APK after checks pass. Preserve existing live Controller dialog and routing fixes; deploy only Controller functions and do not apply production database migrations.

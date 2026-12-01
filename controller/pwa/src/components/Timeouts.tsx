@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { RotateCcw, Timer } from "lucide-react";
-import type { Config, Mode } from "../domain";
+import { websiteTimeouts, type Config, type Mode, type WebsiteTimeouts } from "../domain";
 
 type Props = {
   config: Config;
@@ -70,6 +70,39 @@ function SecondsInput({
   );
 }
 
+export function WebsiteTimerControls({ config, onChange, editable }: Props) {
+  const values = websiteTimeouts(config);
+  const rows: { key: keyof WebsiteTimeouts; label: string; detail: string }[] = [
+    { key: "callSeconds", label: "Website model attempt", detail: "Maximum wait per attempt; the model's own timeout also applies" },
+    { key: "callBudgetSeconds", label: "Website AI stage", detail: "Total wait across models for one planning, manifest or file call" },
+    { key: "generationSeconds", label: "Website build / revision", detail: "Total budget for the manifest and all generated files" },
+  ];
+  return (
+    <section className="card" aria-labelledby="website-timeouts-title">
+      <div className="section-head">
+        <h2 id="website-timeouts-title"><Timer size={18} /> Website timeouts</h2>
+        <span className="badge">5–3600 sec</span>
+      </div>
+      <div className="timeout-list">
+        {rows.map((row) => (
+          <div className="timeout-row" key={row.key}>
+            <div><strong>{row.label}</strong><small>{row.detail}</small></div>
+            <SecondsInput
+              label={`${row.label} timeout in seconds`}
+              value={values[row.key]}
+              disabled={!editable}
+              onCommit={(seconds) => onChange({
+                ...config,
+                timeouts: { ...config.timeouts, website: { ...values, [row.key]: seconds } },
+              })}
+            />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export default function Timeouts({ config, onChange, editable }: Props) {
   const [query, setQuery] = useState("");
   const timeouts = config.timeouts;
@@ -135,6 +168,8 @@ export default function Timeouts({ config, onChange, editable }: Props) {
           ))}
         </div>
       </section>
+
+      <WebsiteTimerControls config={config} onChange={onChange} editable={editable} />
 
       <section className="card">
         <div className="section-head">

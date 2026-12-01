@@ -247,6 +247,11 @@
       "coding": 480
     },
     "modelDefaultSeconds": 301,
-    "models": {}
+    "models": {},
+    "website": {
+      "callSeconds": 240,
+      "callBudgetSeconds": 420,
+      "generationSeconds": 780
+    }
   }
 }

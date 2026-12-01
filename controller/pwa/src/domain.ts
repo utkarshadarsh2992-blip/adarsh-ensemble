@@ -41,10 +41,21 @@ export type Quality = {
   debate?: boolean;
 };
 export type Mode = "standard" | "verified" | "physics" | "math" | "business" | "coding";
+export type WebsiteTimeouts = {
+  callSeconds: number;
+  callBudgetSeconds: number;
+  generationSeconds: number;
+};
+export const DEFAULT_WEBSITE_TIMEOUTS: WebsiteTimeouts = {
+  callSeconds: 240,
+  callBudgetSeconds: 420,
+  generationSeconds: 780,
+};
 export type Timeouts = {
   modes: Record<Mode, number>;
   modelDefaultSeconds: number;
   models: Record<string, number>;
+  website?: WebsiteTimeouts;
 };
 export type Config = {
   schema_version: 1;
@@ -383,4 +394,40 @@ export function setStandardPrimary(
   const next = { ...config, routes: { ...config.routes, [STANDARD_ROUTE]: chain } };
   const issue = routeError(STANDARD_ROUTE, chain, next);
   return issue ? { ok: false, error: issue } : { ok: true, config: next };
+}
+
+export const WEBSITE_ROUTE = "feature:website";
+export function websiteTimeouts(config: Config): WebsiteTimeouts {
+  return { ...DEFAULT_WEBSITE_TIMEOUTS, ...config.timeouts.website };
+}
+export function websiteChain(config: Config, bundled: Record<string, string[]>): string[] {
+  return [...(config.routes[WEBSITE_ROUTE] ?? bundled[WEBSITE_ROUTE] ?? [])];
+}
+/** Change only Website's route; keep enabled fallback coverage and all other settings untouched. */
+export function setWebsitePrimary(
+  config: Config,
+  label: string,
+  bundled: Record<string, string[]>,
+): { ok: true; config: Config } | { ok: false; error: string } {
+  const selected = config.models.find((model) => model.label === label && model.enabled);
+  if (!selected) return { ok: false, error: "Choose an enabled Website model." };
+  const enabled = config.models.filter((model) => model.enabled);
+  const byLabel = new Map(enabled.map((model) => [model.label, model]));
+  const existing = websiteChain(config, bundled).filter((item) => item !== label && byLabel.has(item));
+  const firstFallback = existing.find((item) => byLabel.get(item)!.provider !== selected.provider)
+    ?? enabled.find((model) => model.provider !== selected.provider)?.label;
+  const chain = [label];
+  if (firstFallback) chain.push(firstFallback);
+  for (const provider of ["groq", "openrouter", "gemini"] as Provider[]) {
+    if (chain.some((item) => byLabel.get(item)!.provider === provider)) continue;
+    const candidate = existing.find((item) => byLabel.get(item)!.provider === provider)
+      ?? enabled.find((model) => model.provider === provider)?.label;
+    if (candidate) chain.push(candidate);
+  }
+  for (const item of existing) {
+    if (!chain.includes(item) && chain.length < 10) chain.push(item);
+  }
+  const issue = routeError(WEBSITE_ROUTE, chain, config);
+  if (issue) return { ok: false, error: issue };
+  return { ok: true, config: { ...config, routes: { ...config.routes, [WEBSITE_ROUTE]: chain } } };
 }

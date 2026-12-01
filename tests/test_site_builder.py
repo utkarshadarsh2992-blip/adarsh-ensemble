@@ -484,8 +484,26 @@ def test_plan_asks_bounded_questions(monkeypatch):
     qs = [{"id": f"Q {i}!", "question": f"q{i}", "options": ["a", "b", "c", "d", "e"]} for i in range(6)]
     Script(monkeypatch, [json.dumps({"ready": True, "questions": qs, "proposal": {"pages": ["Home"], "direction": "calm"}})])
     r = run(sb.plan({"brief": "A clean robotics portfolio"}))
-    assert len(r["questions"]) == 3 and all(len(q["options"]) <= 4 for q in r["questions"]) and r["ready"] is False
+    assert len(r["questions"]) == 3 and all(len(q["options"]) <= 4 for q in r["questions"]) and r["ready"] is True
     assert r["questions"][0]["id"] == "q0"
+
+
+def test_plan_normalizes_ids_options_and_falls_back_without_an_extra_call(monkeypatch):
+    scripted = Script(monkeypatch, [json.dumps({"ready": True, "questions": [
+        {"id": "Audience!!", "question": "Who is this for?", "options": ["Clients", "clients", "", "Teams", "Extra"]},
+        {"id": "Audience!!", "question": "What is the focus?", "options": "not an array"},
+    ], "proposal": {}})])
+    r = run(sb.plan({"brief": "A detailed robotics portfolio for a studio"}))
+    assert [q["id"] for q in r["questions"]] == ["audience", "audience_2"]
+    assert r["questions"][0]["options"] == ["Clients", "Teams", "Extra"]
+    assert r["questions"][1]["options"] == []
+    assert len(scripted.calls) == 1
+
+    scripted = Script(monkeypatch, [json.dumps({"ready": True, "questions": [], "proposal": {}})])
+    fallback = run(sb.plan({"brief": "A detailed robotics portfolio for a studio"}))
+    assert 2 <= len(fallback["questions"]) <= 3
+    assert all(q["options"] and 2 <= len(q["options"]) <= 4 for q in fallback["questions"])
+    assert len(scripted.calls) == 1
 
 
 def test_generate_prompt_carries_confirmed_choices(monkeypatch):
@@ -573,3 +591,73 @@ def test_android_entry_generate_end_to_end(tmp_path, monkeypatch, entry):
     Script(monkeypatch, [good()])
     out = json.loads(android_entry.handle(json.dumps({"site": {"op": "generate", "brief": "A clean robotics portfolio"}}), None, "r1"))
     assert out["ok"] and out["project"]["state"] == "generated"
+
+
+# ----------------------------------------------------------------------------- Controller Website timer integration
+
+def test_website_attempt_timeout_respects_controller_model_override(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "WEBSITE_TIMEOUTS", {"callSeconds": 600, "callBudgetSeconds": 900, "generationSeconds": 1800})
+    monkeypatch.setattr(config, "WEBSITE_BUILDER", config.use("gemini-3.8-flash", "website_builder", ["gpt-oss-20b", "nemotron-ultra"]))
+    monkeypatch.setattr(config, "REMOTE_MODEL_TIMEOUTS", {"gemini-3.8-flash": 45})
+    seen = _fake_transport(monkeypatch, good())
+    run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert seen and all(item["timeout"] == 45 for item in seen)
+    assert config.mode_timeout("standard") == 300
+
+
+def test_website_stage_budget_cancels_slow_call_and_clears_stage(monkeypatch):
+    import config
+    import health
+    import llm
+    monkeypatch.setattr(config, "WEBSITE_TIMEOUTS", {"callBudgetSeconds": 0.01})
+    cancelled = []
+
+    async def slow(*args, **kwargs):
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+
+    monkeypatch.setattr(llm, "chat", slow)
+    with pytest.raises(sb.SiteError) as exc:
+        run(sb._ask_model([{"role": "user", "content": "plan"}], "site:plan"))
+    assert exc.value.code == "timeout"
+    assert cancelled == [True]
+    assert health.stage() == ""
+    assert sb.list_projects() == []
+
+
+def test_website_generation_deadline_uses_controller_total_not_stage_budget(monkeypatch):
+    import config
+    monkeypatch.setattr(config, "WEBSITE_TIMEOUTS", {"callSeconds": 600, "callBudgetSeconds": 900, "generationSeconds": 1800})
+    deadlines = []
+    original = sb._remaining_budget
+
+    def observe(deadline):
+        deadlines.append(deadline - sb.time.monotonic())
+        return original(deadline)
+
+    monkeypatch.setattr(sb, "_remaining_budget", observe)
+    Script(monkeypatch, [good()])
+    run(sb.generate({"brief": "A clean robotics portfolio"}))
+    assert deadlines and all(1790 < value <= 1800 for value in deadlines)
+    assert original(None) == 900
+
+
+@pytest.mark.parametrize("op,expected", [("plan", 1230), ("generate", 1830), ("revise", 1830)])
+def test_android_website_guard_accommodates_controller_budget(monkeypatch, entry, op, expected):
+    import config
+    monkeypatch.setattr(config, "PROVIDERS", {"fake": type("P", (), {"api_key": "fixture"})()})
+    monkeypatch.setattr(config, "WEBSITE_TIMEOUTS", {"callBudgetSeconds": 1200, "generationSeconds": 1800})
+    monkeypatch.setenv("ANDROID_SITE_TIMEOUT_S", "900")
+    limits = []
+
+    def fake_run(factory, limit, request_id):
+        limits.append(limit)
+        return {"ok": True}
+
+    monkeypatch.setattr(entry, "_run_cancellable", fake_run)
+    result = json.loads(entry.handle(json.dumps({"site": {"op": op, "brief": "A robotics portfolio"}})))
+    assert result["ok"] and limits == [expected]

@@ -6,6 +6,10 @@ import {
   modelError,
   routeError,
   detachModelFromRoutes,
+  setWebsitePrimary,
+  websiteChain,
+  websiteTimeouts,
+  WEBSITE_ROUTE,
   type Config,
   type State,
 } from "./domain";
@@ -55,6 +59,39 @@ const base: Config = {
   },
   limits: {},
 };
+test("Website selector changes only its own route and keeps enabled cross-provider fallback coverage", () => {
+  const config: Config = {
+    ...base,
+    models: [...base.models, { label: "n", provider: "nvidia", model: "vendor/model", enabled: true, extra: {} }],
+    routes: { "utility:quick": ["g", "o", "m"], "mode:coding:judge": ["m", "g", "o"] },
+  };
+  const defaults = { [WEBSITE_ROUTE]: ["m", "g", "o"] };
+  const result = setWebsitePrimary(config, "n", defaults);
+  assert.ok(result.ok);
+  if (!result.ok) return;
+  assert.equal(websiteChain(result.config, defaults)[0], "n");
+  assert.equal(routeError(WEBSITE_ROUTE, result.config.routes[WEBSITE_ROUTE], result.config), null);
+  assert.deepEqual(result.config.routes["utility:quick"], config.routes["utility:quick"]);
+  assert.deepEqual(result.config.routes["mode:coding:judge"], config.routes["mode:coding:judge"]);
+  assert.deepEqual(result.config.quality, config.quality);
+  assert.deepEqual(result.config.timeouts, config.timeouts);
+  assert.equal(Object.hasOwn(config.routes, WEBSITE_ROUTE), false);
+});
+test("Website selector rejects disabled/missing models and does not save broken fallback coverage", () => {
+  const disabled: Config = { ...base, models: base.models.map((model) => ({ ...model, enabled: model.label !== "m" })) };
+  assert.equal(setWebsitePrimary(disabled, "m", {}).ok, false);
+  assert.equal(setWebsitePrimary(base, "missing", {}).ok, false);
+  assert.equal(setWebsitePrimary(disabled, "g", {}).ok, false);
+  const fallback = setWebsitePrimary(base, "m", {});
+  assert.ok(fallback.ok);
+  if (fallback.ok) assert.equal(routeError(WEBSITE_ROUTE, fallback.config.routes[WEBSITE_ROUTE], fallback.config), null);
+});
+test("Website timers tolerate old v1 configs and keep separate attempt/stage/build values", () => {
+  assert.deepEqual(websiteTimeouts(base), { callSeconds: 240, callBudgetSeconds: 420, generationSeconds: 780 });
+  const config: Config = { ...base, timeouts: { ...base.timeouts, website: { callSeconds: 600, callBudgetSeconds: 900, generationSeconds: 1800 } } };
+  assert.deepEqual(websiteTimeouts(config), config.timeouts.website);
+  assert.equal(config.timeouts.modes.standard, 300);
+});
 test("endpoint validator permits fixed provider HTTPS hosts and Cloudflare account placeholder only", () => {
   assert.equal(endpointError("groq", base.providers.groq.base_url), null);
   assert.equal(

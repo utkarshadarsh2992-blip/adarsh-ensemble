@@ -54,6 +54,9 @@ test('bundled seed and all bundled route defaults validate', () => {
   });
   assert.equal(result.timeouts.modelDefaultSeconds, 301);
   assert.deepEqual(result.timeouts.models, {});
+  assert.deepEqual(result.timeouts.website, {
+    callSeconds: 240, callBudgetSeconds: 420, generationSeconds: 780,
+  });
   assert.equal(Object.keys(BUNDLED_ROUTE_CHAINS).length, 101);
   assert.deepEqual(BUNDLED_ROUTE_CHAINS['feature:website'], [
     'glm-5-3-flash', 'gemini-3.8-flash', 'nemotron-ultra', 'gpt-oss-20b', 'laguna-xs-2.1',
@@ -68,6 +71,7 @@ test('Controller accepts bounded mode/model timeouts and normalizes partial v1 v
       modes: { standard: 900, math: 600 },
       modelDefaultSeconds: 240,
       models: { 'gpt-oss-120b': 360 },
+      website: { callSeconds: 5, generationSeconds: 3600 },
     },
   };
   const result = validateConfig(explicit);
@@ -76,6 +80,9 @@ test('Controller accepts bounded mode/model timeouts and normalizes partial v1 v
   assert.equal(result.timeouts.modes.coding, 480);
   assert.equal(result.timeouts.modelDefaultSeconds, 240);
   assert.equal(result.timeouts.models['gpt-oss-120b'], 360);
+  assert.deepEqual(result.timeouts.website, {
+    callSeconds: 5, callBudgetSeconds: 420, generationSeconds: 3600,
+  });
 
   for (const timeouts of [
     { modes: { unknown: 60 } },
@@ -85,6 +92,12 @@ test('Controller accepts bounded mode/model timeouts and normalizes partial v1 v
     { modelDefaultSeconds: 0 },
     { models: { missingModel: 60 } },
     { models: { 'gpt-oss-120b': true } },
+    { website: { unknown: 60 } },
+    { website: { callSeconds: 4 } },
+    { website: { callSeconds: 3601 } },
+    { website: { callSeconds: 5.5 } },
+    { website: { callSeconds: true } },
+    { website: { callSeconds: null } },
   ]) {
     assert.throws(() => validateConfig({ ...validConfig(), timeouts }));
   }

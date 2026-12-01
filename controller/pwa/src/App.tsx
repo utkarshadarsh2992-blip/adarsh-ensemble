@@ -21,6 +21,7 @@ import {
   LockKeyhole,
   KeyRound,
   Timer,
+  Globe,
   Check,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
@@ -39,10 +40,12 @@ import Devices from "./components/Devices";
 import News from "./components/News";
 import KeysSettings from "./components/KeysSettings";
 import Timeouts from "./components/Timeouts";
+import Website from "./components/Website";
 const tabs = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "models", label: "Model registry", icon: Cpu },
   { id: "routing", label: "Routing", icon: GitBranch },
+  { id: "website", label: "Website", icon: Globe },
   { id: "quality", label: "Quality controls", icon: ShieldCheck },
   { id: "timeouts", label: "Timeouts", icon: Timer },
   { id: "usage", label: "Usage", icon: BarChart3 },
@@ -372,6 +375,9 @@ export default function App() {
           )}{" "}
           {tab === "routing" && (
             <Routing config={draft} onChange={setDraft} editable={editable} />
+          )}{" "}
+          {tab === "website" && (
+            <Website config={draft} onChange={setDraft} editable={editable} />
           )}{" "}
           {tab === "quality" && (
             <Quality config={draft} onChange={setDraft} editable={editable} />

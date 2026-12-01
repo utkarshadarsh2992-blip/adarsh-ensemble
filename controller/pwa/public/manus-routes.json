@@ -3,6 +3,7 @@
     { "path": "/", "title": "Overview" },
     { "path": "/#models", "title": "Model registry" },
     { "path": "/#routing", "title": "Routing" },
+    { "path": "/#website", "title": "Website" },
     { "path": "/#quality", "title": "Quality controls" },
     { "path": "/#timeouts", "title": "Timeouts" },
     { "path": "/#usage", "title": "Usage" },

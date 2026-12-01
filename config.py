@@ -496,6 +496,9 @@ TCP_KEEPALIVE_S = int(os.getenv("TCP_KEEPALIVE_S", "15"))
 # classifier) keeps it: those steps must fail fast. Every stage still has its own total limit (PANEL_TIMEOUT_S).
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "301"))  # owner: every model attempt may take 301 s
 
+# Website builder budgets are controller-overridable, but remain separate from chat mode and model timeouts.
+WEBSITE_TIMEOUTS: dict[str, float] = {}
+
 
 def _timeouts(raw: str) -> dict[str, float]:
     out: dict[str, float] = {}
@@ -536,6 +539,11 @@ def model_timeout(spec: "ModelSpec") -> float:
     if REMOTE_MODEL_TIMEOUT_DEFAULT_S is not None:
         return float(REMOTE_MODEL_TIMEOUT_DEFAULT_S)
     return MODEL_TIMEOUT_S.get(label, LLM_TIMEOUT_S)
+
+
+def website_timeout(kind: str, default: float) -> float:
+    """Return a configured Website timeout for one exact wire-contract kind, or the caller default."""
+    return WEBSITE_TIMEOUTS.get(kind, default)
 
 
 APP_API_KEY = os.getenv("APP_API_KEY", "")  # if set, clients must send X-API-Key or Authorization: Bearer <key>

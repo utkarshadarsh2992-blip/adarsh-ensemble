@@ -151,11 +151,18 @@ test('flow: revision is refused with an unsaved edit and makes NO engine call', 
 test('flow: second generate while one runs makes no second engine call', async () => {
   let release; const gate = new Promise(r => { release = r; });
   const { Site, calls } = load(async (op) => { if (op.op === 'list') return ok({ projects: [] }); await gate; return ok({ project: P() }); });
-  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio' });
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'robotics portfolio', plan: { questions: [], proposal: { pages: ['Home'], direction: '' } } });
   const first = Site.flows.generate();
   await Site.flows.generate();
   release(); await first;
   assert.equal(calls.filter(c => c.op === 'generate').length, 1);
+});
+
+test('flow: generate is refused until a successful plan exists', async () => {
+  const { Site, calls } = load(() => ok({ projects: [] }));
+  Site._set({ ...Site.initial(), screen: 'brief', brief: 'robotics portfolio' });
+  await Site.flows.generate();
+  assert.equal(calls.length, 0);
 });
 
 test('flow: preview outside Android opens nothing and says so; no "previewed" mark is written', async () => {
@@ -246,6 +253,12 @@ test('source safety: builder never renders generated content in the app page', (
   }
 });
 
+test('source: plan questions are optional, typed, skippable, and busy-disabled', () => {
+  assert.match(SITE_SRC, /Type a custom answer \(optional\)/);
+  assert.match(SITE_SRC, /Skip questions \/ use proposal/);
+  assert.match(SITE_SRC, /disabled: busy\(s\)/);
+});
+
 test('source safety: app CSP still forbids frames; builder files are in the page build', () => {
   const idx = read('src/index.html'); const build = read('build.py');
   assert.match(idx, /frame-src 'none'/); assert.match(build, /frame-src \\'none\\'/);
@@ -261,4 +274,16 @@ test('shell: Website is a standalone mode launcher and drawer entry, independent
   const views = read('src/js/04-views.js');
   assert.match(views, /\['site', 'globe', 'Website'\]/);
   assert.doesNotMatch(views, /S\.settings\.mode === 'coding'/);
+});
+
+
+test('flow: skip questions omits their answers but retains the choices if generation fails', async () => {
+  const { Site, calls } = load(() => ({ ok: false, code: 'model_failed', error: 'fixture failure' }));
+  Site._set({ ...Site.initial(), screen: 'plan', brief: 'A robotics portfolio',
+    plan: { questions: [{ id: 'audience', question: 'Audience?', options: ['Students', 'Teams'] }], proposal: { pages: ['Home'], direction: 'clean' } },
+    answers: { audience: 'Teams' }, pagesText: 'Home', direction: 'clean' });
+  await Site.flows.generate(undefined, true);
+  assert.deepEqual(J(calls[0].answers), []);
+  assert.equal(Site.state.answers.audience, 'Teams');
+  assert.equal(Site.state.screen, 'plan');
 });
