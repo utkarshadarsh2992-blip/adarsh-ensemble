@@ -357,7 +357,8 @@ def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, 
     return bigger, lighter
 
 
-async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None) -> str:
+async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
+                     require_complete: bool = False) -> str:
     """Return the answer text, or raise _Skip(reason).
     boost = (max_tokens, extra) handed over by this model's previous key (see _Skip.boost): start with that bigger,
     lighter request; it already IS the thinking retry, so an empty answer is not retried again here."""
@@ -481,6 +482,12 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 health.fail(spec, 30)
                 raise _Skip("malformed response", retry=False)
             text = _OPEN_THINK_RE.sub("", _THINK_RE.sub("", text)).strip()
+            token_limited = str(finish or "").strip().lower() in {
+                "length", "max_tokens", "max_tokens_reached", "max_output_tokens", "token_limit"
+            }
+            if require_complete and text and token_limited:
+                health.fail(spec, 15)
+                raise _Skip("incomplete answer (output token limit reached)", retry=False, whole_model=True)
             if not text:
                 if finish == "length" and not think_retried:
                     nxt = _think_retry(spec, extra, max_tokens, _est_tokens(msgs), tpm, recovered)
@@ -600,10 +607,12 @@ async def chat(
     timeout: float | None = None,
     retries: int = 1,
     budget: float | None = None,
+    require_complete: bool = False,
 ) -> str:
     """budget = most seconds this whole call may take (all models together). None = no limit.
     timeout = seconds per model attempt for every model of the chain; None = each model's own value
-    (config.model_timeout: every model 301 s by default, config.LLM_TIMEOUT_S)."""
+    (config.model_timeout: every model 301 s by default, config.LLM_TIMEOUT_S). When require_complete is true, a
+    nonempty answer stopped by the token limit is rejected and the next model in the chain is tried."""
     chain = expand_keys(balance(_enabled_chain(spec)))
     reasons: dict[str, str] = {}
     dead: set[str] = set()  # failed for a reason waiting will not fix: not tried again in round 2
@@ -626,7 +635,8 @@ async def chat(
                 same_next = nxt is not None and config.base_label(nxt.label) == config.base_label(cand.label)
                 limit = timeout if timeout is not None else config.model_timeout(cand)
                 text = await _try_model(client, cand, messages, temperature, max_tokens, limit,
-                                        0 if same_next else retries, boosts.get(config.base_label(cand.label)))
+                                        0 if same_next else retries, boosts.get(config.base_label(cand.label)),
+                                        require_complete=require_complete)
             except _Skip as e:
                 reasons[cand.label] = str(e)
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": cand.label,

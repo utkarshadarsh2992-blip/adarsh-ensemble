@@ -16,7 +16,7 @@ Every call still goes through `llm.chat`, so Controller-disabled models are neve
 
 ## Limits (site_builder.py, all tested)
 
-40 files, 200 KB per file, 1 MB total, paths <= 100 chars / 4 levels, whitelist path grammar, extensions `.html .htm .css .js .json .svg .txt .md .webmanifest`, `index.html` required, no duplicates (case-insensitive), no secrets in output. One model call + at most ONE repair call per action; 5 versions kept per project; 50 revisions per project; 30 projects. Per-attempt timeout 240 s, per-call budget 420 s, whole action 900 s (`ANDROID_SITE_TIMEOUT_S`). Stop cancels the model calls.
+40 saved files, 200 KB per file, 1 MB total, paths <= 100 chars / 4 levels, whitelist path grammar, extensions `.html .htm .css .js .json .svg .txt .md .webmanifest`, `index.html` required, no duplicates (case-insensitive), no secrets in output. New builds use a compact manifest (at most 6 generated files), then generate each file as raw text in its own bounded model call. A unique completion marker and `finish_reason` check reject truncation; one short retry is allowed per invalid manifest/file. Nothing is written until every file passes validation. Generation/revision has a shared 780 s budget by default (Android request timeout: 900 s); per-model attempt timeout is 240 s and each route call has a 420 s budget. Five versions are kept per project; 50 revisions per project; 30 projects. Stop cancels the model calls.
 
 ## Storage
 

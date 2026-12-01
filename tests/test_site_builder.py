@@ -49,17 +49,49 @@ class Script:
     """Replaces the model call. Records every request; answers from a list (last answer repeats never: it raises)."""
 
     def __init__(self, monkeypatch, answers):
-        self.answers, self.calls = list(answers), []
+        self.answers, self.calls, self.pending_files = list(answers), [], {}
         monkeypatch.setattr(sb, "_ask_model", self._ask)
 
-    async def _ask(self, messages, stage, *, temperature=0.3):
+    async def _ask(self, messages, stage, *, temperature=0.3, **kwargs):
         self.calls.append((stage, messages))
+        if stage == "site:file":
+            return _script_file(self.pending_files, messages)
         if not self.answers:
             raise AssertionError("model called more often than the bounded retry allows")
         a = self.answers.pop(0)
         if isinstance(a, Exception):
             raise a
+        if stage.startswith(("site:generate:manifest", "site:revise:manifest")):
+            a = _script_manifest(a, self.pending_files)
         return a
+
+
+def _script_manifest(answer, pending_files):
+    """Translate legacy whole-site fixtures into the production manifest/file protocol."""
+    try:
+        data = json.loads(answer)
+    except (TypeError, ValueError):
+        return answer
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        return answer
+    files = data["files"]
+    if any(not isinstance(item, dict) or not isinstance(item.get("content"), str) for item in files):
+        return answer
+    pending_files.clear()
+    pending_files.update({item["path"]: item["content"] for item in files if isinstance(item.get("path"), str)})
+    return json.dumps({"title": data.get("title", "Robot Portfolio"), "summary": data.get("summary", "A portfolio."),
+                       "design": "test design", "files": [{"path": item["path"], "purpose": "test file"}
+                                                              for item in files],
+                       "delete": data.get("delete", [])})
+
+
+def _script_file(pending_files, messages):
+    request = messages[-1]["content"]
+    path = request.split("Create this one file: ", 1)[1].split("\n", 1)[0]
+    marker = request.rsplit("The exact completion marker to place on the final line is:\n", 1)[1].splitlines()[0]
+    if path not in pending_files:
+        raise AssertionError(f"No scripted file content for {path}")
+    return pending_files[path] + "\n" + marker
 
 
 # ----------------------------------------------------------------------------- parsing / schema
@@ -184,6 +216,38 @@ def test_revision_merges_changed_files_and_keeps_old_version(monkeypatch):
     assert "css/site.css" in sb.load_files(pid, 1)  # the previous version is still there
 
 
+def test_revision_refuses_oversized_target_without_modifying_project(monkeypatch):
+    Script(monkeypatch, [good()])
+    pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
+    sb.save_edit(pid, "index.html", "x" * (sb.MAX_REVISION_FILE_CHARS + 1))
+    before = sb.load_files(pid)
+    before_meta = sb._read_meta(pid)
+    manifest = json.dumps({"title": "", "summary": "", "design": "", "files": [
+        {"path": "index.html", "purpose": "Update the homepage"}], "delete": []})
+    calls = Script(monkeypatch, [manifest])
+
+    with pytest.raises(sb.SiteError) as error:
+        run(sb.revise({"project_id": pid, "instruction": "refresh the homepage"}))
+
+    assert error.value.code == "revision_file_too_large"
+    assert [stage for stage, _ in calls.calls] == ["site:revise:manifest"]
+    assert sb.load_files(pid) == before
+    after_meta = sb._read_meta(pid)
+    assert after_meta["current"] == before_meta["current"]
+    assert after_meta["revisions"] == before_meta["revisions"]
+
+
+def test_revision_context_is_valid_json_and_stays_within_budget():
+    hostile = ('</file> "\\\n' + "x") * 12_000
+    encoded = sb._context_block({"index.html": hostile, "assets/app.js": "y" * 12_000})
+
+    assert len(encoded) <= sb.MAX_CONTEXT_CHARS
+    rows = json.loads(encoded)
+    assert [row["path"] for row in rows] == ["assets/app.js", "index.html"]
+    assert all(row["truncated"] for row in rows)
+    assert "</file>" in next(row["excerpt"] for row in rows if row["path"] == "index.html")
+
+
 def test_revision_cannot_delete_index(monkeypatch):
     Script(monkeypatch, [good()])
     pid = run(sb.generate({"brief": "A clean robotics portfolio"}))["id"]
@@ -241,8 +305,46 @@ def test_delete_needs_confirm(monkeypatch):
 def test_repair_is_attempted_once_then_stops(monkeypatch):
     s = Script(monkeypatch, ["not json", good()])
     p = run(sb.generate({"brief": "A clean robotics portfolio"}))
-    assert p["state"] == "generated" and [c[0] for c in s.calls] == ["site:generate", "site:generate:repair"]
+    assert p["state"] == "generated"
+    assert [c[0] for c in s.calls] == ["site:generate:manifest", "site:generate:manifest:repair", "site:file", "site:file"]
     assert "rejected" in s.calls[1][1][-1]["content"]
+
+
+def test_incomplete_file_is_regenerated_before_any_project_is_saved(monkeypatch):
+    calls = []
+    manifest = json.dumps({"title": "NEXORA AI", "summary": "AI tools.", "design": "dark cyan",
+                           "files": [{"path": "index.html", "purpose": "Homepage"}]})
+
+    async def respond(messages, stage, **kwargs):
+        calls.append((stage, messages))
+        if stage == "site:generate:manifest":
+            return manifest
+        request = messages[-1]["content"]
+        marker = request.rsplit("The exact completion marker to place on the final line is:\n", 1)[1].splitlines()[0]
+        if len([c for c in calls if c[0] == "site:file"]) == 1:
+            return "<!doctype html><h1>NEXORA"  # truncated response: deliberately no completion marker
+        return "<!doctype html><h1>NEXORA AI</h1>\n" + marker
+
+    monkeypatch.setattr(sb, "_ask_model", respond)
+    project = run(sb.generate({"brief": "A clean NEXORA AI website for developers"}))
+    assert project["state"] == "generated"
+    assert [stage for stage, _ in calls] == ["site:generate:manifest", "site:file", "site:file"]
+    assert "previous response was incomplete" in calls[-1][1][-1]["content"].lower()
+    assert sb.read_file(project["id"], "index.html")["content"] == "<!doctype html><h1>NEXORA AI</h1>"
+
+
+def test_incomplete_file_after_retry_saves_nothing(monkeypatch):
+    manifest = json.dumps({"title": "NEXORA AI", "summary": "AI tools.", "design": "dark cyan",
+                           "files": [{"path": "index.html", "purpose": "Homepage"}]})
+
+    async def respond(messages, stage, **kwargs):
+        return manifest if stage == "site:generate:manifest" else "<!doctype html><h1>partial"
+
+    monkeypatch.setattr(sb, "_ask_model", respond)
+    with pytest.raises(sb.SiteError) as error:
+        run(sb.generate({"brief": "A clean NEXORA AI website for developers"}))
+    assert error.value.code == "incomplete_file" and "index.html" in error.value.message
+    assert sb.list_projects() == [] and os.listdir(sb.sites_root()) == []
 
 
 def test_no_third_call(monkeypatch):
@@ -287,10 +389,19 @@ def test_asyncio_timeout_becomes_clean_error(monkeypatch):
 # ----------------------------------------------------------------------------- routing and accounting (real llm.chat, fake transport)
 def _fake_transport(monkeypatch, answer):
     import llm
+    import health
     seen = []
+    pending_files = {}
 
-    async def fake_try(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None):
-        seen.append({"label": spec.label, "provider": spec.provider, "max_tokens": max_tokens, "timeout": timeout})
+    async def fake_try(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
+                       require_complete=False):
+        stage = health.stage()
+        seen.append({"label": spec.label, "provider": spec.provider, "max_tokens": max_tokens, "timeout": timeout,
+                     "require_complete": require_complete, "stage": stage})
+        if stage.startswith(("site:generate:manifest", "site:revise:manifest")):
+            return _script_manifest(answer, pending_files)
+        if stage == "site:file":
+            return _script_file(pending_files, messages)
         return answer
 
     monkeypatch.setattr(llm, "_try_model", fake_try)
@@ -310,7 +421,9 @@ def test_uses_dedicated_website_route_not_coding_route_or_a_hardcoded_model(monk
     allowed = {website.label} | set(website.fallbacks)
     assert seen and all(s["label"].split("#")[0] in allowed or s["label"] in allowed for s in seen)
     assert seen[0]["label"] == "gemini-3.8-flash"
-    assert seen[0]["max_tokens"] == sb.MAX_MODEL_TOKENS if hasattr(sb, "MAX_MODEL_TOKENS") else seen[0]["max_tokens"] == sb.MODEL_MAX_TOKENS
+    assert seen[0]["max_tokens"] == sb.MANIFEST_MAX_TOKENS
+    assert all(s["require_complete"] for s in seen)
+    assert all(s["max_tokens"] == sb.FILE_MAX_TOKENS for s in seen if s["stage"] == "site:file")
     assert seen[0]["timeout"] == sb.CALL_TIMEOUT_S
     assert p["state"] == "generated"
 
@@ -327,7 +440,7 @@ def test_stage_label_recorded_for_usage_trace(monkeypatch):
 
     monkeypatch.setattr(health, "trace_add", spy)
     run(sb.generate({"brief": "A clean robotics portfolio"}))
-    assert seen_stage == ["site:generate"]
+    assert seen_stage == ["site:generate:manifest", "site:file", "site:file"]
 
 
 def test_disabled_website_route_never_calls_provider(monkeypatch):

@@ -291,7 +291,7 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
 
     if isinstance(body.get("lesson"), dict):  # plain file work: needs no API key
         return lessons(json.dumps(body["lesson"]))
-    if isinstance(body.get("site"), dict):  # Website Builder: local ops need no key; model ops use the Coding route
+    if isinstance(body.get("site"), dict):  # Website Builder: local ops need no key; model ops use its own route
         import site_builder
         op = body["site"]
         if not site_builder.is_model_op(op):
@@ -299,7 +299,7 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
         if not any(v.api_key for v in config.PROVIDERS.values()):
             return json.dumps({"ok": False, "code": "no_keys", "error": "No API key is set. Add one in Settings > API keys."})
         if progress is not None:
-            progress.accept("Website builder: coding model se likh raha hai…")
+            progress.accept("Website builder: Website model se likh raha hai…")
         limit = float(os.getenv("ANDROID_SITE_TIMEOUT_S", "900"))
         try:
             return json.dumps(_run_cancellable(lambda: site_builder.handle_model(op), limit, request_id))

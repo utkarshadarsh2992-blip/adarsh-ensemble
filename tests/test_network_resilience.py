@@ -149,6 +149,14 @@ def test_mid_stream_error_event_moves_to_the_next_key():
     assert [(x["model"], x["key"]) for x in s.calls] == [(NEMO, k("openrouter", 1)), (NEMO, k("openrouter", 2))]
 
 
+@pytest.mark.parametrize("finish", ["length", "MAX_TOKENS"])
+def test_complete_only_call_discards_nonempty_truncation_and_uses_next_model(finish):
+    s = Server({(NEMO, k("openrouter", 1)): [plain("partial JSON", finish=finish)]})
+    spec = config.use("nemotron-lightning", "website_builder", ["gpt-oss-20b"])
+    assert run(ask(s, spec, require_complete=True)) == "ok"
+    assert [call["model"] for call in s.calls] == [NEMO, "openai/gpt-oss-20b"]
+
+
 def test_stream_that_just_stops_is_a_network_error_not_a_half_answer():
     cut = [sse(delta("adha jawab"), done=False) for _ in range(3)]
     s = Server({(m, k("openrouter", n)): list(cut) for m in (NEMO, LING) for n in (1, 2, 3)})
