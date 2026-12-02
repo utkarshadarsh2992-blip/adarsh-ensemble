@@ -152,10 +152,12 @@ def make_client(**kwargs) -> httpx.AsyncClient:
 _NOT_COPIED = {"content-encoding", "content-length", "transfer-encoding", "content-type"}
 
 
-async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: float):
+async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: float,
+                       include_reasoning: bool = False):
     """POST with stream=true, then hand back ONE normal response, as if stream had been false.
 
-    The answer text is the joined content deltas (thinking deltas are dropped, like a plain call drops them);
+    The answer text is the joined content deltas. When explicitly requested, provider-emitted reasoning fields are
+    collected separately; content is never inferred to be reasoning.
     finish_reason, usage and an error event are kept. A non-200 or a server that ignored stream=true and sent JSON
     is returned as it came. A stream that just stops (no finish_reason, no [DONE]) is a broken connection, not a
     short answer: it raises like any other network error. `timeout` still bounds every silent gap; the whole
@@ -165,7 +167,7 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
         if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
             await r.aread()
             return r
-        parts, finish, usage, err, done = [], None, None, None, False
+        parts, reasoning_parts, finish, usage, err, done = [], [], None, None, None, False
         async for line in r.aiter_lines():
             if time.monotonic() > deadline:
                 raise httpx.ReadTimeout("answer still streaming at the deadline")
@@ -192,6 +194,12 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
                 piece = delta.get("content") if isinstance(delta, dict) else None
                 if isinstance(piece, str):
                     parts.append(piece)
+                if include_reasoning and isinstance(delta, dict):
+                    reason = delta.get("reasoning_content")
+                    if not isinstance(reason, str):
+                        reason = delta.get("reasoning")
+                    if isinstance(reason, str):
+                        reasoning_parts.append(reason)
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
         kept = [(k, v) for k, v in r.headers.items() if k.lower() not in _NOT_COPIED]
@@ -200,7 +208,10 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
     elif finish is None and not done:
         raise httpx.RemoteProtocolError("stream ended before the answer was complete")
     else:
-        body = {"choices": [{"message": {"content": "".join(parts)}, "finish_reason": finish}], "usage": usage or {}}
+        message = {"content": "".join(parts)}
+        if include_reasoning and reasoning_parts:
+            message["reasoning_content"] = "".join(reasoning_parts)
+        body = {"choices": [{"message": message, "finish_reason": finish}], "usage": usage or {}}
     return httpx.Response(200, headers=kept, json=body)
 
 
@@ -358,7 +369,8 @@ def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, 
 
 
 async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
-                     require_complete: bool = False, strict_options: bool = False) -> str:
+                     require_complete: bool = False, strict_options: bool = False,
+                     include_reasoning: bool = False) -> str | dict:
     """Return the answer text, or raise _Skip(reason).
     boost = (max_tokens, extra) handed over by this model's previous key (see _Skip.boost): start with that bigger,
     lighter request; it already IS the thinking retry, so an empty answer is not retried again here."""
@@ -444,7 +456,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 request_noted = True
                 sent = time.perf_counter()  # the error text shows how long the connection lived, not the queue
                 if stream:
-                    r = await _post_stream(client, url, payload, headers, timeout)
+                    r = await _post_stream(client, url, payload, headers, timeout, include_reasoning=include_reasoning)
                 else:
                     r = await client.post(url, json=payload, headers=headers, timeout=timeout)
         except httpx.HTTPError as e:
@@ -476,12 +488,17 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
 
         if code == 200:
             try:
-                text = data["choices"][0]["message"].get("content") or ""
+                message = data["choices"][0]["message"]
+                text = message.get("content") or ""
+                reasoning = message.get("reasoning_content")
+                if not isinstance(reasoning, str):
+                    reasoning = message.get("reasoning")
                 finish = data["choices"][0].get("finish_reason")
             except (KeyError, IndexError, TypeError, AttributeError):
                 health.fail(spec, 30)
                 raise _Skip("malformed response", retry=False)
-            text = _OPEN_THINK_RE.sub("", _THINK_RE.sub("", text)).strip()
+            if not include_reasoning:
+                text = _OPEN_THINK_RE.sub("", _THINK_RE.sub("", text)).strip()
             token_limited = str(finish or "").strip().lower() in {
                 "length", "max_tokens", "max_tokens_reached", "max_output_tokens", "token_limit"
             }
@@ -512,6 +529,11 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             health.success(spec, int(tokens))
             if strict_options and token_limited:
                 text += "\n\n[Incomplete: output token limit reached.]"
+            if include_reasoning:
+                result = {"text": text}
+                if isinstance(reasoning, str) and reasoning.strip():
+                    result["reasoning"] = reasoning
+                return result
             return text
 
         if code == 429:
@@ -696,7 +718,8 @@ async def chat_single(
     budget: float | None = None,
     require_complete: bool = False,
     respect_model_timeout: bool = False,
-) -> str:
+    include_reasoning: bool = False,
+) -> str | dict:
     """Call exactly ``spec``; only configured keys of that same provider/model may rotate.
 
     This is intentionally separate from :func:`chat`: the open-models picker has
@@ -754,6 +777,7 @@ async def chat_single(
                         client, candidate, messages, temperature, max_tokens, limit,
                         0 if same_model_next else retries, boosts.get(config.base_label(candidate.label)),
                         require_complete=require_complete, strict_options=True,
+                        include_reasoning=include_reasoning,
                     )
             except TimeoutError:
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
@@ -773,12 +797,13 @@ async def chat_single(
                 elif exc.retry_in is not None:
                     hints.append(exc.retry_in)
                 continue
-            health.trace_add(exact, candidate, True, messages=messages, output=text,
+            answer_text = text.get("text", "") if isinstance(text, dict) else text
+            health.trace_add(exact, candidate, True, messages=messages, output=answer_text,
                              secs=time.perf_counter() - started, skips=reasons)
             config.emit_call({"t": "ok", "stage": health.stage(), "model": candidate.label,
                               "provider": candidate.provider, "asked": exact.label,
                               "secs": round(time.perf_counter() - started, 1)})
-            return text
+            return text if include_reasoning else answer_text
         if round_no == 0:
             waits = [w for w in [health.wait_hint([c for c in chain if c.label not in dead]), *hints]
                      if w is not None]

@@ -112,12 +112,14 @@ def test_selected_model_uses_exact_provider_args_and_no_fallback(monkeypatch):
         seen["spec"] = spec
         seen["messages"] = messages
         seen["kwargs"] = kwargs
-        return "Sir, an honest answer."
+        return {"text": "Sir, an honest answer.", "reasoning": "The provider emitted this reasoning."}
 
     monkeypatch.setattr(open_models.llm, "make_client", lambda: _Client())
     monkeypatch.setattr(open_models.llm, "chat_single", fake_single)
     result = _run(chat_adapter.handle(_api_body()))
     assert result["type"] == "text"
+    assert result["text"] == "Sir, an honest answer."
+    assert result["reasoning"] == "The provider emitted this reasoning."
     assert result["uiMode"] == "open_models"
     assert result["openModel"] == {
         "backend": "api",
@@ -128,7 +130,7 @@ def test_selected_model_uses_exact_provider_args_and_no_fallback(monkeypatch):
     assert seen["spec"].provider == "groq"
     assert seen["spec"].model == "openai/gpt-oss-120b"
     assert seen["spec"].fallbacks == ()
-    assert seen["kwargs"] == {"temperature": 0.7, "max_tokens": 512, "budget": config.STANDARD_TIMEOUT_S}
+    assert seen["kwargs"] == {"temperature": 0.7, "max_tokens": 512, "budget": config.STANDARD_TIMEOUT_S, "include_reasoning": True}
 
 
 def test_history_is_bounded_and_respects_current_chat_local_only_and_private_flags(monkeypatch):

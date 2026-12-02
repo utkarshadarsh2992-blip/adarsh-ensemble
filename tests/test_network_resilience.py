@@ -70,8 +70,11 @@ def delta(text=None, reasoning=None, finish=None):
     return {"choices": [{"index": 0, "delta": d, "finish_reason": finish}]}
 
 
-def plain(text="ok", finish="stop"):
-    return httpx.Response(200, json={"choices": [{"message": {"content": text}, "finish_reason": finish}],
+def plain(text="ok", finish="stop", reasoning=None):
+    message = {"content": text}
+    if reasoning is not None:
+        message["reasoning_content"] = reasoning
+    return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": finish}],
                                      "usage": {"total_tokens": 12}})
 
 
@@ -118,6 +121,36 @@ def test_nvidia_mistral_is_streamed_and_thinking_deltas_are_dropped():
     s = Server({(MISTRAL, k("nvidia", 1)): [sse(delta(reasoning="lamba soch"), delta("pattern mila"), delta(finish="stop"))]})
     assert run(ask(s, config.use("kimi-k3.1-pro", "pattern_finder", ["gpt-oss-120b"]))) == "pattern mila"
     assert s.calls[0]["body"]["stream"] is True
+
+
+def test_open_models_opt_in_preserves_only_provider_emitted_reasoning_deltas():
+    s = Server({(NEMO, k("openrouter", 1)): [sse(delta(reasoning="explicit provider reasoning"),
+                                                 delta("visible answer"), delta(finish="stop"))]})
+
+    async def call():
+        async with s.client() as client:
+            return await llm.chat_single(client, config.use("nemotron-lightning", "open_models", ()), Q,
+                                         max_tokens=128, retries=0, include_reasoning=True)
+
+    result = run(call())
+    assert result == {"text": "visible answer", "reasoning": "explicit provider reasoning"}
+    assert s.calls[0]["body"]["stream"] is True
+
+
+def test_nonstream_reasoning_field_is_captured_only_when_open_models_opts_in():
+    alias = "gpt-oss-120b"
+    model = config.REGISTRY[alias].model
+    s = Server({(model, k("groq", 1)): [plain("visible answer", reasoning="actual reasoning field"),
+                                          plain("visible answer", reasoning="actual reasoning field")]})
+    spec = config.use(alias, "open_models", ())
+
+    async def call(include_reasoning):
+        async with s.client() as client:
+            return await llm.chat_single(client, spec, Q, max_tokens=128, retries=0,
+                                         include_reasoning=include_reasoning)
+
+    assert run(call(False)) == "visible answer"
+    assert run(call(True)) == {"text": "visible answer", "reasoning": "actual reasoning field"}
 
 
 def test_groq_and_gemini_stay_plain_requests():

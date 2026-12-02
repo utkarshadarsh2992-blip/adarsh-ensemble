@@ -40,6 +40,36 @@ const Chat = (() => {
   }
   const OPEN_MODEL_META_MAX = 160;
   const boundedMetaText = (value) => typeof value === 'string' && value.trim() ? value.trim().slice(0, OPEN_MODEL_META_MAX) : '';
+  function splitOpenReasoning(value, explicitReasoning = '') {
+    const source = String(value || ''), lower = source.toLowerCase();
+    let answer = '', tagged = '', at = 0, thinking = false;
+    while (at < source.length) {
+      if (!thinking) {
+        const start = lower.indexOf('<think>', at);
+        if (start < 0) {
+          let tail = source.length;
+          const marker = '<think>';
+          for (let n = 1; n < marker.length && n <= source.length - at; n++) {
+            if (lower.endsWith(marker.slice(0, n))) { tail = source.length - n; break; }
+          }
+          answer += source.slice(at, tail);
+          break;
+        }
+        answer += source.slice(at, start);
+        at = start + 7; thinking = true;
+      } else {
+        const end = lower.indexOf('</think>', at);
+        if (end < 0) { tagged += source.slice(at); break; }
+        tagged += source.slice(at, end);
+        at = end + 8; thinking = false;
+      }
+    }
+    const reasonParts = [String(explicitReasoning || '').trim(), tagged.trim()].filter(Boolean);
+    return { answer, reasoning: reasonParts.join('\n\n') };
+  }
+  function openReasoningEl(reasoning) {
+    return h('details', { class: 'open-reasoning', open: true }, h('summary', {}, 'Thinking'), md(reasoning));
+  }
   function safeOpenModelMeta(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
     const out = {};
@@ -65,7 +95,9 @@ const Chat = (() => {
     return out.length ? out : null;
   }
   function safeOpenReply(reply, localOnly, backend) {
-    const out = { type: 'text', text: String(reply.text || speechOf(reply) || '').slice(0, 12000), localOnly: !!localOnly, openModelsBackend: backend || '' };
+    const split = splitOpenReasoning(String(reply.text || speechOf(reply) || '').slice(0, 12000), reply.reasoning);
+    const out = { type: 'text', text: split.answer.slice(0, 12000), localOnly: !!localOnly, openModelsBackend: backend || '' };
+    if (split.reasoning) out.reasoning = split.reasoning.slice(0, 12000);
     const model = safeOpenModelMeta(reply.openModel);
     if (model) out.openModel = model;
     if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
@@ -365,6 +397,7 @@ const Chat = (() => {
     const r = m.reply;
     const thought = Council.done(r);
     const openMeta = r.uiMode === 'open_models' && r.openModel;
+    if (r.uiMode === 'open_models' && typeof r.reasoning === 'string' && r.reasoning.trim()) wrap.append(openReasoningEl(r.reasoning));
     if (openMeta) {
       const route = openMeta.backend === 'offline' ? 'Offline' : openMeta.backend === 'api' ? 'API / server' : '';
       const model = [openMeta.model, openMeta.remote_model && openMeta.remote_model !== openMeta.model ? '(' + openMeta.remote_model + ')' : ''].filter(Boolean).join(' ');
@@ -776,7 +809,10 @@ const Chat = (() => {
               const ev = JSON.parse(s.slice('\u0001open_delta '.length));
               if (typeof ev.text === 'string') {
                 openDeltaText = ev.text;
-                if (openDeltaEl && openDeltaEl.isConnected) openDeltaEl.replaceChildren(h('span', { class: 'open-delta-label' }, 'Local response'), md(openDeltaText));
+                if (openDeltaEl && openDeltaEl.isConnected) {
+                  const parsed = splitOpenReasoning(openDeltaText);
+                  openDeltaEl.replaceChildren(h('span', { class: 'open-delta-label' }, 'Local response'), parsed.reasoning ? openReasoningEl(parsed.reasoning) : null, parsed.answer ? md(parsed.answer) : null);
+                }
               }
             } catch (e) { /* ignore malformed progress */ }
             return;
@@ -820,7 +856,10 @@ const Chat = (() => {
       }
     } catch (e) {
       if (signal.aborted) {
-        if (localOpen && openDeltaText.trim()) deliver(c, { type: 'text', text: openDeltaText + '\n\n_(Incomplete — stopped.)_', localOnly: true, openModelsBackend: 'offline' });
+        if (localOpen && openDeltaText.trim()) {
+          const partial = splitOpenReasoning(openDeltaText);
+          deliver(c, { type: 'text', text: (partial.answer + '\n\n_(Incomplete — stopped.)_').trim(), reasoning: partial.reasoning, localOnly: true, openModelsBackend: 'offline' });
+        }
         toast('Rok diya: engine ko bhi stop bhej diya');
       }
       else { console.error(e); deliver(c, { type: 'text', text: '⚠️ ' + (e && e.message ? e.message : 'Backend se baat nahi ho payi.') }); }

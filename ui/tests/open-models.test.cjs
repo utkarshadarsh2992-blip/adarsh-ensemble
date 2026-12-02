@@ -83,7 +83,7 @@ test('Open Models retains only bounded safe metadata and displays the actual rou
   const app = mountApp(t, {
     settings: { mode: 'open_models', openModelsBackend: 'api', openModelsApiModel: 'alias-1' },
     custom: { send: async () => ({
-      type: 'text', text: 'answer',
+      type: 'text', text: 'answer', reasoning: 'Only the selected API model emitted this.',
       openModel: { backend: 'api', model: 'alias-1', provider: 'Controller', remote_model: 'qwen-real', secret: 'do-not-store' },
       steps: ['checked registry', { unsafe: true }, 'x'.repeat(1000)],
       incomplete: true,
@@ -96,6 +96,8 @@ test('Open Models retains only bounded safe metadata and displays the actual rou
   await app.Chat.submit();
   const reply = app.S.chats[0].msgs.at(-1).reply;
   assert.deepEqual(JSON.parse(JSON.stringify(reply.openModel)), { backend: 'api', model: 'alias-1', provider: 'Controller', remote_model: 'qwen-real' });
+  assert.equal(reply.reasoning, 'Only the selected API model emitted this.');
+  assert.match(text(app.document.querySelector('.open-reasoning')), /Only the selected API model emitted this/);
   assert.deepEqual(JSON.parse(JSON.stringify(reply.steps)), ['checked registry', 'x'.repeat(240)]);
   assert.equal(reply.incomplete, true);
   assert.deepEqual(JSON.parse(JSON.stringify(reply.calls)), [{ stage: 'answer', model: 'alias-1', ok: true, secs: 1.5 }]);
@@ -265,7 +267,7 @@ test('native Open Models deltas render in the transient DOM, final answer is not
   assert.deepEqual(req.req.open_models, { backend: 'offline', model: 'local-1', context: 2048, max_tokens: 512, temperature: .7 });
   assert.equal(req.req.mode, 'open_models');
   assert.equal(req.req.app_context, undefined);
-  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: 'partial local answer' }));
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>partial local reasoning</think>partial local answer' }));
   const delta = app.document.querySelector('.open-delta');
   assert.ok(delta);
   assert.match(text(delta), /partial local answer/);
@@ -274,9 +276,53 @@ test('native Open Models deltas render in the transient DOM, final answer is not
   const messages = app.S.chats[0].msgs;
   assert.equal(messages.filter(m => m.role === 'ai').length, 1);
   assert.match(messages.at(-1).reply.text, /Incomplete — stopped/);
+  assert.equal(messages.at(-1).reply.reasoning, 'partial local reasoning');
+  assert.match(messages.at(-1).reply.text, /partial local answer/);
   assert.equal(messages[0].localOnly, true);
   assert.equal(messages.at(-1).localOnly, true);
   assert.ok(calls.some(x => x.cancel === req.id));
+});
+
+test('explicit <think> tags split streamed local reasoning from the ordered answer without leaking partial tags', async t => {
+  const calls = [];
+  const native = {
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    send: (id, json) => calls.push({ id, req: JSON.parse(json) })
+  };
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  app.Modes.set('open_models');
+  app.Chat.setDraft('Explain locally');
+  const running = app.Chat.submit();
+  await wait(0);
+  const req = calls[0];
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<thi' }));
+  assert.equal(app.document.querySelector('.open-delta .open-reasoning'), null);
+  assert.doesNotMatch(text(app.document.querySelector('.open-delta')), /<thi/);
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>explicit reasoning</think>Answer one.\nAnswer two.' }));
+  const live = app.document.querySelector('.open-delta');
+  assert.match(text(live.querySelector('.open-reasoning')), /explicit reasoning/);
+  const liveAnswer = live.querySelector(':scope > .prose').textContent;
+  assert.ok(liveAnswer.indexOf('Answer one.') < liveAnswer.indexOf('Answer two.'));
+  const emitted = '<think>explicit reasoning</think>Answer one.\nAnswer two.';
+  app.window.__adarshResult(req.id, JSON.stringify({ type: 'text', text: emitted, openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
+  const reply = app.S.chats[0].msgs.at(-1).reply;
+  assert.equal(reply.reasoning, 'explicit reasoning');
+  assert.equal(reply.text, 'Answer one.\nAnswer two.');
+});
+
+test('ordinary Open Models answer text is never presented as reasoning without an explicit signal', async t => {
+  const app = mountApp(t, {
+    settings: { mode: 'open_models', openModelsBackend: 'api', openModelsApiModel: 'alias-1' },
+    custom: { send: async () => ({ type: 'text', text: 'I am thinking aloud in an ordinary answer.' }) }
+  });
+  app.Modes.set('open_models');
+  app.Chat.setDraft('Explain');
+  await app.Chat.submit();
+  const reply = app.S.chats[0].msgs.at(-1).reply;
+  assert.equal(reply.text, 'I am thinking aloud in an ordinary answer.');
+  assert.equal(reply.reasoning, undefined);
+  assert.equal(app.document.querySelector('.open-reasoning'), null);
 });
 
 test('Qwen3 0.6B downloads only after confirmation and selects the verified native model', async t => {

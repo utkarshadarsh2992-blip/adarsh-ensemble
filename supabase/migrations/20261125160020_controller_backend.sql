@@ -118,7 +118,7 @@ select 1,
       {"label":"cf-gemma-4-26b","provider":"cloudflare","model":"@cf/google/gemma-4-26b-a4b-it","enabled":true,"extra":{}},
       {"label":"mistral-large-4","provider":"nvidia","model":"mistralai/mistral-large-4-1t-a52b","enabled":true,"extra":{}},
       {"label":"laguna-xs-2.1","provider":"nvidia","model":"poolside/laguna-xs-2.1","enabled":true,"extra":{}},
-      {"label":"glm-5-3-flash","provider":"nvidia","model":"z-ai/glm-5-3-flash","enabled":true,"extra":{}},
+      {"label":"glm-5.3-flash","provider":"nvidia","model":"z-ai/glm-5.3-flash","enabled":true,"extra":{}},
       {"label":"inkling-2-small","provider":"openrouter","model":"thinkingmachines/inkling-2-small:free","enabled":true,"extra":{}}
     ],
     "routes":{},"quality":{},"limits":{}

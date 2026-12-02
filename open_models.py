@@ -230,13 +230,14 @@ async def _chat(body: dict) -> dict:
     health.set_stage("open_models")
     try:
         async with llm.make_client() as client:
-            answer = await llm.chat_single(
+            generated = await llm.chat_single(
                 client,
                 spec,
                 messages,
                 temperature=options["temperature"],
                 max_tokens=options["max_tokens"],
                 budget=config.STANDARD_TIMEOUT_S,
+                include_reasoning=True,
             )
     except llm.LLMError as exc:
         return _error(f"Open Models could not answer with '{spec.label}': {str(exc)}", code="model_error")
@@ -244,7 +245,12 @@ async def _chat(body: dict) -> dict:
         return _error("Open Models encountered a temporary transport error; try again.", code="transport_error")
     finally:
         health.set_stage(previous_stage)
-    return {
+    if isinstance(generated, dict):
+        answer = generated.get("text") if isinstance(generated.get("text"), str) else ""
+        reasoning = generated.get("reasoning") if isinstance(generated.get("reasoning"), str) else ""
+    else:
+        answer, reasoning = generated, ""
+    result = {
         "type": "text",
         "text": answer,
         "openModel": {"backend": "api", "model": spec.label, "provider": spec.provider, "remote_model": spec.model},
@@ -255,8 +261,11 @@ async def _chat(body: dict) -> dict:
                    "asked": spec.label, "provider": spec.provider, "ok": bool(row.get("ok")),
                    "secs": row.get("secs"),
                    "fails": [llm._redact_sensitive(v) for v in list((row.get("skips") or {}).values())[:3]]}
-                  for row in trace[-8:]],
+        for row in trace[-8:]],
     }
+    if reasoning.strip():
+        result["reasoning"] = reasoning
+    return result
 
 
 async def handle(body: dict) -> dict:

@@ -847,3 +847,6 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .open-delta{padding:9px 0;color:var(--fg);font-family:var(--reply);font-size:17px;line-height:1.68}
 .open-delta-label{display:block;margin-bottom:5px;color:var(--accent);font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
 .open-delta .prose{font:inherit;color:inherit}
+.open-reasoning{margin:0 0 12px;padding:8px 10px;border-left:2px solid var(--sel);border-radius:0 9px 9px 0;background:color-mix(in srgb,var(--sel) 6%,var(--paper));color:var(--muted);font:14px/1.5 var(--reply)}
+.open-reasoning summary{cursor:pointer;color:var(--sel);font:500 10px/1.4 var(--mono);letter-spacing:.07em;text-transform:uppercase}
+.open-reasoning .prose{margin-top:6px;font:inherit;color:inherit}

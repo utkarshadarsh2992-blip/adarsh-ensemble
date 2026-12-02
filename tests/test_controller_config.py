@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import hashlib
+import re
 import sys
 
 import pytest
@@ -477,6 +478,28 @@ def test_generated_controller_defaults_match_python_registry_and_runtime_routes(
     assert "mistral-large-4" not in {row["label"] for row in bundled["models"]}
     assert "glm-5-3-flash" not in {row["label"] for row in bundled["models"]}
     assert "glm-5.3-flash" in {row["label"] for row in bundled["models"]}
+
+
+def test_controller_sql_seed_and_glm_repair_migration_use_canonical_model_id():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    migration_dir = root / "supabase" / "migrations"
+    seed_sql = (migration_dir / "20261125160020_controller_backend.sql").read_text(encoding="utf-8")
+    match = re.search(r"\$controller_config\$(\{.*?\})\$controller_config\$::jsonb", seed_sql, re.S)
+    assert match is not None
+    seeded = json.loads(match.group(1))
+    glm_rows = [row for row in seeded["models"] if row["label"].startswith("glm-")]
+    assert glm_rows == [{
+        "label": "glm-5.3-flash", "provider": "nvidia", "model": config.REGISTRY["glm-5.3-flash"].model,
+        "enabled": True, "extra": {},
+    }]
+
+    repair_sql = (migration_dir / "20261202020000_controller_glm_53_flash_id.sql").read_text(encoding="utf-8")
+    assert "v_revision <> 1" in repair_sql
+    assert "v_actor_id is not null" in repair_sql
+    assert "v_reason is distinct from 'Initial bundled controller defaults'" in repair_sql
+    assert "z-ai/glm-5.3-flash" in repair_sql
 
 
 def test_remote_alias_route_and_open_models_projection_are_exact_and_standard_has_no_fallback():
