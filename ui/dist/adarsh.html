@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-X55qpAEgw0PdWThRRwTcjhxdaGie0Bund6sLudHi7qI='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-xK+gDL4Gayd8HKjRuGtzv37kLnEVCZFdQAqoJA8/jr4='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -250,7 +250,7 @@ table.md td:first-child{font-weight:500}
 .box textarea::placeholder{color:var(--muted)}
 .box .row{display:flex;align-items:center;gap:2px;margin-top:6px;margin-left:-6px}
 .box .row .sp{flex:1}
-.box-top{display:flex;align-items:center;min-height:34px;margin:0 0 4px}
+.box-top{display:flex;align-items:center;gap:6px;min-height:34px;margin:0 0 4px}
 .box-top[hidden]{display:none}
 .circ{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none}
 .circ.plus{color:var(--fg2)}.circ.plus:active{background:var(--card2)}
@@ -274,8 +274,11 @@ table.md td:first-child{font-weight:500}
 .modebtn:hover,.modebtn:active,.modebtn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
 .modebtn.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .modebtn.on[aria-expanded="true"],.modebtn.on:active{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
-.modebtn.open-model-mode{max-width:72vw;color:var(--fg2);background:var(--card)}
+.modebtn.open-model-mode{max-width:min(72vw,calc(100% - 42px));color:var(--fg2);background:var(--card)}
 .modebtn.open-model-mode:hover,.modebtn.open-model-mode:active,.modebtn.open-model-mode[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.mode-switch-btn{display:grid;width:34px;height:34px;place-items:center;flex:none;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--fg2)}
+.mode-switch-btn:hover,.mode-switch-btn:active,.mode-switch-btn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.mode-switch-btn[hidden]{display:none}
 .composer-tool{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--fg2);font:500 13.5px/1 var(--sans);white-space:nowrap;flex:none}
 .composer-tool[aria-pressed="true"]{background:var(--card);border-color:var(--line2);color:var(--fg)}
 .composer-tool:active{background:var(--card2)}
@@ -3422,13 +3425,23 @@ const OpenModels = (() => {
   function webSearchEnabled() { return setting('openModelsWebSearch', false) === true; }
   function thinkingEnabled() { return setting('openModelsThink', true) !== false; }
   function setThinking(enabled) {
-    S.settings.openModelsThink = enabled === true; save(); render();
+    if (backend() !== 'offline') return;
+    S.settings.openModelsThink = enabled === true;
+    if (enabled === true) S.settings.openModelsWebSearch = true;
+    save(); render();
     Bus.emit('open-models:changed', snapshot());
   }
-  function setExpanded(value) { expanded = value === true; render(); }
+  function setExpanded(value) { expanded = value === true; render(); Bus.emit('open-models:changed', snapshot()); }
   function setWebSearch(enabled) {
+    if (backend() !== 'offline') return;
+    if (enabled !== true && thinkingEnabled()) S.settings.openModelsThink = false;
     S.settings.openModelsWebSearch = enabled === true; save(); render();
     Bus.emit('open-models:changed', snapshot());
+  }
+  function ensureThinkingSearch() {
+    if (backend() === 'offline' && thinkingEnabled() && !webSearchEnabled()) {
+      S.settings.openModelsWebSearch = true; save();
+    }
   }
   function setBackend(b) {
     const next = b === 'api' ? 'api' : 'offline';
@@ -3568,7 +3581,7 @@ const OpenModels = (() => {
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
     isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
 })();
 
@@ -3576,7 +3589,7 @@ const OpenModels = (() => {
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeTop, composerRow, thinkBtn, webSearchBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, webSearchBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
@@ -3726,10 +3739,14 @@ const Chat = (() => {
     sendBtn = h('button', { class: 'circ send', 'aria-label': 'Send', hidden: true, on: { click: () => (busy ? stop() : submit()) } }, icon('send'));
     voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => { if (Modes.current().id === 'open_models') return toast('Voice mode is unavailable for Open Models.'); Voice.open(); } } }, icon('voice'));
     const plus = h('button', { class: 'circ plus', 'aria-label': 'Add', on: { click: addSheet } }, icon('plus'));
-    modeBtn = h('button', { class: 'modebtn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeBtn) } });
+    modeBtn = h('button', { class: 'modebtn', 'aria-expanded': 'false', on: { click: () => {
+      if (Modes.current().id === 'open_models') OpenModels.setExpanded(!OpenModels.isExpanded());
+      else Modes.open(modeBtn);
+    } } });
+    modeMenuBtn = h('button', { class: 'mode-switch-btn', type: 'button', hidden: true, 'aria-label': 'Change mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeMenuBtn) } }, icon('caret', 's'));
     thinkBtn = h('button', { class: 'composer-tool think-tool', type: 'button', hidden: true, 'aria-label': 'Show local model reasoning', on: { click: () => OpenModels.setThinking(!OpenModels.thinkingEnabled()) } }, icon('brain', 's'), h('span', {}, 'Think'));
     webSearchBtn = h('button', { class: 'composer-tool web-search-tool', type: 'button', hidden: true, 'aria-label': 'Web Search', on: { click: () => OpenModels.setWebSearch(!OpenModels.webSearchEnabled()) } }, h('span', {}, 'Web Search'));
-    modeTop = h('div', { class: 'box-top', hidden: true });
+    modeTop = h('div', { class: 'box-top', hidden: true }, modeBtn, modeMenuBtn);
     composerRow = h('div', { class: 'row' }, plus, thinkBtn, webSearchBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
     drawMode();
     jump = h('button', { class: 'jump', 'aria-label': 'Scroll to latest', on: { click: () => thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' }) } }, icon('arrowdown', 's'));
@@ -3752,15 +3769,23 @@ const Chat = (() => {
     const m = Modes.current();
     const openConfig = m.id === 'open_models' ? OpenModels.snapshot() : null;
     const openLabel = openConfig ? 'Open Models · ' + (openConfig.backend === 'offline' ? 'Offline' : 'API / server') : '';
-    modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, openLabel || Modes.label(m)), icon('caret', 's'));
-    modeBtn.setAttribute('aria-label', 'Mode: ' + (openLabel || Modes.label(m)) + '. Change mode');
+    const openModelsMode = m.id === 'open_models';
+    modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, openLabel || Modes.label(m)), openModelsMode ? null : icon('caret', 's'));
     modeBtn.classList.toggle('on', m.id !== 'standard');
-    modeBtn.classList.toggle('open-model-mode', m.id === 'open_models');
+    modeBtn.classList.toggle('open-model-mode', openModelsMode);
     if (modeTop && composerRow) {
-      if (m.id === 'open_models') { modeTop.hidden = false; modeTop.append(modeBtn); }
-      else { modeTop.hidden = true; composerRow.insertBefore(modeBtn, micBtn); }
+      if (openModelsMode) {
+        modeTop.hidden = false; modeTop.append(modeBtn, modeMenuBtn); modeMenuBtn.hidden = false;
+        modeBtn.setAttribute('aria-label', 'Open or close Open Models controls');
+        modeBtn.setAttribute('aria-expanded', String(OpenModels.isExpanded()));
+        modeMenuBtn.setAttribute('aria-label', 'Change mode');
+      } else {
+        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
+        modeBtn.setAttribute('aria-expanded', 'false'); composerRow.insertBefore(modeBtn, micBtn);
+      }
     }
     const localOpen = !!(openConfig && openConfig.backend === 'offline');
+    if (localOpen) OpenModels.ensureThinkingSearch();
     if (thinkBtn) {
       thinkBtn.hidden = !localOpen;
       thinkBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.thinkingEnabled()));

@@ -2,7 +2,7 @@
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeTop, composerRow, thinkBtn, webSearchBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, webSearchBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
@@ -152,10 +152,14 @@ const Chat = (() => {
     sendBtn = h('button', { class: 'circ send', 'aria-label': 'Send', hidden: true, on: { click: () => (busy ? stop() : submit()) } }, icon('send'));
     voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => { if (Modes.current().id === 'open_models') return toast('Voice mode is unavailable for Open Models.'); Voice.open(); } } }, icon('voice'));
     const plus = h('button', { class: 'circ plus', 'aria-label': 'Add', on: { click: addSheet } }, icon('plus'));
-    modeBtn = h('button', { class: 'modebtn', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeBtn) } });
+    modeBtn = h('button', { class: 'modebtn', 'aria-expanded': 'false', on: { click: () => {
+      if (Modes.current().id === 'open_models') OpenModels.setExpanded(!OpenModels.isExpanded());
+      else Modes.open(modeBtn);
+    } } });
+    modeMenuBtn = h('button', { class: 'mode-switch-btn', type: 'button', hidden: true, 'aria-label': 'Change mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeMenuBtn) } }, icon('caret', 's'));
     thinkBtn = h('button', { class: 'composer-tool think-tool', type: 'button', hidden: true, 'aria-label': 'Show local model reasoning', on: { click: () => OpenModels.setThinking(!OpenModels.thinkingEnabled()) } }, icon('brain', 's'), h('span', {}, 'Think'));
     webSearchBtn = h('button', { class: 'composer-tool web-search-tool', type: 'button', hidden: true, 'aria-label': 'Web Search', on: { click: () => OpenModels.setWebSearch(!OpenModels.webSearchEnabled()) } }, h('span', {}, 'Web Search'));
-    modeTop = h('div', { class: 'box-top', hidden: true });
+    modeTop = h('div', { class: 'box-top', hidden: true }, modeBtn, modeMenuBtn);
     composerRow = h('div', { class: 'row' }, plus, thinkBtn, webSearchBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
     drawMode();
     jump = h('button', { class: 'jump', 'aria-label': 'Scroll to latest', on: { click: () => thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' }) } }, icon('arrowdown', 's'));
@@ -178,15 +182,23 @@ const Chat = (() => {
     const m = Modes.current();
     const openConfig = m.id === 'open_models' ? OpenModels.snapshot() : null;
     const openLabel = openConfig ? 'Open Models · ' + (openConfig.backend === 'offline' ? 'Offline' : 'API / server') : '';
-    modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, openLabel || Modes.label(m)), icon('caret', 's'));
-    modeBtn.setAttribute('aria-label', 'Mode: ' + (openLabel || Modes.label(m)) + '. Change mode');
+    const openModelsMode = m.id === 'open_models';
+    modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, openLabel || Modes.label(m)), openModelsMode ? null : icon('caret', 's'));
     modeBtn.classList.toggle('on', m.id !== 'standard');
-    modeBtn.classList.toggle('open-model-mode', m.id === 'open_models');
+    modeBtn.classList.toggle('open-model-mode', openModelsMode);
     if (modeTop && composerRow) {
-      if (m.id === 'open_models') { modeTop.hidden = false; modeTop.append(modeBtn); }
-      else { modeTop.hidden = true; composerRow.insertBefore(modeBtn, micBtn); }
+      if (openModelsMode) {
+        modeTop.hidden = false; modeTop.append(modeBtn, modeMenuBtn); modeMenuBtn.hidden = false;
+        modeBtn.setAttribute('aria-label', 'Open or close Open Models controls');
+        modeBtn.setAttribute('aria-expanded', String(OpenModels.isExpanded()));
+        modeMenuBtn.setAttribute('aria-label', 'Change mode');
+      } else {
+        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
+        modeBtn.setAttribute('aria-expanded', 'false'); composerRow.insertBefore(modeBtn, micBtn);
+      }
     }
     const localOpen = !!(openConfig && openConfig.backend === 'offline');
+    if (localOpen) OpenModels.ensureThinkingSearch();
     if (thinkBtn) {
       thinkBtn.hidden = !localOpen;
       thinkBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.thinkingEnabled()));

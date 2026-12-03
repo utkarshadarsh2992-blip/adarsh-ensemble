@@ -55,13 +55,23 @@ const OpenModels = (() => {
   function webSearchEnabled() { return setting('openModelsWebSearch', false) === true; }
   function thinkingEnabled() { return setting('openModelsThink', true) !== false; }
   function setThinking(enabled) {
-    S.settings.openModelsThink = enabled === true; save(); render();
+    if (backend() !== 'offline') return;
+    S.settings.openModelsThink = enabled === true;
+    if (enabled === true) S.settings.openModelsWebSearch = true;
+    save(); render();
     Bus.emit('open-models:changed', snapshot());
   }
-  function setExpanded(value) { expanded = value === true; render(); }
+  function setExpanded(value) { expanded = value === true; render(); Bus.emit('open-models:changed', snapshot()); }
   function setWebSearch(enabled) {
+    if (backend() !== 'offline') return;
+    if (enabled !== true && thinkingEnabled()) S.settings.openModelsThink = false;
     S.settings.openModelsWebSearch = enabled === true; save(); render();
     Bus.emit('open-models:changed', snapshot());
+  }
+  function ensureThinkingSearch() {
+    if (backend() === 'offline' && thinkingEnabled() && !webSearchEnabled()) {
+      S.settings.openModelsWebSearch = true; save();
+    }
   }
   function setBackend(b) {
     const next = b === 'api' ? 'api' : 'offline';
@@ -201,6 +211,6 @@ const OpenModels = (() => {
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
     isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
 })();

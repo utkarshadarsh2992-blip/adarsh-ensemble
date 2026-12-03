@@ -244,7 +244,7 @@ table.md td:first-child{font-weight:500}
 .box textarea::placeholder{color:var(--muted)}
 .box .row{display:flex;align-items:center;gap:2px;margin-top:6px;margin-left:-6px}
 .box .row .sp{flex:1}
-.box-top{display:flex;align-items:center;min-height:34px;margin:0 0 4px}
+.box-top{display:flex;align-items:center;gap:6px;min-height:34px;margin:0 0 4px}
 .box-top[hidden]{display:none}
 .circ{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none}
 .circ.plus{color:var(--fg2)}.circ.plus:active{background:var(--card2)}
@@ -268,8 +268,11 @@ table.md td:first-child{font-weight:500}
 .modebtn:hover,.modebtn:active,.modebtn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
 .modebtn.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .modebtn.on[aria-expanded="true"],.modebtn.on:active{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
-.modebtn.open-model-mode{max-width:72vw;color:var(--fg2);background:var(--card)}
+.modebtn.open-model-mode{max-width:min(72vw,calc(100% - 42px));color:var(--fg2);background:var(--card)}
 .modebtn.open-model-mode:hover,.modebtn.open-model-mode:active,.modebtn.open-model-mode[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.mode-switch-btn{display:grid;width:34px;height:34px;place-items:center;flex:none;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--fg2)}
+.mode-switch-btn:hover,.mode-switch-btn:active,.mode-switch-btn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.mode-switch-btn[hidden]{display:none}
 .composer-tool{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--fg2);font:500 13.5px/1 var(--sans);white-space:nowrap;flex:none}
 .composer-tool[aria-pressed="true"]{background:var(--card);border-color:var(--line2);color:var(--fg)}
 .composer-tool:active{background:var(--card2)}

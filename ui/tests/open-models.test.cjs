@@ -223,7 +223,7 @@ function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
   return app;
 }
 
-test('Open Models uses a compact composer, keeps Think and Web Search local-only, and opens controls from Manage', async t => {
+test('Open Models box opens import controls, mode arrow stays accessible, and Think auto-enables local Web Search', async t => {
   const calls = [];
   const app = mountApp(t, { native: {
     openModels: (id, json) => calls.push({ id, json: JSON.parse(json) }),
@@ -242,19 +242,25 @@ test('Open Models uses a compact composer, keeps Think and Web Search local-only
   const webSearch = app.document.querySelector('.web-search-tool');
   assert.equal(think.hidden, false);
   assert.equal(text(think), 'Think');
+  assert.equal(think.getAttribute('aria-pressed'), 'true');
   assert.equal(webSearch.hidden, false);
   assert.equal(text(webSearch), 'Web Search', 'the composer shows only the search name');
-  assert.equal(webSearch.getAttribute('aria-pressed'), 'false');
+  assert.equal(webSearch.getAttribute('aria-pressed'), 'true', 'Think enables local Web Search automatically');
   webSearch.click();
   assert.equal(text(webSearch), 'Web Search');
-  assert.equal(webSearch.getAttribute('aria-pressed'), 'true');
-  webSearch.click();
+  assert.equal(webSearch.getAttribute('aria-pressed'), 'false');
+  assert.equal(think.getAttribute('aria-pressed'), 'false', 'turning Web Search off also turns off Think');
   think.click();
   assert.equal(text(think), 'Think');
-  assert.equal(think.getAttribute('aria-pressed'), 'false');
+  assert.equal(think.getAttribute('aria-pressed'), 'true');
+  assert.equal(webSearch.getAttribute('aria-pressed'), 'true', 'turning Think back on re-enables Web Search');
   app.document.querySelector('.modebtn').click();
+  assert.equal(host.hidden, false, 'tapping the Open Models box opens the hidden import/model controls');
+  host.querySelector('.open-model-toggle').click();
+  assert.equal(host.hidden, true);
+  app.document.querySelector('.mode-switch-btn').click();
   const manage = app.document.querySelector('.open-model-manage-item');
-  assert.ok(manage, 'the mode menu provides an accessible model-management entry');
+  assert.ok(manage, 'the separate mode arrow still exposes the accessible mode menu');
   manage.click();
   assert.equal(host.hidden, false);
   assert.equal(host.querySelector('.open-model-body') !== null, true, 'Manage opens model controls');
@@ -320,17 +326,20 @@ test('Open Models composer textarea grows, caps to its computed viewport limit, 
 
 test('native Open Models deltas render in the transient DOM, final answer is not duplicated, and Stop marks partial output incomplete', async t => {
   const calls = [];
+  let app, automaticSearch;
   const native = {
-    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: id => calls.push({ cancel: id }), sendQuiet: () => {},
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: id => calls.push({ cancel: id }),
+    sendQuiet: (id, json) => { automaticSearch = JSON.parse(json); app.window.__adarshResult(id, JSON.stringify({ ok: true, status: 'no_results', sources: [] }), null); },
     send: (id, json) => { calls.push({ id, req: JSON.parse(json) }); }
   };
-  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
   app.Modes.set('open_models');
   app.Chat.setDraft('Explain locally');
   const running = app.Chat.submit();
   await wait(0);
   const req = calls.find(x => x.req);
   assert.ok(req);
+  assert.deepEqual(automaticSearch, { offline_search: { query: 'Explain locally' } }, 'Think-enabled Offline mode searches automatically before local generation');
   assert.deepEqual(req.req.open_models, { backend: 'offline', model: 'local-1', context: 2048, max_tokens: 512, temperature: .7 });
   assert.equal(req.req.mode, 'open_models');
   assert.equal(req.req.app_context, undefined);
@@ -402,11 +411,13 @@ test('voice turns pin to the loaded local GGUF and pass search evidence without 
 
 test('explicit model-emitted think tags update stable local stream nodes and keep final text visible', async t => {
   const calls = [];
+  let app;
   const native = {
-    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {},
+    sendQuiet: id => app.window.__adarshResult(id, JSON.stringify({ ok: true, status: 'no_results', sources: [] }), null),
     send: (id, json) => calls.push({ id, req: JSON.parse(json) })
   };
-  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
   app.Modes.set('open_models');
   app.Chat.setDraft('Explain locally');
   const running = app.Chat.submit();
@@ -450,7 +461,7 @@ test('local stream refreshes smooth follow while active, then respects a reader 
     openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
     send: (id, json) => calls.push({ id, req: JSON.parse(json) })
   };
-  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1', openModelsThink: false }, native });
   const glides = [];
   app.Motion.glide = (thread, opts) => glides.push({ thread, opts });
   app.Modes.set('open_models'); app.Chat.setDraft('Explain locally');
@@ -475,7 +486,7 @@ test('ordinary untagged local-model output stays answer-only', async t => {
     openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
     send: (id, json) => calls.push({ id, req: JSON.parse(json) })
   };
-  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1', openModelsThink: false }, native });
   app.Modes.set('open_models'); app.Chat.setDraft('Explain');
   const running = app.Chat.submit(); await wait(0);
   app.window.__adarshResult(calls[0].id, JSON.stringify({ type: 'text', text: 'I am thinking aloud in an ordinary answer.', openModel: { backend: 'offline', model: 'local-1' } }), null);
@@ -507,11 +518,13 @@ test('Think hides tagged local reasoning without hiding the answer', async t => 
 
 test('truncated model-emitted reasoning stays genuine and the token-limit notice is out of band', async t => {
   const calls = [];
+  let app;
   const native = {
-    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {},
+    sendQuiet: id => app.window.__adarshResult(id, JSON.stringify({ ok: true, status: 'no_results', sources: [] }), null),
     send: (id, json) => calls.push({ id, req: JSON.parse(json) })
   };
-  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
   app.Modes.set('open_models'); app.Chat.setDraft('Explain locally');
   const running = app.Chat.submit(); await wait(0);
   const req = calls[0], sampled = '<think>only sampled thought before the limit';
@@ -539,7 +552,6 @@ test('offline Open Models has no fixed Qwen downloader and only imports a phone-
   assert.doesNotMatch(text(app.document.body), /Get Qwen3 0\.6B|Download Qwen3|639 MB/);
   const host = app.document.querySelector('.open-model-host');
   app.document.querySelector('.modebtn').click();
-  app.document.querySelector('.open-model-manage-item').click();
   assert.equal(host.hidden, false);
   assert.match(text(host), /never downloads weights/i);
   assert.ok([...host.querySelectorAll('button')].some(b => text(b) === 'Import GGUF'));
