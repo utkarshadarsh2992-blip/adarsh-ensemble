@@ -111,8 +111,8 @@ test('Open Models retains only bounded safe metadata and displays the actual rou
   await app.Chat.submit();
   const reply = app.S.chats[0].msgs.at(-1).reply;
   assert.deepEqual(JSON.parse(JSON.stringify(reply.openModel)), { backend: 'api', model: 'alias-1', provider: 'Controller', remote_model: 'qwen-real' });
-  assert.equal(reply.reasoning, 'Only the selected API model emitted this.');
-  assert.match(text(app.document.querySelector('.open-reasoning')), /Only the selected API model emitted this/);
+  assert.equal(reply.reasoning, undefined, 'API/server reasoning is never presented as local thinking');
+  assert.equal(app.document.querySelector('.open-reasoning'), null);
   assert.deepEqual(JSON.parse(JSON.stringify(reply.steps)), ['checked registry', 'x'.repeat(240)]);
   assert.equal(reply.incomplete, true);
   assert.deepEqual(JSON.parse(JSON.stringify(reply.calls)), [{ stage: 'answer', model: 'alias-1', ok: true, secs: 1.5 }]);
@@ -223,7 +223,7 @@ function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
   return app;
 }
 
-test('Open Models stays separate, starts compact for typing, and expands on Manage without automatic catalog calls', async t => {
+test('Open Models uses a compact composer, keeps Think and Web Search local-only, and opens controls from Manage', async t => {
   const calls = [];
   const app = mountApp(t, { native: {
     openModels: (id, json) => calls.push({ id, json: JSON.parse(json) }),
@@ -234,19 +234,39 @@ test('Open Models stays separate, starts compact for typing, and expands on Mana
   app.Modes.set('open_models');
   await wait(0);
   const host = app.document.querySelector('.open-model-host');
-  assert.equal(host.hidden, false);
-  assert.equal(host.classList.contains('collapsed'), true, 'large model controls start minimized');
-  assert.equal(host.querySelector('.open-model-body'), null, 'details do not occupy composer height while minimized');
+  assert.equal(host.hidden, true, 'model controls stay out of the composer until requested');
+  assert.equal(host.querySelector('.open-model-body'), null);
   assert.ok(app.document.querySelector('.box textarea'), 'message composer stays available');
-  const manage = host.querySelector('.open-model-toggle');
-  assert.equal(manage.getAttribute('aria-expanded'), 'false');
+  assert.match(text(app.document.querySelector('.modebtn')), /Open Models · Offline/);
+  const think = app.document.querySelector('.think-tool');
+  const webSearch = app.document.querySelector('.web-search-tool');
+  assert.equal(think.hidden, false);
+  assert.equal(text(think), 'Think');
+  assert.equal(webSearch.hidden, false);
+  assert.equal(text(webSearch), 'Web Search', 'the composer shows only the search name');
+  assert.equal(webSearch.getAttribute('aria-pressed'), 'false');
+  webSearch.click();
+  assert.equal(text(webSearch), 'Web Search');
+  assert.equal(webSearch.getAttribute('aria-pressed'), 'true');
+  webSearch.click();
+  think.click();
+  assert.equal(text(think), 'Think');
+  assert.equal(think.getAttribute('aria-pressed'), 'false');
+  app.document.querySelector('.modebtn').click();
+  const manage = app.document.querySelector('.open-model-manage-item');
+  assert.ok(manage, 'the mode menu provides an accessible model-management entry');
   manage.click();
+  assert.equal(host.hidden, false);
   assert.equal(host.querySelector('.open-model-body') !== null, true, 'Manage opens model controls');
   assert.equal(host.querySelector('.open-model-toggle').getAttribute('aria-expanded'), 'true');
+  assert.equal(host.querySelector('.open-model-search'), null, 'Web Search is not repeated in the verbose panel');
+  assert.doesNotMatch(text(host), /Search sends only|Turn on Web search/);
   host.querySelector('.open-model-toggle').click();
-  assert.equal(host.classList.contains('collapsed'), true, 'Hide returns to compact composer');
+  assert.equal(host.hidden, true, 'Done returns to compact composer');
+  app.OpenModels.setBackend('api');
+  assert.equal(think.hidden, true, 'Think is not offered in API/server mode');
+  assert.equal(webSearch.hidden, true, 'the local search toggle is not offered in API/server mode');
   assert.equal(calls.length, 0, 'selecting the mode must not trigger management or inference');
-  assert.equal(app.document.querySelector('.open-model-active').textContent, 'Local only');
 });
 
 test('Open Models selection snapshot is bounded, stored separately, and Controller readiness is enforced', t => {
@@ -257,9 +277,13 @@ test('Open Models selection snapshot is bounded, stored separately, and Controll
   app.OpenModels.setModel('local-1');
   assert.equal(app.OpenModels.snapshot().backend, 'offline');
   assert.equal(app.OpenModels.snapshot().model, 'local-1');
+  assert.equal(app.OpenModels.snapshot().think, true);
+  app.OpenModels.setThinking(false);
+  assert.equal(app.OpenModels.snapshot().think, false, 'Think preference is persisted in the local-only snapshot');
   assert.equal(app.S.settings.openModelsApiModel, 'alias-1');
   assert.equal(app.S.settings.openModelsOfflineModel, 'local-1');
   app.OpenModels.setBackend('api');
+  assert.equal(Object.hasOwn(app.OpenModels.snapshot(), 'think'), false, 'API snapshots never carry local Think state');
   app.OpenModels._testOnly = true;
   assert.equal(app.OpenModels.snapshot().model, 'alias-1');
 });
@@ -462,6 +486,25 @@ test('ordinary untagged local-model output stays answer-only', async t => {
   assert.equal(app.document.querySelector('.open-reasoning'), null);
 });
 
+test('Think hides tagged local reasoning without hiding the answer', async t => {
+  const calls = [];
+  const native = {
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    send: (id, json) => calls.push({ id, req: JSON.parse(json) })
+  };
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1', openModelsThink: false }, native });
+  app.Modes.set('open_models'); app.Chat.setDraft('Explain locally');
+  const running = app.Chat.submit(); await wait(0);
+  assert.equal(Object.hasOwn(calls[0].req.open_models, 'think'), false, 'the display preference is not sent as a generation control');
+  app.window.__adarshResult(calls[0].id, JSON.stringify({ type: 'text', text: '<think>hidden local reasoning</think>Visible answer.', openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
+  const reply = app.S.chats[0].msgs.at(-1).reply;
+  assert.equal(reply.reasoning, undefined);
+  assert.equal(reply.text, 'Visible answer.');
+  assert.equal(app.document.querySelector('.open-reasoning'), null);
+  assert.match(text(app.document.querySelector('.msg[data-id] > .prose')), /Visible answer/);
+});
+
 test('truncated model-emitted reasoning stays genuine and the token-limit notice is out of band', async t => {
   const calls = [];
   const native = {
@@ -495,7 +538,9 @@ test('offline Open Models has no fixed Qwen downloader and only imports a phone-
   assert.equal(app.OpenModels.downloadQwen, undefined);
   assert.doesNotMatch(text(app.document.body), /Get Qwen3 0\.6B|Download Qwen3|639 MB/);
   const host = app.document.querySelector('.open-model-host');
-  host.querySelector('.open-model-toggle').click();
+  app.document.querySelector('.modebtn').click();
+  app.document.querySelector('.open-model-manage-item').click();
+  assert.equal(host.hidden, false);
   assert.match(text(host), /never downloads weights/i);
   assert.ok([...host.querySelectorAll('button')].some(b => text(b) === 'Import GGUF'));
   host.querySelector('.open-model-buttons button').click();

@@ -36,21 +36,29 @@ const OpenModels = (() => {
 
   function snapshot() {
     const b = backend();
-    return {
+    const result = {
       backend: b,
       model: selected(b),
       context: Math.round(clamp(setting('openModelsContext', DEFAULT.context), 512, 4096, DEFAULT.context)),
       max_tokens: Math.round(clamp(setting('openModelsMaxTokens', DEFAULT.max_tokens), 64, 2048, DEFAULT.max_tokens)),
       temperature: Math.round(clamp(setting('openModelsTemperature', DEFAULT.temperature), 0, 2, DEFAULT.temperature) * 100) / 100
     };
+    if (b === 'offline') result.think = thinkingEnabled();
+    return result;
   }
   function offlineSnapshot() {
-    return { ...snapshot(), backend: 'offline', model: selected('offline') };
+    return { ...snapshot(), backend: 'offline', model: selected('offline'), think: thinkingEnabled() };
   }
   function voiceReady(snap = offlineSnapshot()) {
     return !!(native() && snap.backend === 'offline' && snap.model && loaded === snap.model && !busy && !importing);
   }
   function webSearchEnabled() { return setting('openModelsWebSearch', false) === true; }
+  function thinkingEnabled() { return setting('openModelsThink', true) !== false; }
+  function setThinking(enabled) {
+    S.settings.openModelsThink = enabled === true; save(); render();
+    Bus.emit('open-models:changed', snapshot());
+  }
+  function setExpanded(value) { expanded = value === true; render(); }
   function setWebSearch(enabled) {
     S.settings.openModelsWebSearch = enabled === true; save(); render();
     Bus.emit('open-models:changed', snapshot());
@@ -163,31 +171,22 @@ const OpenModels = (() => {
   function render() {
     if (!host) return;
     const b = backend(), snap = snapshot();
-    host.hidden = !isMode();
-    if (host.hidden) return;
-    const chosen = models.find(m => m.id === snap.model);
-    const summary = b === 'offline'
-      ? (chosen ? (chosen.name || 'Offline model') + ' · ' + (loaded === snap.model ? 'loaded' : 'not loaded') : snap.model ? 'Selected offline model' : 'Choose or import a model')
-      : (chosen ? (chosen.name || chosen.model || chosen.id) : 'Choose a Controller model');
-    host.classList.toggle('collapsed', !expanded);
-    host.replaceChildren(h('div', { class: 'open-model-head' },
-      h('div', {}, h('b', {}, 'Open Models'), h('small', {}, expanded ? 'Explicit model selection · no downloads' : summary)),
-      h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API'),
-      h('button', { class: 'btn ghost open-model-toggle', type: 'button', 'aria-expanded': String(expanded), 'aria-label': expanded ? 'Hide Open Models controls' : 'Manage Open Models', on: { click: () => { expanded = !expanded; render(); } } }, expanded ? 'Hide' : 'Manage')));
-    if (!expanded) return;
-    host.append(
+    host.hidden = !isMode() || !expanded;
+    if (host.hidden) { host.replaceChildren(); return; }
+    host.classList.remove('collapsed');
+    host.replaceChildren(
+      h('div', { class: 'open-model-head' },
+        h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local model' : 'Controller model'),
+        h('button', { class: 'btn ghost open-model-toggle', type: 'button', 'aria-expanded': 'true', 'aria-label': 'Hide Open Models controls', on: { click: () => setExpanded(false) } }, 'Done')),
       h('div', { class: 'seg open-model-backend' }, ['offline', 'api'].map(k => h('button', { type: 'button', 'aria-pressed': String(b === k), on: { click: () => setBackend(k) } }, k === 'offline' ? 'Offline' : 'API / server'))),
       b === 'offline' ? offlineView(snap) : apiView(snap)
     );
   }
   function offlineView(snap) {
     const deviceText = device.total_ram || device.free_storage ? 'RAM ' + (device.available_ram ? fmtBytes(device.available_ram) + ' free' : fmtBytes(device.total_ram || 0)) + ' · storage ' + fmtBytes(device.free_storage || 0) + ' free' : 'Device capacity appears after Refresh.';
-    const searchOn = webSearchEnabled();
     return h('div', { class: 'open-model-body' },
       h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: importModel } }, 'Import GGUF'), h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: refresh } }, 'Refresh')),
       note(busy || importing ? 'Model operation in progress. Keep the app open.' : 'Choose a compatible single-file GGUF already on this phone. Offline mode never downloads weights or falls back to cloud.'),
-      h('button', { class: 'btn ghost open-model-search', type: 'button', 'aria-pressed': String(searchOn), on: { click: () => setWebSearch(!webSearchEnabled()) } }, searchOn ? 'Web search · On' : 'Web search · Off'),
-      note(searchOn ? 'Search sends only this question to Tavily/Wikipedia. The selected phone model still writes and checks the answer.' : 'Turn on Web search to give the phone model raw web evidence. Search queries leave this phone; model answers stay local.'),
       h('p', { class: 'open-model-device' }, deviceText),
       error ? h('p', { class: 'open-model-error', role: 'alert' }, error) : null,
       !listed ? note('Refresh to inspect imported models.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'offline'))) : note('No imported GGUF models yet.')
@@ -202,6 +201,6 @@ const OpenModels = (() => {
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
     isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
 })();

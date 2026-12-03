@@ -244,6 +244,8 @@ table.md td:first-child{font-weight:500}
 .box textarea::placeholder{color:var(--muted)}
 .box .row{display:flex;align-items:center;gap:2px;margin-top:6px;margin-left:-6px}
 .box .row .sp{flex:1}
+.box-top{display:flex;align-items:center;min-height:34px;margin:0 0 4px}
+.box-top[hidden]{display:none}
 .circ{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;flex:none}
 .circ.plus{color:var(--fg2)}.circ.plus:active{background:var(--card2)}
 .circ.mic{color:var(--fg2)}.circ.mic:active{background:var(--card2)}
@@ -266,6 +268,14 @@ table.md td:first-child{font-weight:500}
 .modebtn:hover,.modebtn:active,.modebtn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
 .modebtn.on{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .modebtn.on[aria-expanded="true"],.modebtn.on:active{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
+.modebtn.open-model-mode{max-width:72vw;color:var(--fg2);background:var(--card)}
+.modebtn.open-model-mode:hover,.modebtn.open-model-mode:active,.modebtn.open-model-mode[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.composer-tool{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--fg2);font:500 13.5px/1 var(--sans);white-space:nowrap;flex:none}
+.composer-tool[aria-pressed="true"]{background:var(--card);border-color:var(--line2);color:var(--fg)}
+.composer-tool:active{background:var(--card2)}
+.composer-tool.web-search-tool{min-height:34px;padding:0 6px;border-color:transparent;background:transparent;color:var(--muted);font-size:12.5px}
+.composer-tool.web-search-tool[aria-pressed="true"]{background:transparent;border-color:transparent;color:var(--fg)}
+.composer-tool.web-search-tool:active{background:var(--card)}
 .pop-scrim{position:absolute;inset:0;z-index:32}
 .pop{position:absolute;right:12px;width:min(340px,calc(100% - 24px));max-height:72%;overflow-y:auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--sh2);padding:6px;transform-origin:bottom right;animation:popin .14s ease-out}
 .pop-h{font:500 10.5px var(--mono);letter-spacing:.09em;color:var(--muted);text-transform:uppercase;padding:8px 10px 4px}
@@ -822,17 +832,13 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
 /* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
-.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(32vh,380px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+.open-model-host{margin:0 0 10px;padding:10px;border:1px solid var(--line);border-radius:var(--r-m);background:var(--paper);font-family:var(--sans);max-height:min(32vh,380px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
 @supports (height:1dvh){.open-model-host{max-height:min(32dvh,380px)}}
-.open-model-host.collapsed{margin:0 0 8px;padding:8px 10px;max-height:none;overflow:visible}
 .open-model-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
-.open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
-.open-model-head b{font:600 13px/1.2 var(--mono);letter-spacing:.04em;color:var(--sel);text-transform:uppercase}
+.open-model-head>span{min-width:0;flex:1}
 .open-model-head small,.open-model-note,.open-model-device{color:var(--muted);font-size:12.5px;line-height:1.4;margin:0}
-.open-model-host.collapsed .open-model-head{margin:0}
-.open-model-host.collapsed .open-model-head small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.open-model-toggle{flex:none;min-height:30px;padding:0 9px;font-size:11px}
-.open-model-active{font:500 10px/1 var(--mono);color:var(--sel);white-space:nowrap;padding-top:3px}
+.open-model-toggle{flex:none;height:32px;min-height:32px;padding:0 12px;font-size:12px}
+.open-model-active{font:500 13px/1.2 var(--sans);color:var(--fg2);white-space:nowrap}
 .open-model-backend{margin-bottom:10px}
 .open-model-body{display:flex;flex-direction:column;gap:9px}
 .open-model-buttons{display:flex;gap:8px;flex-wrap:wrap}
