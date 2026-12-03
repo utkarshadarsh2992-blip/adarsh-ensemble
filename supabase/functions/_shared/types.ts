@@ -27,10 +27,14 @@ export interface AlertLog { id?:number; news_id?:string|null; channel:'telegram'
 export interface Device { device_id:string; fcm_token:string; platform:'android'; app_version:string; updated_at:string; }
 export type NewsProvider = 'groq'|'tavily';
 export interface ProviderKey { slot:number; key:string; generation:string; }
+export type NewsListFilter = Partial<{
+  status: NewsStatus; since: string; before: string; limit: number; minScore: number;
+  region: Region; tag: Tag; breaking: boolean; saved: boolean; unread: boolean;
+}>;
 export interface Store {
   listFeeds():Promise<Feed[]>; updateFeed(id:string, patch:Partial<Feed>):Promise<void>; seen(hash:string):Promise<boolean>; markSeen(hash:string):Promise<void>; claimSeen(hash:string):Promise<boolean>;
   insertItem(item:Partial<NewsItem>):Promise<NewsItem>; updateItem(id:string, patch:Partial<NewsItem>):Promise<void>; getItem(id:string):Promise<NewsItem|null>;
-  listItems(filter?:Partial<{status:NewsStatus; since:string; limit:number}>):Promise<NewsItem[]>; claimBatch(limit:number):Promise<NewsItem[]>;
+  listItems(filter?:NewsListFilter):Promise<NewsItem[]>; claimBatch(limit:number):Promise<NewsItem[]>;
   listWatch():Promise<Watch[]>; getSettings():Promise<Settings>; setSettings(patch:Partial<Settings>):Promise<Settings>;
   bumpUsage(u:Omit<Usage,'calls'|'tokens_in'|'tokens_out'> & Partial<Pick<Usage,'calls'|'tokens_in'|'tokens_out'>>):Promise<Usage>;
   getUsage(day:string, provider:string, model:string, stage:string):Promise<Usage>;

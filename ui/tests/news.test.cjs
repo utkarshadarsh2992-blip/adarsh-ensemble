@@ -254,9 +254,35 @@ test('offline: shows the cached list with a note', async () => {
   assert.match(t, /Cache wali khabar/); assert.match(t, /Internet nahi/); assert.match(t, /Purani list/);
   m.close();
 });
+test('unpaired News still shows the last saved feed with an explicit stale/setup label', async () => {
+  const cached = JSON.stringify({ ts: Date.now() - 60_000, items: [item({ title: 'Pairing ke baad wali cached khabar' })] });
+  const native = { newsStatus: () => '{"configured":false,"url":""}', newsCall: () => { throw new Error('must not call'); } };
+  const m = mount({ native, ls: { 'adarsh.news.cache': cached } });
+  await open(m);
+  const v = m.document.querySelector('#v-news');
+  assert.match(text(v), /Controller se pair/);
+  assert.match(text(v), /Pairing setup unavailable/);
+  assert.equal(v.querySelectorAll('.nw-card').length, 1);
+  assert.match(text(v), /Pairing ke baad wali cached khabar/);
+  m.close();
+});
+test('successful empty feed preserves last-good cache and diagnoses a likely endpoint mismatch', async () => {
+  const saved = JSON.stringify({ ts: Date.now() - 120_000, items: [item({ title: 'Aakhri sahi feed item' })] });
+  const a = api({ list: L([]), ping: { ok: true, telegram: { linked: false } } });
+  const m = mount({ fetchImpl: a.f, ls: { ...CFG, 'adarsh.news.cache': saved } });
+  await open(m);
+  const v = m.document.querySelector('#v-news');
+  assert.match(text(v), /Aakhri sahi feed item/);
+  assert.match(text(v), /Telegram linked nahi/);
+  assert.equal(a.calls.filter(c => c.body.action === 'list').length, 1);
+  assert.equal(a.calls.filter(c => c.body.action === 'ping').length, 1);
+  assert.match(m.window.localStorage.getItem('adarsh.news.cache'), /Aakhri sahi feed item/);
+  m.close();
+});
 test('error mapping directs configuration failures to Controller in Hinglish', () => {
   const m = mount(); const f = m.News.friendly;
   assert.match(f('HTTP 401'), /Controller/); assert.match(f('HTTP 404'), /Controller/); assert.match(f('Failed to fetch'), /Internet/); assert.match(f('timeout'), /der/);
+  assert.match(f('server not configured'), /News server setup/);
   assert.match(f('Pehle bot ko /start bhejo'), /bot ko/);
   m.close();
 });

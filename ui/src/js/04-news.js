@@ -15,7 +15,7 @@ const News = (() => {
   const REGN = { IN: 'INDIA', CN: 'CHINA', US: 'USA', RU: 'RUSSIA', EU: 'EUROPE', WORLD: '' };
   const VER = { confirmed: ['good', 'PAKKA'], partly: ['warn', 'KUCH PAKKA'], single: ['warn', 'EK SOURCE'], 'state-only': ['bad', 'SIRF SARKARI'], unconfirmed: ['bad', 'UNCONFIRMED'] };
   const ACTN = { launch: 'launch', model: 'model', datacentre: 'data centre', funding: 'funding', acquisition: 'acquisition', partnership: 'partnership', ipo: 'IPO', layoffs: 'layoffs', policy: 'policy', research: 'research', incident: 'incident' };
-  const ACTIONS = ['list', 'get', 'top', 'patterns', 'mark', 'telegram_copy'];
+  const ACTIONS = ['list', 'get', 'top', 'patterns', 'mark', 'telegram_copy', 'ping'];
   const V = { filter: 'all', mode: 'feed', items: [], patterns: null, more: false, busy: false, patternBusy: false, patternRepoll: 0, patternPollCount: 0, offline: false };
   let topCache = null, pendSeq = 0;
   const pending = {};
@@ -46,6 +46,7 @@ const News = (() => {
     if (t.includes('failed to fetch') || t.includes('network') || t.includes('unable to resolve') || t.includes('offline')) return 'Internet nahi mil raha.';
     if (t.includes('401') || t.includes('403') || t.includes('unauthor') || t.includes('forbidden') || t.includes('secret')) return 'News authorization fail hua. ADARSH Controller mein News setup check karein.';
     if (t.includes('404')) return 'News service nahi mili. ADARSH Controller mein News setup check karein.';
+    if (t.includes('server not configured')) return 'News server setup adhura hai. ADARSH Controller mein News endpoint check karein.';
     if (t.includes('not configured') || t.includes('setup')) return 'News ko ADARSH Controller se configure karein.';
     return str(String(e), 160);
   }
@@ -101,8 +102,9 @@ const News = (() => {
     const m = Math.max(0, Math.round((Date.now() - t) / 60e3));
     return m < 1 ? 'abhi' : m < 60 ? m + ' min pehle' : m < 1440 ? Math.round(m / 60) + ' ghante pehle' : Math.round(m / 1440) + ' din pehle';
   }
-  const saveCache = (items) => { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: items.slice(0, 30) })); } catch (e) {} };
-  const loadCache = () => { try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return c && Array.isArray(c.items) ? normList(c.items) : []; } catch (e) { return []; } };
+  const saveCache = (items) => { if (!items.length) return; try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: items.slice(0, 30) })); } catch (e) {} };
+  const loadCacheEntry = () => { try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return c && Array.isArray(c.items) ? { ts: num(c.ts), items: normList(c.items) } : { ts: 0, items: [] }; } catch (e) { return { ts: 0, items: [] }; } };
+  const loadCache = () => loadCacheEntry().items;
   /* ---------- chat / debate with AI ---------- */
   function chatPrompt(it) {
     const lines = ['Title: ' + it.title, ...it.points.map(p => '- ' + p),
@@ -306,9 +308,29 @@ const News = (() => {
       const r = await call('list', { filter: V.filter, limit: 20, before });
       V.busy = false;
       if (r && r.ok !== false && Array.isArray(r.items)) {
-        const got = normList(r.items); V.offline = false; V.more = !!r.more && got.length > 0;
-        V.items = append ? V.items.concat(got) : got;
-        if (V.filter === 'all' && !append) saveCache(V.items);
+        const got = normList(r.items); V.more = !!r.more && got.length > 0;
+        if (append || got.length) {
+          V.items = append ? V.items.concat(got) : got; V.offline = false;
+          if (V.filter === 'all' && !append) saveCache(V.items);
+        } else if (!append && V.filter === 'all' && V.items.length) {
+          V.offline = true;
+          const cachedAt = loadCacheEntry().ts;
+          note.hidden = false;
+          note.textContent = 'News server ne khaali list di; pichhli saved khabrein dikha raha hoon.' + (cachedAt ? ' Saved ' + ago(new Date(cachedAt).toISOString()) + '.' : '');
+          const health = await call('ping');
+          if (health && health.ok !== false && health.telegram && health.telegram.linked === false) {
+            note.textContent = 'News server reachable hai, lekin is endpoint par Telegram linked nahi hai. Controller ka News URL/project check karein; pichhli saved khabrein dikh rahi hain.';
+          }
+        } else {
+          V.items = []; V.offline = false;
+          const health = V.filter === 'all' && !append ? await call('ping') : null;
+          note.hidden = false;
+          if (health && health.ok !== false) {
+            note.textContent = health.telegram && health.telegram.linked === false
+              ? 'News server reachable hai, lekin is endpoint par Telegram linked nahi. Controller ka News URL/project check karein.'
+              : 'News server reachable hai, par is waqt score limit ke upar koi story nahi mili.';
+          } else note.textContent = 'News list khaali hai aur server check nahi ho saka. Controller mein News endpoint/project verify karein.';
+        }
       } else {
         V.more = false;
         if (!append && V.filter === 'all') { V.items = loadCache(); V.offline = V.items.length > 0; }
@@ -323,6 +345,12 @@ const News = (() => {
     if (!configured()) {
       st.append(h('div', { class: 'card nw-setup' }, h('div', { class: 'k' }, 'NEWS'),
         h('p', {}, 'Controller se pair karein.')));
+      const cached = V.filter === 'all' ? loadCache() : [];
+      if (cached.length) {
+        V.items = cached; V.mode = 'feed'; V.offline = true;
+        note.hidden = false; note.textContent = 'Pairing setup unavailable · last saved feed only.';
+        st.append(note, list); paint();
+      }
       return;
     }
     paintModes();

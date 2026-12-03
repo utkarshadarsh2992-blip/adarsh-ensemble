@@ -113,6 +113,35 @@ const patternItem=(id:string,region:'IN'|'CN'|'US'|'RU'|'EU'|'WORLD',n=0):any=>(
   title_norm:null,feed_id:null,raw_summary:'',sources:[],why:'',alerted_at:null,state_media:false,claim_tag:'',scored_at:null,tokens:0,
 });
 
+Deno.test('news-api list filters score and region before limit and paginates without dropping qualifying rows',async()=>{
+  Deno.env.set('APP_SECRET','test-app-secret-123');
+  const store=new MemoryStore();
+  const newerLow=Array.from({length:520},(_,i)=>({...patternItem(`low${i}`,'US',0),score:1,created_at:new Date(Date.parse('2026-11-30T23:00:00Z')-i*1000).toISOString()}));
+  const olderHigh={...patternItem('older-high','CN',0),score:9,created_at:'2026-11-28T10:00:00.000Z'};
+  const newestHigh={...patternItem('newest-high','US',0),score:8,created_at:'2026-12-01T10:00:00.000Z'};
+  store.items=[...newerLow,olderHigh,newestHigh];
+  const call=async(body:any)=>{
+    const req=new Request('http://news.test',{method:'POST',headers:{'content-type':'application/json','x-app-secret':'test-app-secret-123'},body:JSON.stringify(body)});
+    return await (await handleApi(req,store)).json();
+  };
+  const all:any=await call({action:'list',filter:'all',limit:20});
+  assertEquals(all.items.map((x:any)=>x.id),['newest-high','older-high']);
+  const china:any=await call({action:'list',filter:'CN',limit:20});
+  assertEquals(china.items.map((x:any)=>x.id),['older-high']);
+  const us:any=await call({action:'list',filter:'US',limit:20});
+  assertEquals(us.items.map((x:any)=>x.id),['newest-high']);
+  const pageStore=new MemoryStore();
+  pageStore.items=Array.from({length:21},(_,i)=>({...patternItem(`page${i}`,'IN',0),created_at:new Date(Date.parse('2026-12-01T12:00:00Z')-i*1000).toISOString()}));
+  const first:any=await (async()=>{
+    const req=new Request('http://news.test',{method:'POST',headers:{'content-type':'application/json','x-app-secret':'test-app-secret-123'},body:JSON.stringify({action:'list',filter:'all',limit:20})});
+    return await (await handleApi(req,pageStore)).json();
+  })();
+  assertEquals(first.items.length,20);assertEquals(first.more,true);
+  const nextReq=new Request('http://news.test',{method:'POST',headers:{'content-type':'application/json','x-app-secret':'test-app-secret-123'},body:JSON.stringify({action:'list',filter:'all',limit:20,before:first.items[19].created_at})});
+  const next:any=await (await handleApi(nextReq,pageStore)).json();
+  assertEquals(next.items.map((x:any)=>x.id),['page20']);assertEquals(next.more,false);
+});
+
 Deno.test('patterns validation drops unknown ids and single-region claims, caps six, and takes URLs from DB',()=>{
   const items=[patternItem('in','IN',1),patternItem('cn','CN',2),patternItem('us','US',3),patternItem('eu','EU',4)];
   const valid=(i:number)=>({title:`Pattern ${i}`,pattern:'Events point to one move.',type:'ai-race',signal:'strong',regions:[{region:'IN',what:'India move',item_ids:['in']},{region:'CN',what:'China move',item_ids:['cn']}],why_it_matters:'AI signal',watch_next:'Next launch',assumption:'May be correlation.'});

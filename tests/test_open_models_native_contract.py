@@ -6,6 +6,8 @@ CPP = ROOT / "android/app/src/main/cpp/open_models_jni.cpp"
 CMAKE = ROOT / "android/app/src/main/cpp/CMakeLists.txt"
 KOTLIN = ROOT / "android/app/src/main/java/app/adarsh/ensemble/OpenModels.kt"
 BRIDGE = ROOT / "android/app/src/main/java/app/adarsh/ensemble/AdarshBridge.kt"
+WEB_BRIDGE = ROOT / "ui/src/js/00-android-bridge.js"
+OPEN_MODELS_UI = ROOT / "ui/src/js/03-open-models.js"
 GRADLE = ROOT / "android/app/build.gradle.kts"
 
 
@@ -118,30 +120,30 @@ def test_android_build_keeps_requested_abis_and_pinned_toolchain():
     assert 'listOf("arm64-v8a", "x86_64")' in gradle
 
 
-def test_qwen3_uses_non_thinking_prefill_and_does_not_reject_partial_unicode_tokens():
+def test_qwen3_keeps_model_thinking_enabled_and_does_not_reject_partial_unicode_tokens():
     cpp = CPP.read_text()
     assert '"general.architecture"' in cpp and '== "qwen3"' in cpp
-    assert 'formatted += "<think>\\n\\n</think>\\n\\n"' in cpp
+    assert 'formatted += "<think>' not in cpp, "do not force Qwen3 into an empty closed thinking segment"
     assert 'llama_sampler_init_top_k(qwen3 ? 20 : 40)' in cpp
     assert 'on_delta && valid_utf8(answer)' in cpp
     assert 'if (hit_limit && !valid_utf8(answer))' in cpp
+    assert '"Incomplete: output token limit reached."' not in cpp, "runtime status must remain out of sampled model text"
+    assert '{"incomplete", hit_limit}' in cpp
     assert 'llama_sampler_accept(sampler.value, token)' not in cpp  # sample() accepts in the pinned API
 
 
-def test_qwen_download_is_fixed_opt_in_verified_and_management_completion_is_settled():
+def test_offline_manager_never_downloads_weights_and_keeps_phone_file_import():
     kotlin = KOTLIN.read_text()
-    assert 'DOWNLOAD_OP = "download_qwen3_06b"' in kotlin
-    assert 'QWEN3_REVISION = "23749fefcc72300e3a2ad315e1317431b06b590a"' in kotlin
-    assert 'QWEN3_BYTES = 639446688L' in kotlin
-    assert '9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031' in kotlin
-    assert 'MessageDigest.getInstance("SHA-256")' in kotlin
-    assert 'copied != QWEN3_BYTES' in kotlin and 'Qwen3 download checksum mismatch' in kotlin
-    assert 'instanceFollowRedirects = false' in kotlin and 'requireTrustedDownloadUrl(candidate)' in kotlin
-    assert 'host == "huggingface.co" || host.endsWith(".hf.co")' in kotlin
-    assert 'url.protocol.lowercase(Locale.US) != "https"' in kotlin
-    assert 'MAX_DOWNLOAD_REDIRECTS = 5' in kotlin
-    assert 'DOWNLOAD_MAX_NANOS = 30L * 60L * 1_000_000_000L' in kotlin
+    for removed in ("download_qwen3_06b", "QWEN3_URL", "QWEN3_SHA256", "HttpURLConnection", "MessageDigest", "downloadQwen3"):
+        assert removed not in kotlin
+    assert 'op !in setOf("status", "models", "import", "load", "unload", "delete")' in kotlin
+    assert 'if (op == "import")' in kotlin
+    assert "Intent.ACTION_OPEN_DOCUMENT" in kotlin and "private fun importUri" in kotlin
+    assert "OpenModelsNative.generate" in kotlin and "load(requestId" in kotlin
+    web_bridge = WEB_BRIDGE.read_text()
+    assert "download_qwen3_06b" not in web_bridge
+    assert "const timeout = op === 'import' ? 30 * 60 * 1000" in web_bridge
+    ui = OPEN_MODELS_UI.read_text()
+    assert "download_qwen3_06b" not in ui and "function downloadQwen" not in ui
+    assert "Get Qwen3 0.6B" not in ui and "Import GGUF" in ui
     assert 'put("busy", if (settled) false else busy)' in kotlin
-    assert 'put("downloaded_model", it)' in kotlin
-    existing = kotlin.split("private fun findExistingQwen3(): String?", 1)[1].split("private fun ensureDownloadActive", 1)[0]
-    assert "sha256File(file)" in existing

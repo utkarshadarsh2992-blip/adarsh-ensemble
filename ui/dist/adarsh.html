@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-ECUZdjSMgQx+0/qFMGWEvRY0jvALB/les6izRwuuf1I='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-YweA4GGZYBWuZKy0Y9rGKK8x+byBL0KUqaGrabq19pc='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -245,7 +245,8 @@ table.md td:first-child{font-weight:500}
 .dock{position:relative;padding-top:6px;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}
 .box{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-xl);padding:12px 10px 8px 16px;box-shadow:var(--sh1);transition:border-color .15s,box-shadow .15s}
 .box:focus-within{border-color:color-mix(in srgb,var(--accent) 42%,var(--line));box-shadow:var(--sh2)}
-.box textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font-size:16px;line-height:1.5;max-height:180px;min-height:28px;padding:2px 0;display:block}
+.box textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font-size:16px;line-height:1.5;max-height:min(180px,20vh);min-height:28px;padding:2px 0;display:block;overflow-y:auto;overscroll-behavior:contain}
+@supports (height:1dvh){.box textarea{max-height:min(180px,20dvh)}}
 .box textarea::placeholder{color:var(--muted)}
 .box .row{display:flex;align-items:center;gap:2px;margin-top:6px;margin-left:-6px}
 .box .row .sp{flex:1}
@@ -827,8 +828,8 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
 /* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
-.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(38vh,430px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-@supports (height:1dvh){.open-model-host{max-height:min(38dvh,430px)}}
+.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(32vh,380px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@supports (height:1dvh){.open-model-host{max-height:min(32dvh,380px)}}
 .open-model-host.collapsed{margin:0 0 8px;padding:8px 10px;max-height:none;overflow:visible}
 .open-model-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
@@ -857,7 +858,10 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .open-model-actions .btn{height:auto;min-height:32px;padding:0 8px;font-size:11px}
 .open-delta{padding:9px 0;color:var(--fg);font-family:var(--reply);font-size:17px;line-height:1.68}
 .open-delta-label{display:block;margin-bottom:5px;color:var(--accent);font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.open-delta .prose{font:inherit;color:inherit}
+.open-delta-answer,.open-delta-reasoning-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.open-delta .open-reasoning{font:14px/1.5 var(--reply)}
+.open-delta-reasoning-text{padding-top:6px}
+.open-model-incomplete{margin:4px 0 10px;font-size:12px}
 .open-reasoning{margin:0 0 12px;padding:8px 10px;border-left:2px solid var(--sel);border-radius:0 9px 9px 0;background:color-mix(in srgb,var(--sel) 6%,var(--paper));color:var(--muted);font:14px/1.5 var(--reply)}
 .open-reasoning summary{cursor:pointer;color:var(--sel);font:500 10px/1.4 var(--mono);letter-spacing:.07em;text-transform:uppercase}
 .open-reasoning .prose{margin-top:6px;font:inherit;color:inherit}
@@ -1560,10 +1564,12 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
     };
     window.__adarshDictation = {
       onPartial: (f) => on('partial', f), onFinal: (f) => on('final', f), onState: (f) => on('state', f),
-      start: () => new Promise((res, rej) => {
+      start: (options = {}) => new Promise((res, rej) => {
         startWait = { res, rej };
         setTimeout(() => { if (startWait) { startWait.rej({ code: 'timeout' }); startWait = null; } }, 15000);  // permission dialog counts
-        try { N.speechStart((typeof S !== 'undefined' && S.settings && S.settings.lang) || 'en-IN', !!(typeof S !== 'undefined' && S.settings && S.settings.bnr), (typeof S !== 'undefined' && S.settings && S.settings.bnrFunctionId) || ''); } catch (e) { startWait = null; rej({ code: 'unavailable' }); }
+        const offlineOnly = options && options.offlineOnly === true;
+        const useBnr = !offlineOnly && !!(typeof S !== 'undefined' && S.settings && S.settings.bnr);
+        try { N.speechStart((typeof S !== 'undefined' && S.settings && S.settings.lang) || 'en-IN', useBnr, (typeof S !== 'undefined' && S.settings && S.settings.bnrFunctionId) || '', offlineOnly); } catch (e) { startWait = null; rej({ code: 'unavailable' }); }
       }),
       stop: () => { try { N.speechStop(); } catch (e) {} return Promise.resolve(); }
     };
@@ -1595,7 +1601,7 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
   const openModelsJob = (value) => new Promise((res, rej) => {
     const id = 'm' + (++seq) + '_' + Date.now();
     const op = value && value.op;
-    const timeout = ['import', 'download_qwen3_06b'].includes(op) ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
+    const timeout = op === 'import' ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
     const timeoutError = () => {
       if (!pending[id]) return;
       delete pending[id];
@@ -1652,6 +1658,11 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
         try { N.send(id, JSON.stringify(slim)); }
         catch (e) { delete pending[id]; cleanup(); rej(new Error('Could not reach the on-device engine.')); }
       });
+    },
+    offlineSearch(query, o) {
+      const q = String(query || '').trim();
+      if (q.length < 2 || q.length > 500) return Promise.reject(new Error('Offline search query must be 2..500 characters.'));
+      return quiet({ offline_search: { query: q } }, 30000, o && o.signal);
     },
     /* Website Builder: plan/generate/revise use the Website model route (progress + Stop); everything else is local file work */
     site(op, o) {
@@ -3389,6 +3400,17 @@ const OpenModels = (() => {
       temperature: Math.round(clamp(setting('openModelsTemperature', DEFAULT.temperature), 0, 2, DEFAULT.temperature) * 100) / 100
     };
   }
+  function offlineSnapshot() {
+    return { ...snapshot(), backend: 'offline', model: selected('offline') };
+  }
+  function voiceReady(snap = offlineSnapshot()) {
+    return !!(native() && snap.backend === 'offline' && snap.model && loaded === snap.model && !busy && !importing);
+  }
+  function webSearchEnabled() { return setting('openModelsWebSearch', false) === true; }
+  function setWebSearch(enabled) {
+    S.settings.openModelsWebSearch = enabled === true; save(); render();
+    Bus.emit('open-models:changed', snapshot());
+  }
   function setBackend(b) {
     const next = b === 'api' ? 'api' : 'offline';
     if (S.settings.openModelsBackend === next) return;
@@ -3415,6 +3437,7 @@ const OpenModels = (() => {
     else if (r.error) error = String(r.error).slice(0, 240);
     else error = '';
     listed = true; render();
+    Bus.emit('open-models:changed', snapshot());
     return r;
   }
   async function refresh() {
@@ -3432,13 +3455,12 @@ const OpenModels = (() => {
   }
   async function manage(op) {
     const b = backend(); error = '';
-    if (b === 'offline') { busy = true; importing = op.op === 'import' || op.op === 'download_qwen3_06b'; }
+    if (b === 'offline') { busy = true; importing = op.op === 'import'; }
     render();
     try {
       const r = await Backend.openModels({ ...op, backend: b });
       if (b !== backend()) return r;
       normalize(r, b);
-      if (op.op === 'download_qwen3_06b' && r.ok && typeof r.downloaded_model === 'string' && models.some(m => m.id === r.downloaded_model)) setModel(r.downloaded_model);
       return r;
     } catch (e) {
       const message = e && e.message ? e.message : 'Open Models operation failed.';
@@ -3457,10 +3479,6 @@ const OpenModels = (() => {
       } catch (reconcileError) { /* retain the original bounded operation error */ }
       return { ok: false, error };
     }
-  }
-  function downloadQwen() {
-    if (backend() !== 'offline' || !native() || busy || importing) return;
-    confirmSheet({ title: 'Download Qwen3 0.6B?', text: 'Official Qwen Q8_0 weights: 639 MB. Downloads once from Hugging Face into this phone. SHA-256 verified; chat then runs offline. Keep the app open during download.', label: 'Download', onYes: () => manage({ op: 'download_qwen3_06b' }) });
   }
   function importModel() { if (backend() !== 'offline') return; manage({ op: 'import' }); }
   function loadModel(id) { if (backend() === 'offline') manage({ op: 'load', model: String(id || ''), context: snapshot().context }); }
@@ -3509,7 +3527,7 @@ const OpenModels = (() => {
       : (chosen ? (chosen.name || chosen.model || chosen.id) : 'Choose a Controller model');
     host.classList.toggle('collapsed', !expanded);
     host.replaceChildren(h('div', { class: 'open-model-head' },
-      h('div', {}, h('b', {}, 'Open Models'), h('small', {}, expanded ? 'Explicit model selection · no automatic downloads' : summary)),
+      h('div', {}, h('b', {}, 'Open Models'), h('small', {}, expanded ? 'Explicit model selection · no downloads' : summary)),
       h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API'),
       h('button', { class: 'btn ghost open-model-toggle', type: 'button', 'aria-expanded': String(expanded), 'aria-label': expanded ? 'Hide Open Models controls' : 'Manage Open Models', on: { click: () => { expanded = !expanded; render(); } } }, expanded ? 'Hide' : 'Manage')));
     if (!expanded) return;
@@ -3520,9 +3538,12 @@ const OpenModels = (() => {
   }
   function offlineView(snap) {
     const deviceText = device.total_ram || device.free_storage ? 'RAM ' + (device.available_ram ? fmtBytes(device.available_ram) + ' free' : fmtBytes(device.total_ram || 0)) + ' · storage ' + fmtBytes(device.free_storage || 0) + ' free' : 'Device capacity appears after Refresh.';
+    const searchOn = webSearchEnabled();
     return h('div', { class: 'open-model-body' },
-      h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn pri', type: 'button', disabled: !native() || busy || importing, on: { click: downloadQwen } }, 'Get Qwen3 0.6B'), h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: importModel } }, 'Import GGUF'), h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: refresh } }, 'Refresh')),
-      note(busy || importing ? 'Model operation in progress. Keep the app open.' : 'Qwen3 0.6B: download once, then Load. Other compatible single-file GGUFs can be imported. RAM limits apply; no cloud fallback.'),
+      h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: importModel } }, 'Import GGUF'), h('button', { class: 'btn ghost', type: 'button', disabled: busy || importing, on: { click: refresh } }, 'Refresh')),
+      note(busy || importing ? 'Model operation in progress. Keep the app open.' : 'Choose a compatible single-file GGUF already on this phone. Offline mode never downloads weights or falls back to cloud.'),
+      h('button', { class: 'btn ghost open-model-search', type: 'button', 'aria-pressed': String(searchOn), on: { click: () => setWebSearch(!webSearchEnabled()) } }, searchOn ? 'Web search · On' : 'Web search · Off'),
+      note(searchOn ? 'Search sends only this question to Tavily/Wikipedia. The selected phone model still writes and checks the answer.' : 'Turn on Web search to give the phone model raw web evidence. Search queries leave this phone; model answers stay local.'),
       h('p', { class: 'open-model-device' }, deviceText),
       error ? h('p', { class: 'open-model-error', role: 'alert' }, error) : null,
       !listed ? note('Refresh to inspect imported models.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'offline'))) : note('No imported GGUF models yet.')
@@ -3537,7 +3558,7 @@ const OpenModels = (() => {
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, valid, setBackend, setModel, downloadQwen, importModel, loadModel, unloadModel, deleteModel,
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
     isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
 })();
 
@@ -3547,7 +3568,7 @@ const OpenModels = (() => {
 const Chat = (() => {
   let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
-  let busy = false, ctl = null, pending = [], thinkEl = null;
+  let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
   const thumbs = new Map(); // attachment id -> object URL (session only)
   const typedReplies = new WeakMap(); // transient UI state only; the complete answer remains in S.chats
@@ -3645,6 +3666,11 @@ const Chat = (() => {
     if (model) out.openModel = model;
     if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
     if (typeof reply.incomplete === 'boolean') out.incomplete = reply.incomplete;
+    if (Array.isArray(reply.sources)) out.sources = reply.sources.slice(0, 8).map(s => {
+      if (!s || typeof s !== 'object') return null;
+      const url = safeSourceUrl(String(s.url || '').slice(0, 1000));
+      return url ? { url, title: String(s.title || url).slice(0, 160) } : null;
+    }).filter(Boolean);
     const calls = safeOpenCalls(reply.calls); if (calls) out.calls = calls;
     return out;
   }
@@ -3702,6 +3728,7 @@ const Chat = (() => {
     Bus.on('task:undo', ({ msg }) => { const r = msg.reply; S.tasks = S.tasks.filter(t => t.id !== r.taskId); r.gone = true; save(); });
     Bus.on('mission:action', onMission);
     Bus.on('backend:status', setStatus);
+    Bus.on('open-models:changed', drawMode);
     Bus.on('calls:changed', () => { drawCalls(); renderThread(); });
     Bus.on('mode:changed', onMode);
     Bus.on('std:changed', drawMode);
@@ -3713,7 +3740,12 @@ const Chat = (() => {
     modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
     modeBtn.classList.toggle('on', m.id !== 'standard');
     if (typeof OpenModels !== 'undefined') OpenModels.render();
-    if (voiceBtn) { voiceBtn.disabled = m.id === 'open_models'; voiceBtn.hidden = m.id === 'open_models'; }
+    if (voiceBtn) {
+      const localVoice = m.id === 'open_models' && OpenModels.snapshot().backend === 'offline';
+      voiceBtn.hidden = m.id === 'open_models' && !localVoice;
+      voiceBtn.disabled = m.id === 'open_models' && !OpenModels.voiceReady();
+      voiceBtn.title = m.id === 'open_models' ? (OpenModels.voiceReady() ? 'Talk to the loaded Offline model' : 'Load the selected Offline model first') : 'Voice mode';
+    }
     if (ta) ta.placeholder = m.placeholder;
   }
   function onMode() { drawMode(); const c = cur(); if (!c || !c.msgs.length) renderThread(); }
@@ -3725,6 +3757,7 @@ const Chat = (() => {
   function stopFollowing() {
     if (!thread) return;
     Motion.release(thread);
+    openDeltaFollow = false;
     const c = cur(), last = c && c.msgs[c.msgs.length - 1];
     const state = last && typedReplies.get(last);
     if (state) state.follow = false;
@@ -3839,6 +3872,7 @@ const Chat = (() => {
     const last = c && c.msgs[c.msgs.length - 1], typing = last && typedReplies.get(last);
     const near = switching || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 260 ||
       !!(typing && typing.follow && answerDestination() - priorTop < 260);
+    lastRenderNear = near;
     const has = !!(c && c.msgs.length);
     /* Reused message nodes stay attached: detaching and re-adding a node restarts its CSS animations (a visible blink). */
     if (!has || col.classList.contains('empty')) col.textContent = '';
@@ -3941,6 +3975,7 @@ const Chat = (() => {
     const thought = Council.done(r);
     const openMeta = r.uiMode === 'open_models' && r.openModel;
     if (r.uiMode === 'open_models' && typeof r.reasoning === 'string' && r.reasoning.trim()) wrap.append(openReasoningEl(r.reasoning));
+    if (r.uiMode === 'open_models' && r.incomplete) wrap.append(h('p', { class: 'muted open-model-incomplete', role: 'status' }, 'Incomplete · output token limit reached.'));
     if (openMeta) {
       const route = openMeta.backend === 'offline' ? 'Offline' : openMeta.backend === 'api' ? 'API / server' : '';
       const model = [openMeta.model, openMeta.remote_model && openMeta.remote_model !== openMeta.model ? '(' + openMeta.remote_model + ')' : ''].filter(Boolean).join(' ');
@@ -4151,7 +4186,9 @@ const Chat = (() => {
 
   /* ---------- composer ---------- */
   function onInput() {
-    ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px';
+    const cssCap = parseFloat(window.getComputedStyle(ta).maxHeight);
+    const cap = Number.isFinite(cssCap) ? Math.max(28, Math.min(180, cssCap)) : 180;
+    ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, cap) + 'px';
     const has = ta.value.trim() || pending.length;
     sendBtn.hidden = !(has || busy); voiceBtn.hidden = !!(has || busy); micBtn.hidden = !!(has && !busy);
   }
@@ -4292,13 +4329,15 @@ const Chat = (() => {
     if (!meta && App.view !== 'chat') App.show('chat');
     const night = !!(meta && meta.briefing), open0 = cur();
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
-    const source = night ? 'auto' : srcMode(), modeId = (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
-    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null;
+    const localVoice = !!(meta && meta.localVoice === true);
+    const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
       if (source !== 'auto' || validAnswers().length) { toast('Open Models cannot mix manual or pasted answer sources; choose Auto.'); return; }
       const check = OpenModels.valid(openSnapshot);
       if (!check.ok) { toast(check.error); return; }
+      if (localVoice && !OpenModels.voiceReady(openSnapshot)) { toast('Loaded Offline model ready nahi hai. Open Models mein model load karke dobara baat karein.'); return; }
     }
     const answers = source !== 'auto' ? validAnswers() : [];
     if (source !== 'auto' && !answers.length) { toast('Manual/Hybrid source selected hai. Answer paste karo; source Auto nahi kiya.'); sourceSheet(); return; }
@@ -4306,7 +4345,7 @@ const Chat = (() => {
     const um = { id: uid('m'), role: 'user', text, ts: Date.now(), requestSource: source, atts: files.map(a => ({ id: a.id, name: a.name, kind: a.kind })) };
     if (night) um.briefing = true;
     if (openSnapshot && openSnapshot.backend === 'offline') um.localOnly = true;
-    requestMeta.set(um, { source, answers, openModels: openSnapshot });
+    requestMeta.set(um, { source, answers, openModels: openSnapshot, localVoice });
     busy = true; // a second submission cannot race asynchronous FileReader work
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
@@ -4328,10 +4367,35 @@ const Chat = (() => {
     busy = true; ctl = new AbortController(); const jobCtl = ctl, signal = ctl.signal, requestId = ++requestSeq, t0 = Date.now();
     const localOpen = modeId === 'open_models' && openModels && openModels.backend === 'offline';
     const lv = Council.live(); const steps = lv.steps; thinkEl = lv.el;
-    let openDeltaText = '', openDeltaEl = null;
+    let openDeltaText = '', openDeltaEl = null, openDeltaDetails = null, openDeltaReasoning = null, openDeltaAnswer = null, openDeltaFrame = 0;
+    const scheduleOpenDeltaPaint = () => {
+      if (openDeltaFrame) return;
+      let synchronous = true;
+      const paint = () => {
+        openDeltaFrame = 0;
+        if (!openDeltaEl || !openDeltaEl.isConnected) return;
+        const parsed = splitOpenReasoning(openDeltaText);
+        openDeltaDetails.hidden = !parsed.reasoning;
+        openDeltaReasoning.textContent = parsed.reasoning;
+        openDeltaAnswer.textContent = parsed.answer;
+        if (openDeltaFollow && App.view === 'chat') scroll();
+      };
+      const frame = requestAnimationFrame(() => {
+        /* Keep deterministic synchronous animation-frame shims from re-entering the render path. */
+        if (synchronous) setTimeout(paint, 16); else paint();
+      });
+      synchronous = false;
+      openDeltaFrame = frame;
+    };
     if (localOpen) {
-      openDeltaEl = h('div', { class: 'open-delta', 'aria-live': 'polite' }, h('span', { class: 'open-delta-label' }, 'Local response'));
+      openDeltaDetails = h('details', { class: 'open-reasoning open-delta-reasoning', open: true, hidden: true },
+        h('summary', {}, 'Thinking'), openDeltaReasoning = h('div', { class: 'open-delta-reasoning-text' }));
+      openDeltaAnswer = h('div', { class: 'open-delta-answer' });
+      openDeltaEl = h('div', { class: 'open-delta', 'aria-live': 'polite' }, h('span', { class: 'open-delta-label' }, 'Local response'), openDeltaDetails, openDeltaAnswer);
       thinkEl = openDeltaEl;
+      openDeltaFollow = lastRenderNear;
+    } else {
+      openDeltaFollow = false;
     }
     callRows = []; drawCalls();
     const liveParts = [];  // Part k/N messages shown while the council still writes the next part
@@ -4340,8 +4404,18 @@ const Chat = (() => {
     try {
       const perms = Productivity.access();
       const personal = localOpen ? null : Productivity.modelContext(text, c.id);
+      let toolEvidence = null, toolStatus = 'not_requested';
+      const verifyRequest = /\b(verify|verification|fact[\s-]?check|check (?:this|whether|if)|is this true|sahi hai|sahi h(?:ai)? kya|sach hai|galat hai|check kar|verify kar|check kro|verify kro|fact.*(?:sahi|true|galat))\b/i.test(text);
+      if (localOpen && OpenModels.webSearchEnabled()) {
+        try {
+          if (thinkEl) thinkEl.querySelector('.open-delta-label').textContent = 'Searching for source evidence';
+          const found = await Backend.offlineSearch(text, { signal });
+          toolEvidence = Array.isArray(found && found.sources) ? found.sources : [];
+          toolStatus = toolEvidence.length ? 'found' : (found && found.status === 'unavailable' ? 'unavailable' : 'no_results');
+        } catch (e) { toolStatus = signal.aborted ? 'cancelled' : 'unavailable'; }
+      }
       const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
-        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: openModels, meta: null, source: 'auto', answers: [] }
+        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: openModels, meta: { voice: !!(meta && meta.voice) }, source: 'auto', answers: [], ...(localOpen && OpenModels.webSearchEnabled() ? { offline_search_status: toolStatus, offline_tool_mode: verifyRequest ? 'verify' : 'search', offline_evidence: toolEvidence || [] } : {}) }
         : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
       const res = await Backend.send(request,
         { signal, onProgress: (s) => {
@@ -4352,10 +4426,7 @@ const Chat = (() => {
               const ev = JSON.parse(s.slice('\u0001open_delta '.length));
               if (typeof ev.text === 'string') {
                 openDeltaText = ev.text;
-                if (openDeltaEl && openDeltaEl.isConnected) {
-                  const parsed = splitOpenReasoning(openDeltaText);
-                  openDeltaEl.replaceChildren(h('span', { class: 'open-delta-label' }, 'Local response'), parsed.reasoning ? openReasoningEl(parsed.reasoning) : null, parsed.answer ? md(parsed.answer) : null);
-                }
+                scheduleOpenDeltaPaint();
               }
             } catch (e) { /* ignore malformed progress */ }
             return;
@@ -4408,7 +4479,7 @@ const Chat = (() => {
       else { console.error(e); deliver(c, { type: 'text', text: '⚠️ ' + (e && e.message ? e.message : 'Backend se baat nahi ho payi.') }); }
     } finally {
       settleCalls(!!signal.aborted);
-      busy = false; ctl = null; thinkEl = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
+      busy = false; ctl = null; thinkEl = null; openDeltaFollow = false; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
       Bus.emit('busy', false);
     }
   }
@@ -4436,7 +4507,9 @@ const Chat = (() => {
     if (r.quota) Usage.absorb(c, r);   // Groq quota running low: one toast a day
     const m = { id: uid('m'), role: 'ai', ts: Date.now(), reply: r, personalContext: !!r.personalContext, localOnly: !!r.localOnly, openModelsBackend: r.openModelsBackend || '' };
     if (typeof App !== 'undefined' && App.view === 'chat' && S.cur === c.id && r.type === 'text' && typeof r.text === 'string' && r.text) {
-      typedReplies.set(m, { full: r.text, visible: '', rev: null, follow: false });
+      /* Offline Open Models has already streamed this answer; don't blank it and type it a second time. */
+      const streamedLocal = r.localOnly && r.openModelsBackend === 'offline';
+      typedReplies.set(m, { full: r.text, visible: streamedLocal ? r.text : '', rev: null, follow: false });
     }
     c.msgs.push(m); c.ts = Date.now();
     Bus.emit('reply', { chat: c, msg: m });
@@ -5970,7 +6043,7 @@ const News = (() => {
   const REGN = { IN: 'INDIA', CN: 'CHINA', US: 'USA', RU: 'RUSSIA', EU: 'EUROPE', WORLD: '' };
   const VER = { confirmed: ['good', 'PAKKA'], partly: ['warn', 'KUCH PAKKA'], single: ['warn', 'EK SOURCE'], 'state-only': ['bad', 'SIRF SARKARI'], unconfirmed: ['bad', 'UNCONFIRMED'] };
   const ACTN = { launch: 'launch', model: 'model', datacentre: 'data centre', funding: 'funding', acquisition: 'acquisition', partnership: 'partnership', ipo: 'IPO', layoffs: 'layoffs', policy: 'policy', research: 'research', incident: 'incident' };
-  const ACTIONS = ['list', 'get', 'top', 'patterns', 'mark', 'telegram_copy'];
+  const ACTIONS = ['list', 'get', 'top', 'patterns', 'mark', 'telegram_copy', 'ping'];
   const V = { filter: 'all', mode: 'feed', items: [], patterns: null, more: false, busy: false, patternBusy: false, patternRepoll: 0, patternPollCount: 0, offline: false };
   let topCache = null, pendSeq = 0;
   const pending = {};
@@ -6001,6 +6074,7 @@ const News = (() => {
     if (t.includes('failed to fetch') || t.includes('network') || t.includes('unable to resolve') || t.includes('offline')) return 'Internet nahi mil raha.';
     if (t.includes('401') || t.includes('403') || t.includes('unauthor') || t.includes('forbidden') || t.includes('secret')) return 'News authorization fail hua. ADARSH Controller mein News setup check karein.';
     if (t.includes('404')) return 'News service nahi mili. ADARSH Controller mein News setup check karein.';
+    if (t.includes('server not configured')) return 'News server setup adhura hai. ADARSH Controller mein News endpoint check karein.';
     if (t.includes('not configured') || t.includes('setup')) return 'News ko ADARSH Controller se configure karein.';
     return str(String(e), 160);
   }
@@ -6056,8 +6130,9 @@ const News = (() => {
     const m = Math.max(0, Math.round((Date.now() - t) / 60e3));
     return m < 1 ? 'abhi' : m < 60 ? m + ' min pehle' : m < 1440 ? Math.round(m / 60) + ' ghante pehle' : Math.round(m / 1440) + ' din pehle';
   }
-  const saveCache = (items) => { try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: items.slice(0, 30) })); } catch (e) {} };
-  const loadCache = () => { try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return c && Array.isArray(c.items) ? normList(c.items) : []; } catch (e) { return []; } };
+  const saveCache = (items) => { if (!items.length) return; try { localStorage.setItem(CACHE_KEY, JSON.stringify({ ts: Date.now(), items: items.slice(0, 30) })); } catch (e) {} };
+  const loadCacheEntry = () => { try { const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return c && Array.isArray(c.items) ? { ts: num(c.ts), items: normList(c.items) } : { ts: 0, items: [] }; } catch (e) { return { ts: 0, items: [] }; } };
+  const loadCache = () => loadCacheEntry().items;
   /* ---------- chat / debate with AI ---------- */
   function chatPrompt(it) {
     const lines = ['Title: ' + it.title, ...it.points.map(p => '- ' + p),
@@ -6261,9 +6336,29 @@ const News = (() => {
       const r = await call('list', { filter: V.filter, limit: 20, before });
       V.busy = false;
       if (r && r.ok !== false && Array.isArray(r.items)) {
-        const got = normList(r.items); V.offline = false; V.more = !!r.more && got.length > 0;
-        V.items = append ? V.items.concat(got) : got;
-        if (V.filter === 'all' && !append) saveCache(V.items);
+        const got = normList(r.items); V.more = !!r.more && got.length > 0;
+        if (append || got.length) {
+          V.items = append ? V.items.concat(got) : got; V.offline = false;
+          if (V.filter === 'all' && !append) saveCache(V.items);
+        } else if (!append && V.filter === 'all' && V.items.length) {
+          V.offline = true;
+          const cachedAt = loadCacheEntry().ts;
+          note.hidden = false;
+          note.textContent = 'News server ne khaali list di; pichhli saved khabrein dikha raha hoon.' + (cachedAt ? ' Saved ' + ago(new Date(cachedAt).toISOString()) + '.' : '');
+          const health = await call('ping');
+          if (health && health.ok !== false && health.telegram && health.telegram.linked === false) {
+            note.textContent = 'News server reachable hai, lekin is endpoint par Telegram linked nahi hai. Controller ka News URL/project check karein; pichhli saved khabrein dikh rahi hain.';
+          }
+        } else {
+          V.items = []; V.offline = false;
+          const health = V.filter === 'all' && !append ? await call('ping') : null;
+          note.hidden = false;
+          if (health && health.ok !== false) {
+            note.textContent = health.telegram && health.telegram.linked === false
+              ? 'News server reachable hai, lekin is endpoint par Telegram linked nahi. Controller ka News URL/project check karein.'
+              : 'News server reachable hai, par is waqt score limit ke upar koi story nahi mili.';
+          } else note.textContent = 'News list khaali hai aur server check nahi ho saka. Controller mein News endpoint/project verify karein.';
+        }
       } else {
         V.more = false;
         if (!append && V.filter === 'all') { V.items = loadCache(); V.offline = V.items.length > 0; }
@@ -6278,6 +6373,12 @@ const News = (() => {
     if (!configured()) {
       st.append(h('div', { class: 'card nw-setup' }, h('div', { class: 'k' }, 'NEWS'),
         h('p', {}, 'Controller se pair karein.')));
+      const cached = V.filter === 'all' ? loadCache() : [];
+      if (cached.length) {
+        V.items = cached; V.mode = 'feed'; V.offline = true;
+        note.hidden = false; note.textContent = 'Pairing setup unavailable · last saved feed only.';
+        st.append(note, list); paint();
+      }
       return;
     }
     paintModes();
@@ -7843,6 +7944,25 @@ const TTS = (() => {
     info.last = 'device';
     return device(job, text, onStart);
   }
+  const offlineOk = () => neuralOk() || !!(N && N.ttsOfflineAvailable && N.ttsOfflineAvailable());
+  function deviceOffline(job, text, onStart) {
+    if (!N || !N.ttsSpeakOffline || !N.ttsOfflineAvailable || !N.ttsOfflineAvailable()) return Promise.resolve(false);
+    return new Promise((done) => {
+      const id = 'tts' + (++seq);
+      job.waiting = { id, done, start: onStart, started: false };
+      try { N.ttsSpeakOffline(id, text, S.settings.lang || 'en-IN', rate()); }
+      catch (e) { job.waiting = null; done(false); }
+    });
+  }
+  async function runOffline(job, text, onStart) {
+    if (neuralOk()) {
+      info.last = 'offline-neural';
+      const ok = await neural(job, text, onStart);
+      if (job !== cur || ok) return ok;
+    }
+    info.last = 'offline-device';
+    return deviceOffline(job, text, onStart);
+  }
   /* play one piece on the device voice; resolves true when it finished speaking */
   function device(job, text, onStart) {
     return new Promise((done) => {
@@ -7919,7 +8039,7 @@ const TTS = (() => {
     await fallback(job, text, onStart);
   }
   return {
-    VOICES, info, neuralOk,
+    VOICES, info, neuralOk, offlineOk,
     ok: () => natural() || nativeDev() || webDev(),
     /* speak(text, onEnd, onStart): callbacks bracket audible playback, never after stop() */
     speak(text, onEnd, onStart) {
@@ -7931,6 +8051,18 @@ const TTS = (() => {
       let started = false;
       const startedOnce = () => { if (started) return; started = true; if (onStart) { try { onStart(); } catch (e) {} } };
       run(job, t, startedOnce).catch(() => {}).finally(() => {
+        if (cur === job) { cur = null; WakeWord.resume('tts'); if (onEnd) onEnd(); }
+      });
+    },
+    speakOffline(text, onEnd, onStart) {
+      this.stop();
+      const t = speakable(text);
+      if (!t) { if (onEnd) onEnd(); return; }
+      WakeWord.pause('tts');
+      const job = { waiting: null, abort: new AbortController() }; cur = job;
+      let started = false;
+      const startedOnce = () => { if (started) return; started = true; if (onStart) { try { onStart(); } catch (e) {} } };
+      runOffline(job, t, startedOnce).catch(() => {}).finally(() => {
         if (cur === job) { cur = null; WakeWord.resume('tts'); if (onEnd) onEnd(); }
       });
     },
@@ -7960,7 +8092,8 @@ const STT = {
         bnr_unsupported: 'NVIDIA BNR voice typing ko Android 13 ya uske baad ka version chahiye.',
         bnr_empty: 'Speech nahi mili. Dobara bolo ya BNR switch OFF karke normal dictation use karo.',
         bnr_failed: 'NVIDIA BNR fail hua. Internet, API key aur Function ID check karo; normal dictation available hai.',
-        recognition_error: 'Phone ka recognition provider cleaned audio accept nahi kar saka. BNR-supported recognizer use karo ya setting OFF karo.',
+        recognition_error: 'Phone ka recognition provider cleaned audio accept nahi saka. BNR-supported recognizer use karo ya setting OFF karo.',
+        on_device_unavailable: 'On-device speech recognition is not available. Type your message or install an offline speech language pack.',
         not_granted: 'Microphone permission nahi mili.',
         unavailable: 'Speech recognition is device par available nahi hai.'
       })[code] || 'Voice typing failed. Please type instead.';
@@ -7975,7 +8108,7 @@ const STT = {
         }
       }));
       this._stop = () => d.stop().catch(() => {});
-      d.start({}).catch(err => {
+      d.start({ offlineOnly: o.offlineOnly === true }).catch(err => {
         if (err && err.code === 'stopped') return;
         offs.forEach(f => f()); this._stop = null;
         if (o.onError) o.onError(err && err.code === 'not_granted' ? 'Microphone permission was declined.' : errorText(err && err.code));
@@ -7983,6 +8116,7 @@ const STT = {
       });
       return true;
     }
+    if (o.offlineOnly) return false;  // Web Speech may route audio to a platform/cloud service.
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition; if (!SR) return false;
     const r = new SR(); r.lang = S.settings.lang; r.interimResults = true; r.continuous = false; let got = false;
     r.onresult = (e) => {
@@ -8164,7 +8298,7 @@ const Voice = (() => {
   let sourceBox = null, sourceBtn = null, sourceList = null, sourceOpen = false;
   const active = token => openFlag && token === session;
   const LABEL = { idle: 'Tap to talk', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', connecting: 'Connecting…', live: 'Live · just speak' };
-  let liveOn = false, wakeLive = false, liveUser = '', liveModel = '';
+  let liveOn = false, wakeLive = false, liveUser = '', liveModel = '', offlineVoice = false;
   let liveConnected = false, liveRole = 'main', cameraState = 'off', cameraMessage = '', cameraRequested = false;
   const setState = (s) => { el.dataset.state = s; stateEl.textContent = LABEL[s] || s; if (micBtn) { const lbl = liveOn ? (s === 'speaking' ? 'Interrupt' : 'Live · bolo') : s === 'listening' ? 'Stop' : s === 'speaking' ? 'Interrupt' : s === 'thinking' ? 'Thinking' : 'Talk'; micLbl.textContent = lbl; micBtn.setAttribute('aria-label', lbl); micBtn.setAttribute('aria-disabled', String(liveOn && s !== 'speaking')); } };
   const cameraNative = () => { const n = window.AdarshNative; return !!(Live.native() && n && typeof n.liveCameraStart === 'function' && typeof n.liveCameraStop === 'function'); };
@@ -8304,13 +8438,16 @@ const Voice = (() => {
         setGoogleLive(S.settings.adarshLive !== true);
       } }
     }, icon('sparkle', 's'), 'Google Live');
+    if (offlineVoice) glBtn.hidden = true;
     cameraBtn = h('button', {
       class: 'chipbtn camera-toggle', type: 'button', 'aria-pressed': 'false', 'aria-disabled': 'true',
       'aria-label': 'Turn camera on', disabled: true, title: 'Start Gemini Live to use the camera',
       on: { click: toggleCamera }
     }, 'Camera');
+    if (offlineVoice) cameraBtn.hidden = true;
     flipBtn = h('button', { class: 'chipbtn camera-flip', type: 'button', 'aria-label': 'Switch front/back camera', title: 'Front / back camera', hidden: true, on: { click: flipCamera } }, icon('refresh', 's'), 'Flip');
     cameraStatus = h('p', { class: 'camera-status', 'aria-live': 'polite' }, '');
+    if (offlineVoice) cameraStatus.hidden = true;
     sourceOpen = false;
     sourceBtn = h('button', { class: 'chipbtn live-source-toggle', 'aria-expanded': 'false', 'aria-controls': 'live-source-list', on: { click: () => {
       sourceOpen = !sourceOpen; sourceList.hidden = !sourceOpen; sourceBtn.setAttribute('aria-expanded', String(sourceOpen));
@@ -8328,10 +8465,11 @@ const Voice = (() => {
         h('div', { class: 'v-dock' }, micBtn, glBtn)));
     refreshCameraControls();
   }
-  const tagText = () => ((S.settings.adarshLive || wakeLive) && Live.native() ? 'ADARSH LIVE' : 'VOICE') + ' · ' + S.settings.lang + (TTS.ok() ? '' : ' · no speech output');
+  const tagText = () => offlineVoice ? ('OPEN MODELS · OFFLINE' + (TTS.offlineOk() ? '' : ' · text only')) : ((S.settings.adarshLive || wakeLive) && Live.native() ? 'ADARSH LIVE' : 'VOICE') + ' · ' + S.settings.lang + (TTS.ok() ? '' : ' · no speech output');
   /* Flip between Google Live and the normal listen -> answer -> speak loop without closing the screen.
      Whatever the old mode was doing (listening, speaking, a live socket) stops first. */
   function setGoogleLive(v) {
+    if (offlineVoice) return;
     wakeLive = false;
     S.settings.adarshLive = v === true; save();
     stopCamera(); liveConnected = false; liveRole = 'main';
@@ -8354,26 +8492,30 @@ const Voice = (() => {
   }
   /* opts.listen: coming back from the background session, so start listening right away */
   function open(opts = {}) {
-    if (BackgroundVoice.active()) return BackgroundVoice.open();
-    if (openFlag) return; wakeLive = opts.wakeWord === true; liveConnected = false; liveRole = 'main'; cameraState = 'off'; cameraMessage = ''; cameraRequested = false; WakeWord.pause('voice'); session++; openFlag = true; if (opts.listen && STT.supported()) handsfree = true; build(); el.classList.toggle('wake-mini', opts.wakeWord === true); el.hidden = false; setState('idle');
-    caption('', STT.supported() ? (opts.listen ? 'Wapas app mein. Bolo, main sun raha hoon.' : 'Tap the orb and speak. Hindi, English or Hinglish.') : 'Speech input isn’t available in this browser. Type below, replies can still be spoken.');
+    const offlineMode = typeof Modes !== 'undefined' && Modes.current().id === 'open_models';
+    if (offlineMode && !OpenModels.voiceReady(OpenModels.offlineSnapshot())) { toast('Pehle Open Models mein Offline model select aur load karein.'); return; }
+    if (offlineMode && BackgroundVoice.active()) BackgroundVoice.stop('Offline Open Models voice selected.');
+    else if (BackgroundVoice.active()) return BackgroundVoice.open();
+    if (openFlag) return; offlineVoice = offlineMode; wakeLive = !offlineVoice && opts.wakeWord === true; liveConnected = false; liveRole = 'main'; cameraState = 'off'; cameraMessage = ''; cameraRequested = false; WakeWord.pause('voice'); session++; openFlag = true; if (opts.listen && STT.supported()) handsfree = true; build(); el.classList.toggle('wake-mini', opts.wakeWord === true); el.hidden = false; setState('idle');
+    caption('', offlineVoice ? (opts.listen ? 'Local model ready. Bolo, main sun raha hoon.' : 'Local voice ready. Tap and speak, or type below.') : STT.supported() ? (opts.listen ? 'Wapas app mein. Bolo, main sun raha hoon.' : 'Tap the orb and speak. Hindi, English or Hinglish.') : 'Speech input isn’t available in this browser. Type below, replies can still be spoken.');
     document.addEventListener('keydown', onEsc);
-    BackgroundVoice.arm();
+    if (!offlineVoice) BackgroundVoice.arm();
     if (opts.wakeWord === true) {
       /* Hey Adarsh: Google Live first; if Live cannot start, the normal listen -> answer -> speak loop answers. */
-      if (Live.native() && startLive()) return;
+      if (!offlineVoice && Live.native() && startLive()) return;
       wakeLive = false;
       if (tagEl) tagEl.textContent = tagText();
       if (STT.supported()) { caption('', 'Haan Sir, bolo — main sun raha hoon.'); listen(); }
       else toast('Voice input is phone par available nahi; type karke poochho');
       return;
     }
-    if (S.settings.adarshLive && Live.native()) { if (startLive()) return; }   // the saved Live switch retains its normal fallback
+    if (!offlineVoice && S.settings.adarshLive && Live.native()) { if (startLive()) return; }   // only the separate Google Live mode can open its cloud socket
     if (opts.listen && STT.supported()) listen();
   }
   /* One Live session per screen: audio is only captured while this screen is visible. Any failure returns false so
      the caller can use the proven listen -> answer -> speak loop instead. */
   function startLive() {
+    if (offlineVoice) return false;
     const token = session;
     const holdOnLiveFailure = wakeLive;
     liveUser = ''; liveModel = ''; liveConnected = false; liveRole = 'main'; refreshCameraControls();
@@ -8449,10 +8591,10 @@ const Voice = (() => {
   /* opts.keepBackground: the phone already moved this conversation to the background session */
   function close(opts = {}) {
     if (!openFlag) return; openFlag = false; session++;
-    if (!opts.keepBackground) BackgroundVoice.disarm();
+    if (!offlineVoice && !opts.keepBackground) BackgroundVoice.disarm();
     if (releaseAsk) releaseAsk(''); if (releasePrompt) releasePrompt();
-    stopCamera(); liveConnected = false; liveRole = 'main'; liveOn = false; wakeLive = false; if (capRev) capRev.stop(); capRev = null; Live.stop(); el.classList.remove('wake-mini');
-    STT.stop(); TTS.stop(); el.hidden = true; document.removeEventListener('keydown', onEsc); WakeWord.resume('voice');
+    stopCamera(); liveConnected = false; liveRole = 'main'; liveOn = false; wakeLive = false; if (capRev) capRev.stop(); capRev = null; if (!offlineVoice) Live.stop(); el.classList.remove('wake-mini');
+    STT.stop(); TTS.stop(); el.hidden = true; document.removeEventListener('keydown', onEsc); WakeWord.resume('voice'); offlineVoice = false;
   }
   const onEsc = (e) => { if (e.key === 'Escape') close(); };
   function toggle() {
@@ -8468,7 +8610,7 @@ const Voice = (() => {
   }
   function listen() {
     let text = ''; const token = session;
-    const ok = STT.start({
+    const ok = STT.start({ offlineOnly: offlineVoice,
       onPartial: (t) => { if (active(token)) caption((text + ' ' + t).trim()); },
       onFinal: (t) => { if (active(token)) { text = (text + t).trim(); caption(text); } },
       onEnd: () => { if (!active(token)) return; if (text) say(text); else setState('idle'); },
@@ -8499,7 +8641,7 @@ const Voice = (() => {
       const fin = () => { if (done) return; done = true; clearTimeout(timer); releasePrompt = null; resolve(); };
       releasePrompt = fin;
       if (!active(token)) return fin();
-      TTS.speak(text, fin, () => { if (active(token)) { setState('speaking'); capPace(); } });
+      (offlineVoice ? TTS.speakOffline : TTS.speak).call(TTS, text, fin, () => { if (active(token)) { setState('speaking'); capPace(); } });
     });
   }
   function askOnce(ms, token) {
@@ -8508,7 +8650,7 @@ const Voice = (() => {
       let got = '', done = false, timer;
       const fin = (v) => { if (done) return; done = true; clearTimeout(timer); releaseAsk = null; try { STT.stop(); } catch (e) {} resolve(v); };
       releaseAsk = fin;
-      const ok = STT.start({
+      const ok = STT.start({ offlineOnly: offlineVoice,
         onPartial: (t) => { if (active(token)) caption(t); },
         onFinal: (t) => { if (active(token)) got = (got + ' ' + t).trim(); },
         onEnd: () => fin(got),
@@ -8525,8 +8667,9 @@ const Voice = (() => {
     const token = ++session, collected = [];
     setState('thinking'); caption(text);
     const un = Bus.on('reply', ({ msg }) => collected.push(msg.reply));
-    try { await Chat.submit(text, { voice: true }); } finally { un(); }   // voice: the engine answers short and speakable
-    if (openFlag) BackgroundVoice.arm();   // the background session must continue with this turn in its history
+    try { await Chat.submit(text, offlineVoice ? { voice: true, localVoice: true } : { voice: true }); } finally { un(); }   // localVoice pins every turn to the selected offline GGUF
+    if (offlineVoice) showLiveSources(collected.flatMap(r => Array.isArray(r && r.sources) ? r.sources : []));
+    if (openFlag && !offlineVoice) BackgroundVoice.arm();   // only Standard voice arms the API-backed background session
     if (!active(token)) return;
     if (!collected.length) { caption(text, 'Message send nahi hua. Chat mein source/connection check karo.'); setState('idle'); return; }
     const structured = collected.find(r => r.type === 'ask' || r.type === 'approve');
@@ -8535,9 +8678,9 @@ const Voice = (() => {
     if (risky.length) {   // "Sir, message bhejne se pehle confirm chahiye. Haan bolo to kar dunga."
       const a = risky[0];
       const q = 'Sir, ' + ((a.steps.find(s => s.risk !== 'safe') || {}).detail || 'ye kaam') + ' ke liye confirm chahiye. Haan bolo to kar dunga.';
-      if (speakOn && TTS.ok()) capHold();
+      if (speakOn && (offlineVoice ? TTS.offlineOk() : TTS.ok())) capHold();
       caption(text, q);
-      if (speakOn && TTS.ok()) { await prompt(q, token); capFlush(); }
+      if (speakOn && (offlineVoice ? TTS.offlineOk() : TTS.ok())) { await prompt(q, token); capFlush(); }
       if (!active(token)) return;
       const ans = (await askOnce(7000, token)).trim().replace(/[.!?।]+$/g, '').toLowerCase();
       if (!active(token)) return;
@@ -8550,21 +8693,25 @@ const Voice = (() => {
     }
     if (!active(token)) return;
     const spoken = collected.map(r => (r && r.type === 'text' ? voiceText(r.text) : speechOf(r))).filter(Boolean).join(' ');
-    const audible = !!(speakOn && spoken && TTS.ok());
+    const audible = !!(speakOn && spoken && (offlineVoice ? TTS.offlineOk() : TTS.ok()));
     if (audible) capHold();
     caption(text, spoken || 'Done.');
     if (structured) {
-      if (audible) TTS.speak(spoken, capFlush, () => { if (active(token)) { setState('speaking'); capPace(); } });
+      if (audible) (offlineVoice ? TTS.speakOffline : TTS.speak).call(TTS, spoken, capFlush, () => { if (active(token)) { setState('speaking'); capPace(); } });
       toast('Adarsh needs your answer in chat');
       setTimeout(() => { if (active(token)) close(); }, audible ? 1800 : 400); return;
     }
-    if (audible) { TTS.speak(spoken, () => { capFlush(); if (!active(token) || el.dataset.state !== 'speaking') return; setState('idle'); if (handsfree && STT.supported()) listen(); }, () => { if (active(token)) { setState('speaking'); capPace(); } }); }
+    if (audible) { (offlineVoice ? TTS.speakOffline : TTS.speak).call(TTS, spoken, () => { capFlush(); if (!active(token) || el.dataset.state !== 'speaking') return; setState('idle'); if (handsfree && STT.supported()) listen(); }, () => { if (active(token)) { setState('speaking'); capPace(); } }); }
     else { capFlush(); setState('idle'); if (handsfree && STT.supported() && !spoken) listen(); }
   }
   /* Settings > Speak replies: read every new chat answer aloud (voice mode speaks on its own) */
   Bus.on('reply', ({ msg }) => {
     if (openFlag || !S.settings.speak || document.hidden || !msg || !msg.reply) return;
     const r = msg.reply; const t = r.type === 'text' ? voiceText(r.text) : speechOf(r);
+    if (r.localOnly && r.openModelsBackend === 'offline') {
+      if (t && TTS.offlineOk()) setTimeout(() => TTS.speakOffline(t), 50);
+      return;
+    }
     if (t && TTS.ok()) setTimeout(() => TTS.speak(t), 50);
   });
   return { open, close, get isOpen() { return openFlag; } };
@@ -9119,6 +9266,14 @@ const Backend = (() => {
   return {
     isDemo: () => !custom() && !S.conn.url && !connUrl(),
     isNative: () => !!(custom() && custom().native),
+    offlineSearch(query, o) {
+      const b = custom();
+      if (!b || !b.native || typeof b.offlineSearch !== 'function') return Promise.reject(new Error('Offline search tool is unavailable. No query was sent.'));
+      const q = String(query || '').trim();
+      if (q.length > 500) return Promise.reject(new Error('Offline search query must be 2..500 characters. No query was sent.'));
+      if (q.length < 2) return Promise.resolve({ ok: true, status: 'no_results', sources: [] });
+      return b.offlineSearch(q, o || {});
+    },
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
     tts(req, ms, signal) { const b = impl(); return b && b.tts ? b.tts(req, ms, signal) : Promise.resolve(null); },

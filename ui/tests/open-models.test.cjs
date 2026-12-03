@@ -36,6 +36,21 @@ test('offline chat is rejected locally before custom, HTTP, or demo transport', 
   assert.equal(a.calls.length, 0);
 });
 
+test('offline search requires the dedicated native raw-results tool and never falls through to HTTP or answer generation', async () => {
+  const toolCalls = [];
+  const a = backendVm({ custom: { native: true, send: () => assert.fail('must not route through answer generation'),
+    offlineSearch: async (query, options) => { toolCalls.push({ query, options }); return { ok: true, status: 'found', sources: [] }; } } });
+  const signal = new AbortController().signal;
+  const result = await a.Backend.offlineSearch('  latest source check  ', { signal });
+  assert.equal(result.status, 'found');
+  assert.deepEqual(toolCalls.map(x => x.query), ['latest source check']);
+  assert.equal(toolCalls[0].options.signal, signal);
+  assert.equal(a.calls.length, 0, 'no fetch/HTTP path is available');
+  await assert.rejects(a.Backend.offlineSearch('x'.repeat(501)), /2\.\.500 characters/);
+  const noTool = backendVm({ custom: { native: true, send: async () => ({ ok: true }) } });
+  await assert.rejects(noTool.Backend.offlineSearch('latest news'), /tool is unavailable/);
+});
+
 test('API chat forwards an explicit Open Models snapshot and does not add online context fields', async () => {
   let body;
   const a = backendVm({ fetch: async (_url, opts) => {
@@ -181,17 +196,11 @@ test('Open Models management import uses a long cancellable timeout while Contro
   await assert.rejects(importing, /Open Models operation timed out/);
   assert.equal(cancelled.length, 1);
 
-  const downloading = ctx.window.ADARSH_BACKEND.openModels({ op: 'download_qwen3_06b', backend: 'offline' });
-  assert.equal(timers[1].ms, 30 * 60 * 1000);
-  timers[1].fn();
-  await assert.rejects(downloading, /Open Models operation timed out/);
-  assert.equal(cancelled.length, 2);
-
   const controller = ctx.window.ADARSH_BACKEND.controllerSync();
-  assert.equal(timers[2].ms, 20000);
-  timers[2].fn();
+  assert.equal(timers[1].ms, 20000);
+  timers[1].fn();
   await assert.rejects(controller, /Controller request timeout/);
-  assert.equal(cancelled.length, 2, 'Controller timeout behavior must not start using OpenModels cancellation');
+  assert.equal(cancelled.length, 1, 'Controller timeout behavior must not start using OpenModels cancellation');
 });
 
 function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
@@ -208,7 +217,7 @@ function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
   else w.AdarshNative = native;
   const ctx = dom.getInternalVMContext();
   for (const f of ORDER) new vm.Script(fs.readFileSync(path.join(UI, 'src', f), 'utf8'), { filename: path.join(UI, 'src', f) }).runInContext(ctx);
-  new vm.Script('globalThis.TEST = { S, Modes, OpenModels, Chat };').runInContext(ctx);
+  new vm.Script('globalThis.TEST = { S, Modes, OpenModels, Chat, Motion };').runInContext(ctx);
   const app = { dom, window: w, document: w.document, ...w.TEST, close: () => dom.window.close() };
   t.after(app.close);
   return app;
@@ -262,6 +271,29 @@ test('Open Models rejects an output reserve larger than its context before trans
   assert.match(check.error, /cannot exceed the context/i);
 });
 
+test('Open Models composer textarea grows, caps to its computed viewport limit, and shrinks again', t => {
+  const app = mountApp(t, { settings: { mode: 'open_models' } });
+  const ta = app.document.querySelector('.box textarea');
+  let scrollHeight = 48;
+  Object.defineProperty(ta, 'scrollHeight', { configurable: true, get: () => scrollHeight });
+  ta.value = 'A few lines'; ta.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(ta.style.height, '48px');
+  app.window.getComputedStyle = () => ({ maxHeight: '120px' });
+  scrollHeight = 600;
+  ta.value = 'A lot of lines'; ta.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(ta.style.height, '120px', 'the composer respects the dynamic viewport-computed cap');
+  app.window.getComputedStyle = () => ({ maxHeight: '240px' });
+  ta.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(ta.style.height, '180px', 'the hard safety maximum remains bounded');
+  scrollHeight = 32;
+  ta.value = 'Short again'; ta.dispatchEvent(new app.window.Event('input', { bubbles: true }));
+  assert.equal(ta.style.height, '32px', 'clearing text lets the composer shrink');
+  const css = fs.readFileSync(path.join(UI, 'src/css/app.css'), 'utf8');
+  assert.ok(css.includes('max-height:min(180px,20dvh)'), 'textarea cap follows the dynamic keyboard-resized viewport');
+  assert.ok(css.includes('overflow-y:auto;overscroll-behavior:contain'), 'long input scrolls inside the textarea');
+  assert.ok(css.includes('max-height:min(32dvh,380px)'), 'expanded model controls are bounded to the dynamic viewport');
+});
+
 test('native Open Models deltas render in the transient DOM, final answer is not duplicated, and Stop marks partial output incomplete', async t => {
   const calls = [];
   const native = {
@@ -279,6 +311,7 @@ test('native Open Models deltas render in the transient DOM, final answer is not
   assert.equal(req.req.mode, 'open_models');
   assert.equal(req.req.app_context, undefined);
   app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>partial local reasoning</think>partial local answer' }));
+  await wait(20);
   const delta = app.document.querySelector('.open-delta');
   assert.ok(delta);
   assert.match(text(delta), /partial local answer/);
@@ -289,12 +322,61 @@ test('native Open Models deltas render in the transient DOM, final answer is not
   assert.match(messages.at(-1).reply.text, /Incomplete — stopped/);
   assert.equal(messages.at(-1).reply.reasoning, 'partial local reasoning');
   assert.match(messages.at(-1).reply.text, /partial local answer/);
+  const finalText = text(app.document.querySelector('.msg[data-id] > .prose'));
+  assert.match(finalText, /partial local answer/);
+  assert.match(finalText, /Incomplete — stopped\./);
+  assert.equal((finalText.match(/partial local answer/g) || []).length, 1, 'the live answer is not duplicated');
   assert.equal(messages[0].localOnly, true);
   assert.equal(messages.at(-1).localOnly, true);
   assert.ok(calls.some(x => x.cancel === req.id));
 });
 
-test('explicit <think> tags split streamed local reasoning from the ordered answer without leaking partial tags', async t => {
+test('voice turns pin to the loaded local GGUF and pass search evidence without HTTP answer routing', async t => {
+  const calls = [];
+  const model = 'm_0123456789abcdef0123456789abcdef';
+  const native = {
+    openModels: (id, json) => calls.push({ method: 'models', id, req: JSON.parse(json) }),
+    send: (id, json) => calls.push({ method: 'answer', id, req: JSON.parse(json) }),
+    sendQuiet: (id, json) => calls.push({ method: 'search', id, req: JSON.parse(json) }),
+    status: () => JSON.stringify({ ready: true }), cancel: () => {}
+  };
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsBackend: 'offline', openModelsOfflineModel: model, openModelsWebSearch: true }, native });
+  app.Modes.set('open_models');
+  app.OpenModels.loadModel(model);
+  await wait(0);
+  const load = calls.find(x => x.method === 'models');
+  app.window.__adarshResult(load.id, JSON.stringify({ ok: true, models: [{ id: model, ready: true }], loaded: model, busy: false, importing: false }), null);
+  await wait(0);
+  assert.equal(app.OpenModels.voiceReady(), true);
+
+  const running = app.Chat.submit('Verify whether the local test claim is true', { voice: true, localVoice: true });
+  await wait(0);
+  const search = calls.find(x => x.method === 'search');
+  assert.ok(search, 'the opt-in search uses the quiet native tool route');
+  assert.deepEqual(search.req, { offline_search: { query: 'Verify whether the local test claim is true' } });
+  assert.equal(calls.some(x => x.method === 'answer'), false, 'search itself never starts answer generation');
+  const source = { title: 'Official test source', url: 'https://example.org/evidence', text: 'The source says the test claim was published on the stated date.', via: 'web' };
+  app.window.__adarshResult(search.id, JSON.stringify({ ok: true, status: 'found', sources: [source] }), null);
+  await wait(0);
+  const answer = calls.find(x => x.method === 'answer');
+  assert.ok(answer, 'the selected local model receives the actual voice turn');
+  assert.equal(answer.req.mode, 'open_models');
+  assert.equal(answer.req.open_models.backend, 'offline');
+  assert.equal(answer.req.open_models.model, model);
+  assert.equal(answer.req.meta.voice, true);
+  assert.equal(answer.req.offline_tool_mode, 'verify');
+  assert.deepEqual(JSON.parse(JSON.stringify(answer.req.offline_evidence)), [source]);
+  assert.equal(answer.req.offline_search_status, 'found');
+  app.window.__adarshResult(answer.id, JSON.stringify({ type: 'text', text: 'The source supports the claim. [S1]', openModel: { backend: 'offline', model }, sources: [source] }), null);
+  await running;
+  const reply = app.S.chats[0].msgs.at(-1).reply;
+  assert.equal(reply.localOnly, true);
+  assert.equal(reply.openModelsBackend, 'offline');
+  assert.equal(reply.sources[0].url, source.url);
+  assert.equal(calls.filter(x => x.method === 'search').length, 1);
+});
+
+test('explicit model-emitted think tags update stable local stream nodes and keep final text visible', async t => {
   const calls = [];
   const native = {
     openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
@@ -307,69 +389,132 @@ test('explicit <think> tags split streamed local reasoning from the ordered answ
   await wait(0);
   const req = calls[0];
   app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<thi' }));
-  assert.equal(app.document.querySelector('.open-delta .open-reasoning'), null);
+  await wait(20);
+  assert.equal(app.document.querySelector('.open-delta .open-delta-reasoning').hidden, true);
   assert.doesNotMatch(text(app.document.querySelector('.open-delta')), /<thi/);
   app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>explicit reasoning</think>Answer one.\nAnswer two.' }));
+  await wait(20);
   const live = app.document.querySelector('.open-delta');
-  assert.match(text(live.querySelector('.open-reasoning')), /explicit reasoning/);
-  const liveAnswer = live.querySelector(':scope > .prose').textContent;
+  const label = live.querySelector('.open-delta-label');
+  const details = live.querySelector('.open-delta-reasoning');
+  const reasoning = live.querySelector('.open-delta-reasoning-text');
+  const answer = live.querySelector('.open-delta-answer');
+  assert.equal(details.hidden, false);
+  assert.equal(reasoning.textContent, 'explicit reasoning');
+  const liveAnswer = answer.textContent;
   assert.ok(liveAnswer.indexOf('Answer one.') < liveAnswer.indexOf('Answer two.'));
-  const emitted = '<think>explicit reasoning</think>Answer one.\nAnswer two.';
+  const emitted = '<think>explicit reasoning</think>Answer one.\nAnswer two.\nAnswer three.';
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: emitted }));
+  await wait(20);
+  assert.equal(app.document.querySelector('.open-delta'), live, 'stream root is not replaced while new tokens arrive');
+  assert.equal(live.querySelector('.open-delta-label'), label, 'stream label remains mounted');
+  assert.equal(live.querySelector('.open-delta-reasoning'), details, 'reasoning disclosure remains mounted');
+  assert.equal(live.querySelector('.open-delta-reasoning-text'), reasoning, 'reasoning text node stays stable');
+  assert.equal(live.querySelector('.open-delta-answer'), answer, 'answer surface stays stable');
+  assert.equal(answer.textContent, 'Answer one.\nAnswer two.\nAnswer three.');
   app.window.__adarshResult(req.id, JSON.stringify({ type: 'text', text: emitted, openModel: { backend: 'offline', model: 'local-1' } }), null);
   await running;
   const reply = app.S.chats[0].msgs.at(-1).reply;
   assert.equal(reply.reasoning, 'explicit reasoning');
-  assert.equal(reply.text, 'Answer one.\nAnswer two.');
+  assert.equal(reply.text, 'Answer one.\nAnswer two.\nAnswer three.');
+  assert.equal(text(app.document.querySelector('.msg[data-id] > .prose')).replace(/\s/g, ''), reply.text.replace(/\s/g, ''), 'finalization does not clear or truncate the streamed answer');
 });
 
-test('ordinary Open Models answer text is never presented as reasoning without an explicit signal', async t => {
-  const app = mountApp(t, {
-    settings: { mode: 'open_models', openModelsBackend: 'api', openModelsApiModel: 'alias-1' },
-    custom: { send: async () => ({ type: 'text', text: 'I am thinking aloud in an ordinary answer.' }) }
-  });
-  app.Modes.set('open_models');
-  app.Chat.setDraft('Explain');
-  await app.Chat.submit();
+test('local stream refreshes smooth follow while active, then respects a reader scroll', async t => {
+  const calls = [];
+  const native = {
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    send: (id, json) => calls.push({ id, req: JSON.parse(json) })
+  };
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  const glides = [];
+  app.Motion.glide = (thread, opts) => glides.push({ thread, opts });
+  app.Modes.set('open_models'); app.Chat.setDraft('Explain locally');
+  const running = app.Chat.submit(); await wait(0);
+  glides.length = 0;
+  const req = calls[0];
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>thinking</think>first answer' }));
+  await wait(20);
+  assert.ok(glides.length > 0, 'new live content refreshes the smooth chase while following');
+  const chased = glides.length;
+  app.document.querySelector('.thread').dispatchEvent(new app.window.Event('wheel', { bubbles: true }));
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>thinking</think>first answer plus more' }));
+  await wait(20);
+  assert.equal(glides.length, chased, 'after a manual scroll, the stream does not pull the reader back');
+  app.window.__adarshResult(req.id, JSON.stringify({ type: 'text', text: 'first answer plus more', openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
+});
+
+test('ordinary untagged local-model output stays answer-only', async t => {
+  const calls = [];
+  const native = {
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    send: (id, json) => calls.push({ id, req: JSON.parse(json) })
+  };
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  app.Modes.set('open_models'); app.Chat.setDraft('Explain');
+  const running = app.Chat.submit(); await wait(0);
+  app.window.__adarshResult(calls[0].id, JSON.stringify({ type: 'text', text: 'I am thinking aloud in an ordinary answer.', openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
   const reply = app.S.chats[0].msgs.at(-1).reply;
   assert.equal(reply.text, 'I am thinking aloud in an ordinary answer.');
   assert.equal(reply.reasoning, undefined);
   assert.equal(app.document.querySelector('.open-reasoning'), null);
 });
 
-test('Qwen3 0.6B downloads only after confirmation and selects the verified native model', async t => {
+test('truncated model-emitted reasoning stays genuine and the token-limit notice is out of band', async t => {
+  const calls = [];
+  const native = {
+    openModels: () => {}, status: () => JSON.stringify({ ready: true }), cancel: () => {}, sendQuiet: () => {},
+    send: (id, json) => calls.push({ id, req: JSON.parse(json) })
+  };
+  const app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1' }, native });
+  app.Modes.set('open_models'); app.Chat.setDraft('Explain locally');
+  const running = app.Chat.submit(); await wait(0);
+  const req = calls[0], sampled = '<think>only sampled thought before the limit';
+  app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: sampled }));
+  await wait(20);
+  app.window.__adarshResult(req.id, JSON.stringify({ type: 'text', text: sampled, incomplete: true, openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
+  const reply = app.S.chats[0].msgs.at(-1).reply;
+  assert.equal(reply.reasoning, 'only sampled thought before the limit');
+  assert.equal(reply.text, '');
+  assert.equal(reply.incomplete, true);
+  assert.match(text(app.document.querySelector('.open-model-incomplete')), /output token limit reached/i);
+  assert.doesNotMatch(reply.reasoning, /incomplete|token limit/i, 'runtime status is never added to model-emitted reasoning');
+});
+
+test('offline Open Models has no fixed Qwen downloader and only imports a phone-picked GGUF', async t => {
   const calls = [];
   const app = mountApp(t, { native: {
     openModels: (id, json) => calls.push({ id, req: JSON.parse(json) }),
     send: () => {}, sendQuiet: () => {}, cancel: () => {}, status: () => JSON.stringify({ ready: true })
   } });
   app.Modes.set('open_models');
-  app.OpenModels.downloadQwen();
-  assert.equal(calls.length, 0, 'opening the confirmation cannot start a download');
-  assert.match(text(app.document.body), /639 MB/);
-  const confirm = [...app.document.querySelectorAll('button')].find(b => text(b) === 'Download');
-  assert.ok(confirm);
-  confirm.click();
+  await wait(0);
+  assert.equal(app.OpenModels.downloadQwen, undefined);
+  assert.doesNotMatch(text(app.document.body), /Get Qwen3 0\.6B|Download Qwen3|639 MB/);
+  const host = app.document.querySelector('.open-model-host');
+  host.querySelector('.open-model-toggle').click();
+  assert.match(text(host), /never downloads weights/i);
+  assert.ok([...host.querySelectorAll('button')].some(b => text(b) === 'Import GGUF'));
+  host.querySelector('.open-model-buttons button').click();
   await wait(0);
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].req, { op: 'download_qwen3_06b', backend: 'offline' });
+  assert.deepEqual(calls[0].req, { op: 'import', backend: 'offline' });
   assert.equal(app.OpenModels.getState().busy, true);
   const id = 'm_0123456789abcdef0123456789abcdef';
-  app.window.__adarshResult(calls[0].id, JSON.stringify({ ok: true, downloaded_model: id, models: [{ id, name: 'Qwen3-0.6B-Q8_0.gguf', bytes: 639446688 }], busy: false, importing: false, loaded: '' }), null);
+  app.window.__adarshResult(calls[0].id, JSON.stringify({ ok: true, models: [{ id, name: 'phone-model.gguf', bytes: 4096 }], busy: false, importing: false, loaded: '' }), null);
   await wait(0);
-  assert.equal(app.OpenModels.snapshot().model, id);
+  assert.equal(app.OpenModels.snapshot().model, '', 'import does not silently select or load a model');
   assert.equal(app.OpenModels.getState().busy, false);
-  assert.equal(calls.length, 1, 'download does not load or infer automatically');
+  assert.equal(app.OpenModels.getState().models[0].name, 'phone-model.gguf');
+  app.OpenModels.setModel(id);
   app.OpenModels.loadModel(id);
   assert.deepEqual(calls[1].req, { op: 'load', model: id, context: 2048, backend: 'offline' });
   app.window.__adarshResult(calls[1].id, JSON.stringify({ ok: true, models: [{ id }], loaded: id, busy: false, importing: false }), null);
   await wait(0);
   assert.equal(app.OpenModels.getState().busy, false);
-  const other = 'm_fedcba9876543210fedcba9876543210';
-  app.OpenModels.setModel(other);
-  app.OpenModels.loadModel(other);
-  app.window.__adarshResult(calls[2].id, JSON.stringify({ ok: true, models: [{ id }, { id: other }], downloaded_model: id, loaded: other, busy: false, importing: false }), null);
-  await wait(0);
-  assert.equal(app.OpenModels.snapshot().model, other, 'cached download metadata must not reselect Qwen on another model load');
 });
 
 test('switching backend clears the old catalog rather than showing API aliases as local files', async t => {

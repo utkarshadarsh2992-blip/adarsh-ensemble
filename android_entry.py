@@ -118,6 +118,21 @@ def _text(msg: str) -> str:
     return json.dumps({"type": "text", "text": _scrub(msg)[:3000]})
 
 
+async def _offline_search_request(request: dict) -> dict:
+    """Search-only tool for Offline Open Models. Query leaves the phone; no model/provider answer call occurs."""
+    query = request.get("query")
+    if not isinstance(query, str) or not 2 <= len(query.strip()) <= 500:
+        return {"ok": False, "status": "unavailable", "sources": [], "error": "Search query must be 2..500 characters."}
+    import httpx
+    import research
+    try:
+        async with httpx.AsyncClient(follow_redirects=False, timeout=20) as client:
+            rows = await research.search_only(client, query.strip(), max_sources=4)
+        return {"ok": True, "status": "found" if rows else "no_results", "sources": rows}
+    except Exception as exc:
+        return {"ok": False, "status": "unavailable", "sources": [], "error": f"Search unavailable ({type(exc).__name__})."}
+
+
 def status() -> str:
     import config
 
@@ -287,6 +302,14 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
             raise ValueError("request must be an object")
     except ValueError:
         return _text("Request samajh nahi aaya.")
+
+    if isinstance(body.get("offline_search"), dict):
+        try:
+            return json.dumps(_run_cancellable(lambda: _offline_search_request(body["offline_search"]), 30, request_id))
+        except asyncio.CancelledError:
+            return json.dumps({"ok": False, "status": "cancelled", "sources": []})
+        except Exception as exc:
+            return json.dumps({"ok": False, "status": "unavailable", "sources": [], "error": f"Search unavailable ({type(exc).__name__})."})
 
     if body.get("diagnose"):
         return diagnose()

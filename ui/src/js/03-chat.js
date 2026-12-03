@@ -4,7 +4,7 @@
 const Chat = (() => {
   let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
-  let busy = false, ctl = null, pending = [], thinkEl = null;
+  let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
   const thumbs = new Map(); // attachment id -> object URL (session only)
   const typedReplies = new WeakMap(); // transient UI state only; the complete answer remains in S.chats
@@ -102,6 +102,11 @@ const Chat = (() => {
     if (model) out.openModel = model;
     if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
     if (typeof reply.incomplete === 'boolean') out.incomplete = reply.incomplete;
+    if (Array.isArray(reply.sources)) out.sources = reply.sources.slice(0, 8).map(s => {
+      if (!s || typeof s !== 'object') return null;
+      const url = safeSourceUrl(String(s.url || '').slice(0, 1000));
+      return url ? { url, title: String(s.title || url).slice(0, 160) } : null;
+    }).filter(Boolean);
     const calls = safeOpenCalls(reply.calls); if (calls) out.calls = calls;
     return out;
   }
@@ -159,6 +164,7 @@ const Chat = (() => {
     Bus.on('task:undo', ({ msg }) => { const r = msg.reply; S.tasks = S.tasks.filter(t => t.id !== r.taskId); r.gone = true; save(); });
     Bus.on('mission:action', onMission);
     Bus.on('backend:status', setStatus);
+    Bus.on('open-models:changed', drawMode);
     Bus.on('calls:changed', () => { drawCalls(); renderThread(); });
     Bus.on('mode:changed', onMode);
     Bus.on('std:changed', drawMode);
@@ -170,7 +176,12 @@ const Chat = (() => {
     modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
     modeBtn.classList.toggle('on', m.id !== 'standard');
     if (typeof OpenModels !== 'undefined') OpenModels.render();
-    if (voiceBtn) { voiceBtn.disabled = m.id === 'open_models'; voiceBtn.hidden = m.id === 'open_models'; }
+    if (voiceBtn) {
+      const localVoice = m.id === 'open_models' && OpenModels.snapshot().backend === 'offline';
+      voiceBtn.hidden = m.id === 'open_models' && !localVoice;
+      voiceBtn.disabled = m.id === 'open_models' && !OpenModels.voiceReady();
+      voiceBtn.title = m.id === 'open_models' ? (OpenModels.voiceReady() ? 'Talk to the loaded Offline model' : 'Load the selected Offline model first') : 'Voice mode';
+    }
     if (ta) ta.placeholder = m.placeholder;
   }
   function onMode() { drawMode(); const c = cur(); if (!c || !c.msgs.length) renderThread(); }
@@ -182,6 +193,7 @@ const Chat = (() => {
   function stopFollowing() {
     if (!thread) return;
     Motion.release(thread);
+    openDeltaFollow = false;
     const c = cur(), last = c && c.msgs[c.msgs.length - 1];
     const state = last && typedReplies.get(last);
     if (state) state.follow = false;
@@ -296,6 +308,7 @@ const Chat = (() => {
     const last = c && c.msgs[c.msgs.length - 1], typing = last && typedReplies.get(last);
     const near = switching || thread.scrollHeight - thread.scrollTop - thread.clientHeight < 260 ||
       !!(typing && typing.follow && answerDestination() - priorTop < 260);
+    lastRenderNear = near;
     const has = !!(c && c.msgs.length);
     /* Reused message nodes stay attached: detaching and re-adding a node restarts its CSS animations (a visible blink). */
     if (!has || col.classList.contains('empty')) col.textContent = '';
@@ -398,6 +411,7 @@ const Chat = (() => {
     const thought = Council.done(r);
     const openMeta = r.uiMode === 'open_models' && r.openModel;
     if (r.uiMode === 'open_models' && typeof r.reasoning === 'string' && r.reasoning.trim()) wrap.append(openReasoningEl(r.reasoning));
+    if (r.uiMode === 'open_models' && r.incomplete) wrap.append(h('p', { class: 'muted open-model-incomplete', role: 'status' }, 'Incomplete · output token limit reached.'));
     if (openMeta) {
       const route = openMeta.backend === 'offline' ? 'Offline' : openMeta.backend === 'api' ? 'API / server' : '';
       const model = [openMeta.model, openMeta.remote_model && openMeta.remote_model !== openMeta.model ? '(' + openMeta.remote_model + ')' : ''].filter(Boolean).join(' ');
@@ -608,7 +622,9 @@ const Chat = (() => {
 
   /* ---------- composer ---------- */
   function onInput() {
-    ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 180) + 'px';
+    const cssCap = parseFloat(window.getComputedStyle(ta).maxHeight);
+    const cap = Number.isFinite(cssCap) ? Math.max(28, Math.min(180, cssCap)) : 180;
+    ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, cap) + 'px';
     const has = ta.value.trim() || pending.length;
     sendBtn.hidden = !(has || busy); voiceBtn.hidden = !!(has || busy); micBtn.hidden = !!(has && !busy);
   }
@@ -749,13 +765,15 @@ const Chat = (() => {
     if (!meta && App.view !== 'chat') App.show('chat');
     const night = !!(meta && meta.briefing), open0 = cur();
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
-    const source = night ? 'auto' : srcMode(), modeId = (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
-    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null;
+    const localVoice = !!(meta && meta.localVoice === true);
+    const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
       if (source !== 'auto' || validAnswers().length) { toast('Open Models cannot mix manual or pasted answer sources; choose Auto.'); return; }
       const check = OpenModels.valid(openSnapshot);
       if (!check.ok) { toast(check.error); return; }
+      if (localVoice && !OpenModels.voiceReady(openSnapshot)) { toast('Loaded Offline model ready nahi hai. Open Models mein model load karke dobara baat karein.'); return; }
     }
     const answers = source !== 'auto' ? validAnswers() : [];
     if (source !== 'auto' && !answers.length) { toast('Manual/Hybrid source selected hai. Answer paste karo; source Auto nahi kiya.'); sourceSheet(); return; }
@@ -763,7 +781,7 @@ const Chat = (() => {
     const um = { id: uid('m'), role: 'user', text, ts: Date.now(), requestSource: source, atts: files.map(a => ({ id: a.id, name: a.name, kind: a.kind })) };
     if (night) um.briefing = true;
     if (openSnapshot && openSnapshot.backend === 'offline') um.localOnly = true;
-    requestMeta.set(um, { source, answers, openModels: openSnapshot });
+    requestMeta.set(um, { source, answers, openModels: openSnapshot, localVoice });
     busy = true; // a second submission cannot race asynchronous FileReader work
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
@@ -785,10 +803,35 @@ const Chat = (() => {
     busy = true; ctl = new AbortController(); const jobCtl = ctl, signal = ctl.signal, requestId = ++requestSeq, t0 = Date.now();
     const localOpen = modeId === 'open_models' && openModels && openModels.backend === 'offline';
     const lv = Council.live(); const steps = lv.steps; thinkEl = lv.el;
-    let openDeltaText = '', openDeltaEl = null;
+    let openDeltaText = '', openDeltaEl = null, openDeltaDetails = null, openDeltaReasoning = null, openDeltaAnswer = null, openDeltaFrame = 0;
+    const scheduleOpenDeltaPaint = () => {
+      if (openDeltaFrame) return;
+      let synchronous = true;
+      const paint = () => {
+        openDeltaFrame = 0;
+        if (!openDeltaEl || !openDeltaEl.isConnected) return;
+        const parsed = splitOpenReasoning(openDeltaText);
+        openDeltaDetails.hidden = !parsed.reasoning;
+        openDeltaReasoning.textContent = parsed.reasoning;
+        openDeltaAnswer.textContent = parsed.answer;
+        if (openDeltaFollow && App.view === 'chat') scroll();
+      };
+      const frame = requestAnimationFrame(() => {
+        /* Keep deterministic synchronous animation-frame shims from re-entering the render path. */
+        if (synchronous) setTimeout(paint, 16); else paint();
+      });
+      synchronous = false;
+      openDeltaFrame = frame;
+    };
     if (localOpen) {
-      openDeltaEl = h('div', { class: 'open-delta', 'aria-live': 'polite' }, h('span', { class: 'open-delta-label' }, 'Local response'));
+      openDeltaDetails = h('details', { class: 'open-reasoning open-delta-reasoning', open: true, hidden: true },
+        h('summary', {}, 'Thinking'), openDeltaReasoning = h('div', { class: 'open-delta-reasoning-text' }));
+      openDeltaAnswer = h('div', { class: 'open-delta-answer' });
+      openDeltaEl = h('div', { class: 'open-delta', 'aria-live': 'polite' }, h('span', { class: 'open-delta-label' }, 'Local response'), openDeltaDetails, openDeltaAnswer);
       thinkEl = openDeltaEl;
+      openDeltaFollow = lastRenderNear;
+    } else {
+      openDeltaFollow = false;
     }
     callRows = []; drawCalls();
     const liveParts = [];  // Part k/N messages shown while the council still writes the next part
@@ -797,8 +840,18 @@ const Chat = (() => {
     try {
       const perms = Productivity.access();
       const personal = localOpen ? null : Productivity.modelContext(text, c.id);
+      let toolEvidence = null, toolStatus = 'not_requested';
+      const verifyRequest = /\b(verify|verification|fact[\s-]?check|check (?:this|whether|if)|is this true|sahi hai|sahi h(?:ai)? kya|sach hai|galat hai|check kar|verify kar|check kro|verify kro|fact.*(?:sahi|true|galat))\b/i.test(text);
+      if (localOpen && OpenModels.webSearchEnabled()) {
+        try {
+          if (thinkEl) thinkEl.querySelector('.open-delta-label').textContent = 'Searching for source evidence';
+          const found = await Backend.offlineSearch(text, { signal });
+          toolEvidence = Array.isArray(found && found.sources) ? found.sources : [];
+          toolStatus = toolEvidence.length ? 'found' : (found && found.status === 'unavailable' ? 'unavailable' : 'no_results');
+        } catch (e) { toolStatus = signal.aborted ? 'cancelled' : 'unavailable'; }
+      }
       const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
-        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: openModels, meta: null, source: 'auto', answers: [] }
+        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: openModels, meta: { voice: !!(meta && meta.voice) }, source: 'auto', answers: [], ...(localOpen && OpenModels.webSearchEnabled() ? { offline_search_status: toolStatus, offline_tool_mode: verifyRequest ? 'verify' : 'search', offline_evidence: toolEvidence || [] } : {}) }
         : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
       const res = await Backend.send(request,
         { signal, onProgress: (s) => {
@@ -809,10 +862,7 @@ const Chat = (() => {
               const ev = JSON.parse(s.slice('\u0001open_delta '.length));
               if (typeof ev.text === 'string') {
                 openDeltaText = ev.text;
-                if (openDeltaEl && openDeltaEl.isConnected) {
-                  const parsed = splitOpenReasoning(openDeltaText);
-                  openDeltaEl.replaceChildren(h('span', { class: 'open-delta-label' }, 'Local response'), parsed.reasoning ? openReasoningEl(parsed.reasoning) : null, parsed.answer ? md(parsed.answer) : null);
-                }
+                scheduleOpenDeltaPaint();
               }
             } catch (e) { /* ignore malformed progress */ }
             return;
@@ -865,7 +915,7 @@ const Chat = (() => {
       else { console.error(e); deliver(c, { type: 'text', text: '⚠️ ' + (e && e.message ? e.message : 'Backend se baat nahi ho payi.') }); }
     } finally {
       settleCalls(!!signal.aborted);
-      busy = false; ctl = null; thinkEl = null; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
+      busy = false; ctl = null; thinkEl = null; openDeltaFollow = false; sendBtn.replaceChildren(icon('send')); sendBtn.setAttribute('aria-label', 'Send'); onInput(); renderThread(); save();
       Bus.emit('busy', false);
     }
   }
@@ -893,7 +943,9 @@ const Chat = (() => {
     if (r.quota) Usage.absorb(c, r);   // Groq quota running low: one toast a day
     const m = { id: uid('m'), role: 'ai', ts: Date.now(), reply: r, personalContext: !!r.personalContext, localOnly: !!r.localOnly, openModelsBackend: r.openModelsBackend || '' };
     if (typeof App !== 'undefined' && App.view === 'chat' && S.cur === c.id && r.type === 'text' && typeof r.text === 'string' && r.text) {
-      typedReplies.set(m, { full: r.text, visible: '', rev: null, follow: false });
+      /* Offline Open Models has already streamed this answer; don't blank it and type it a second time. */
+      const streamedLocal = r.localOnly && r.openModelsBackend === 'offline';
+      typedReplies.set(m, { full: r.text, visible: streamedLocal ? r.text : '', rev: null, follow: false });
     }
     c.msgs.push(m); c.ts = Date.now();
     Bus.emit('reply', { chat: c, msg: m });

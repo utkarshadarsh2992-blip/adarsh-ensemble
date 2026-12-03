@@ -128,7 +128,11 @@ class AdarshBridge(
     @JavascriptInterface
     fun ttsAvailable(): Boolean = ok() && MainActivity.ttsAvailable()
     @JavascriptInterface
+    fun ttsOfflineAvailable(): Boolean = ok() && MainActivity.ttsOfflineAvailable()
+    @JavascriptInterface
     fun ttsSpeak(id: String, text: String, lang: String, rate: Float) { if (ok()) MainActivity.ttsSpeak(id, text, lang, rate) }
+    @JavascriptInterface
+    fun ttsSpeakOffline(id: String, text: String, lang: String, rate: Float) { if (ok()) MainActivity.ttsSpeakOffline(id, text, lang, rate) }
     @JavascriptInterface
     fun ttsPlayFile(id: String, path: String, rate: Float) { if (ok()) MainActivity.ttsPlayFile(id, path, rate) }
     @JavascriptInterface
@@ -232,10 +236,10 @@ class AdarshBridge(
     fun bnrSupported(): Boolean = ok() && MainActivity.bnrSupported()
 
     @JavascriptInterface
-    fun speechStart(lang: String, useBnr: Boolean, functionId: String) {
+    fun speechStart(lang: String, useBnr: Boolean, functionId: String, offlineOnly: Boolean) {
         if (!ok()) return
         // Noise removal uses the first NVIDIA key slot that is set (NVIDIA_API_KEY, _2, _3).
-        MainActivity.speechStart(lang, useBnr, functionId, if (useBnr) keys.first("NVIDIA_API_KEY").orEmpty() else "")
+        MainActivity.speechStart(lang, useBnr, functionId, if (useBnr) keys.first("NVIDIA_API_KEY").orEmpty() else "", offlineOnly)
     }
 
     @JavascriptInterface

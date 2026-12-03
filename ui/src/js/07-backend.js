@@ -206,6 +206,14 @@ const Backend = (() => {
   return {
     isDemo: () => !custom() && !S.conn.url && !connUrl(),
     isNative: () => !!(custom() && custom().native),
+    offlineSearch(query, o) {
+      const b = custom();
+      if (!b || !b.native || typeof b.offlineSearch !== 'function') return Promise.reject(new Error('Offline search tool is unavailable. No query was sent.'));
+      const q = String(query || '').trim();
+      if (q.length > 500) return Promise.reject(new Error('Offline search query must be 2..500 characters. No query was sent.'));
+      if (q.length < 2) return Promise.resolve({ ok: true, status: 'no_results', sources: [] });
+      return b.offlineSearch(q, o || {});
+    },
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
     tts(req, ms, signal) { const b = impl(); return b && b.tts ? b.tts(req, ms, signal) : Promise.resolve(null); },

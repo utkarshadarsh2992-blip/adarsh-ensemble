@@ -1,5 +1,5 @@
 import type {Store,FetchLike,NewsItem} from './types.ts';
-import {json,DEFAULT_SETTINGS} from './types.ts';import {budget} from './budget.ts';import {localDay} from './budget.ts';import {sendFcm,fcmPayload} from './fcm.ts';import {telegram,htmlEscape,splitTelegram,logDelivery} from './alerts.ts';
+import {json,DEFAULT_SETTINGS,REGIONS,TAGS} from './types.ts';import {budget} from './budget.ts';import {localDay} from './budget.ts';import {sendFcm,fcmPayload} from './fcm.ts';import {telegram,htmlEscape,splitTelegram,logDelivery} from './alerts.ts';
 import {run as runDigest} from '../news-digest/index.ts';
 import {getPatterns,peekPatterns,inBackground} from './patterns.ts';
 export function constantTime(a:string,b:string):boolean{const aa=new TextEncoder().encode(a),bb=new TextEncoder().encode(b);let d=aa.length^bb.length;for(let i=0;i<Math.max(aa.length,bb.length);i++)d|=(aa[i%Math.max(1,aa.length)]||0)^(bb[i%Math.max(1,bb.length)]||0);return d===0}
@@ -7,7 +7,27 @@ const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':
 import {safeFunctionError} from './diagnostics.ts';
 import {providerKeys} from './news-keys.ts';
 export async function handleApi(req:Request,store:Store,fetcher:FetchLike=fetch,now=new Date()):Promise<Response>{if(req.method==='OPTIONS')return new Response(null,{status:204,headers});const secret=Deno.env.get('APP_SECRET')?.trim()||'';if(secret.length<16)return json({ok:false,error:'server not configured'},503,headers);const supplied=req.headers.get('x-app-secret')?.trim()||'';if(!supplied||!constantTime(supplied,secret))return json({ok:false,error:'Auth galat'},401,headers);if(!/^application\/(?:json|[a-z0-9.+-]+\+json)(?:\s*;|$)/i.test(req.headers.get('content-type')||''))return json({ok:false,error:'JSON galat'},400,headers);const length=req.headers.get('content-length');if(length&&/^\d+$/.test(length)&&Number(length)>262144)return json({ok:false,error:'request too large'},413,headers);let body:any;try{const raw=await req.text();if(new TextEncoder().encode(raw).byteLength>262144)return json({ok:false,error:'request too large'},413,headers);body=JSON.parse(raw)}catch{return json({ok:false,error:'JSON galat'},400,headers)};if(!body||typeof body!=='object'||Array.isArray(body))return json({ok:false,error:'JSON galat'},400,headers);const a=String(body.action||'');try{if(a==='ping'){const s=await store.getSettings(),ds=await store.getDevices(),groqKeys=await providerKeys(store,'groq'),tavilyKeys=await providerKeys(store,'tavily');return json({ok:true,version:1,now:now.toISOString(),telegram:{linked:Boolean(await store.getKV('telegram:chat_id'))},fcm:{configured:Boolean(Deno.env.get('FCM_SERVICE_ACCOUNT')),devices:ds.length},tavily:tavilyKeys.length>0,groq:{keys:groqKeys.length},digest_time:s.digest_time,tz:s.tz},200,headers)}
-if(a==='list'){const s=await store.getSettings();let rows=await store.listItems({status:'scored',limit:500});rows=rows.filter(x=>(x.score||0)>=s.list_min_score);const f=String(body.filter||'all');if(f==='breaking')rows=rows.filter(x=>x.breaking);else if(f==='saved')rows=rows.filter(x=>x.saved);else if(f==='unread')rows=rows.filter(x=>!x.read_at);else if(f==='PAPER'||(f&&['AI','BIG-TECH','SPACE','ROBOTICS','PHYSICS','MATH','BIO-CHEM','ECON','WORLD'].includes(f)))rows=rows.filter(x=>x.tag===f);if(body.q)rows=rows.filter(x=>x.title.toLowerCase().includes(String(body.q).toLowerCase()));if(body.before)rows=rows.filter(x=>x.created_at<String(body.before));const limit=Math.max(1,Math.min(50,Number(body.limit)||30));return json({ok:true,items:rows.slice(0,limit).map(toItem),more:rows.length>limit},200,headers)}
+if(a==='list'){
+  const s=await store.getSettings();
+  const f=typeof body.filter==='string'&&body.filter?body.filter:'all';
+  const requested=Number(body.limit);
+  const limit=Number.isInteger(requested)&&requested>0?Math.min(50,requested):30;
+  const query:any={status:'scored',minScore:s.list_min_score,limit:limit+1};
+  if(f==='breaking')query.breaking=true;
+  else if(f==='saved')query.saved=true;
+  else if(f==='unread')query.unread=true;
+  else if((REGIONS as readonly string[]).includes(f))query.region=f;
+  else if((TAGS as readonly string[]).includes(f))query.tag=f;
+  else if(f!=='all')return json({ok:false,error:'invalid filter'},400,headers);
+  if(body.before!==undefined){
+    if(typeof body.before!=='string'||body.before.length>40||!Number.isFinite(Date.parse(body.before)))return json({ok:false,error:'invalid cursor'},400,headers);
+    query.before=body.before;
+  }
+  if(body.q!==undefined&&(typeof body.q!=='string'||body.q.length>120))return json({ok:false,error:'invalid query'},400,headers);
+  let rows=await store.listItems(query);
+  if(body.q)rows=rows.filter(x=>x.title.toLowerCase().includes(body.q.toLowerCase()));
+  return json({ok:true,items:rows.slice(0,limit).map(toItem),more:rows.length>limit},200,headers);
+}
 if(a==='get'){if(typeof body.id!=='string'||body.id.length>80)return json({ok:false,error:'invalid id'},400,headers);const x=await store.getItem(body.id);return x?json({ok:true,item:{...toItem(x),sources:x.sources,why:x.why}},200,headers):json({ok:false,error:'News nahi mili'},404,headers)}
 if(a==='top'){const h=Math.max(1,Math.min(168,Number(body.hours)||24)),lim=Math.max(1,Math.min(5,Number(body.limit)||5)),rows=(await store.listItems({status:'scored',since:new Date(now.getTime()-h*3600e3).toISOString(),limit:100})).sort((x,y)=>(y.score||0)-(x.score||0));return json({ok:true,items:rows.slice(0,lim).map(toItem)},200,headers)}
 if(a==='mark'){if(typeof body.id!=='string'||body.id.length>80)return json({ok:false,error:'invalid id'},400,headers);if(body.read!==undefined&&typeof body.read!=='boolean')return json({ok:false,error:'invalid mark'},400,headers);if(body.saved!==undefined&&typeof body.saved!=='boolean')return json({ok:false,error:'invalid mark'},400,headers);await store.updateItem(body.id,{...(body.read===undefined?{}:{read_at:body.read?now.toISOString():null}),...(body.saved===undefined?{}:{saved:Boolean(body.saved)})});return json({ok:true},200,headers)}

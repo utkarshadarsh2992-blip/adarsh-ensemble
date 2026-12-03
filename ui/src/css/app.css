@@ -239,7 +239,8 @@ table.md td:first-child{font-weight:500}
 .dock{position:relative;padding-top:6px;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}
 .box{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-xl);padding:12px 10px 8px 16px;box-shadow:var(--sh1);transition:border-color .15s,box-shadow .15s}
 .box:focus-within{border-color:color-mix(in srgb,var(--accent) 42%,var(--line));box-shadow:var(--sh2)}
-.box textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font-size:16px;line-height:1.5;max-height:180px;min-height:28px;padding:2px 0;display:block}
+.box textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font-size:16px;line-height:1.5;max-height:min(180px,20vh);min-height:28px;padding:2px 0;display:block;overflow-y:auto;overscroll-behavior:contain}
+@supports (height:1dvh){.box textarea{max-height:min(180px,20dvh)}}
 .box textarea::placeholder{color:var(--muted)}
 .box .row{display:flex;align-items:center;gap:2px;margin-top:6px;margin-left:-6px}
 .box .row .sp{flex:1}
@@ -821,8 +822,8 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
 /* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
-.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(38vh,430px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
-@supports (height:1dvh){.open-model-host{max-height:min(38dvh,430px)}}
+.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(32vh,380px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@supports (height:1dvh){.open-model-host{max-height:min(32dvh,380px)}}
 .open-model-host.collapsed{margin:0 0 8px;padding:8px 10px;max-height:none;overflow:visible}
 .open-model-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
@@ -851,7 +852,10 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .open-model-actions .btn{height:auto;min-height:32px;padding:0 8px;font-size:11px}
 .open-delta{padding:9px 0;color:var(--fg);font-family:var(--reply);font-size:17px;line-height:1.68}
 .open-delta-label{display:block;margin-bottom:5px;color:var(--accent);font:500 10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
-.open-delta .prose{font:inherit;color:inherit}
+.open-delta-answer,.open-delta-reasoning-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.open-delta .open-reasoning{font:14px/1.5 var(--reply)}
+.open-delta-reasoning-text{padding-top:6px}
+.open-model-incomplete{margin:4px 0 10px;font-size:12px}
 .open-reasoning{margin:0 0 12px;padding:8px 10px;border-left:2px solid var(--sel);border-radius:0 9px 9px 0;background:color-mix(in srgb,var(--sel) 6%,var(--paper));color:var(--muted);font:14px/1.5 var(--reply)}
 .open-reasoning summary{cursor:pointer;color:var(--sel);font:500 10px/1.4 var(--mono);letter-spacing:.07em;text-transform:uppercase}
 .open-reasoning .prose{margin-top:6px;font:inherit;color:inherit}

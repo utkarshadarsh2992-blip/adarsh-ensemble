@@ -52,10 +52,14 @@ class Dictation(private val act: MainActivity) {
         @Volatile var recorder: AudioRecord? = null
     }
 
-    fun start(lang: String, useBnr: Boolean = false, functionId: String = "", apiKey: String = "") {
+    fun start(lang: String, useBnr: Boolean = false, functionId: String = "", apiKey: String = "", offlineOnly: Boolean = false) {
         destroy()
         gotFinal = false
         val startToken = startGeneration.incrementAndGet()
+        if (offlineOnly && (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(act))) {
+            MainActivity.speech("error", "on_device_unavailable")
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(act)) {
             MainActivity.speech("error", "unavailable")
             return
@@ -69,20 +73,20 @@ class Dictation(private val act: MainActivity) {
             return
         }
         if (act.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            begin(lang, useBnr, functionId, apiKey)
+            begin(lang, useBnr && !offlineOnly, functionId, apiKey, offlineOnly)
         } else {
             act.askMic { ok ->
                 awaitingMicPermission = false
                 if (startGeneration.get() != startToken) return@askMic
-                if (ok) begin(lang, useBnr, functionId, apiKey)
+                if (ok) begin(lang, useBnr && !offlineOnly, functionId, apiKey, offlineOnly)
                 else MainActivity.speech("error", "not_granted")
             }
             awaitingMicPermission = true
         }
     }
 
-    private fun begin(lang: String, useBnr: Boolean, functionId: String, apiKey: String) {
-        if (useBnr) startBnr(lang, functionId, apiKey) else beginRecognizer(lang)
+    private fun begin(lang: String, useBnr: Boolean, functionId: String, apiKey: String, offlineOnly: Boolean) {
+        if (useBnr) startBnr(lang, functionId, apiKey) else beginRecognizer(lang, offlineOnly)
     }
 
     private fun startBnr(lang: String, functionId: String, apiKey: String) {
@@ -239,10 +243,15 @@ class Dictation(private val act: MainActivity) {
         job.cleaned.delete()
     }
 
-    private fun beginRecognizer(lang: String) {
+    private fun beginRecognizer(lang: String, offlineOnly: Boolean = false) {
         destroyRecognizer()
         gotFinal = false
-        val r = try { SpeechRecognizer.createSpeechRecognizer(act) } catch (_: Exception) { null }
+        val r = try {
+            if (offlineOnly) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !SpeechRecognizer.isOnDeviceRecognitionAvailable(act)) null
+                else SpeechRecognizer.createOnDeviceSpeechRecognizer(act)
+            } else SpeechRecognizer.createSpeechRecognizer(act)
+        } catch (_: Exception) { null }
         if (r == null) { MainActivity.speech("error", "unavailable"); return }
         rec = r
         r.setRecognitionListener(object : RecognitionListener {
@@ -277,6 +286,7 @@ class Dictation(private val act: MainActivity) {
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang.ifBlank { "en-IN" })
+        if (offlineOnly) intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         try {
             r.startListening(intent)
             MainActivity.speech("started", "")

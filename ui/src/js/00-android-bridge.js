@@ -47,10 +47,12 @@
     };
     window.__adarshDictation = {
       onPartial: (f) => on('partial', f), onFinal: (f) => on('final', f), onState: (f) => on('state', f),
-      start: () => new Promise((res, rej) => {
+      start: (options = {}) => new Promise((res, rej) => {
         startWait = { res, rej };
         setTimeout(() => { if (startWait) { startWait.rej({ code: 'timeout' }); startWait = null; } }, 15000);  // permission dialog counts
-        try { N.speechStart((typeof S !== 'undefined' && S.settings && S.settings.lang) || 'en-IN', !!(typeof S !== 'undefined' && S.settings && S.settings.bnr), (typeof S !== 'undefined' && S.settings && S.settings.bnrFunctionId) || ''); } catch (e) { startWait = null; rej({ code: 'unavailable' }); }
+        const offlineOnly = options && options.offlineOnly === true;
+        const useBnr = !offlineOnly && !!(typeof S !== 'undefined' && S.settings && S.settings.bnr);
+        try { N.speechStart((typeof S !== 'undefined' && S.settings && S.settings.lang) || 'en-IN', useBnr, (typeof S !== 'undefined' && S.settings && S.settings.bnrFunctionId) || '', offlineOnly); } catch (e) { startWait = null; rej({ code: 'unavailable' }); }
       }),
       stop: () => { try { N.speechStop(); } catch (e) {} return Promise.resolve(); }
     };
@@ -82,7 +84,7 @@
   const openModelsJob = (value) => new Promise((res, rej) => {
     const id = 'm' + (++seq) + '_' + Date.now();
     const op = value && value.op;
-    const timeout = ['import', 'download_qwen3_06b'].includes(op) ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
+    const timeout = op === 'import' ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
     const timeoutError = () => {
       if (!pending[id]) return;
       delete pending[id];
@@ -139,6 +141,11 @@
         try { N.send(id, JSON.stringify(slim)); }
         catch (e) { delete pending[id]; cleanup(); rej(new Error('Could not reach the on-device engine.')); }
       });
+    },
+    offlineSearch(query, o) {
+      const q = String(query || '').trim();
+      if (q.length < 2 || q.length > 500) return Promise.reject(new Error('Offline search query must be 2..500 characters.'));
+      return quiet({ offline_search: { query: q } }, 30000, o && o.signal);
     },
     /* Website Builder: plan/generate/revise use the Website model route (progress + Stop); everything else is local file work */
     site(op, o) {

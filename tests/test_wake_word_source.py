@@ -92,5 +92,5 @@ def test_bridge_has_only_nonsecret_settings_api_and_voice_modes_pause_detector()
     assert "Voice.open({ wakeWord: true, listen: true })" in VOICE
     assert "WakeWord.pause('voice')" in VOICE and "WakeWord.resume('voice')" in VOICE
     assert "if (opts.wakeWord === true)" in VOICE
-    assert "if (S.settings.adarshLive && Live.native())" in VOICE
+    assert "if (!offlineVoice && S.settings.adarshLive && Live.native())" in VOICE
     assert "if (STT.supported()) { caption('', 'Haan Sir, bolo" in VOICE

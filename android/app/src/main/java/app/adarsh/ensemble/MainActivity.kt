@@ -1180,7 +1180,14 @@ class MainActivity : AppCompatActivity() {
 
         // ---- speech out (Speaker.kt). Results come back as window.__adarshTts(type, id)
         fun ttsAvailable(): Boolean = current?.speaker?.let { !it.failed } ?: false
+        fun ttsOfflineAvailable(): Boolean = current?.let { it.neural?.ready() == true || it.speaker?.offlineAvailable() == true } ?: false
         fun ttsSpeak(id: String, text: String, lang: String, rate: Float) = ui { WakeWordService.pause(it, "tts:$id"); it.speaker?.speak(id, text, lang, rate) }
+        fun ttsSpeakOffline(id: String, text: String, lang: String, rate: Float) = ui {
+            WakeWordService.pause(it, "tts:$id")
+            // TTS.speakOffline() tries the neural model first; this bridge is the confirmed local-phone fallback.
+            if (it.speaker?.offlineAvailable() == true) it.speaker?.speakOffline(id, text, lang, rate)
+            else it.js("window.__adarshTts&&window.__adarshTts('error',${JSONObject.quote(id)})")
+        }
         fun ttsPlayFile(id: String, path: String, rate: Float) = ui { WakeWordService.pause(it, "tts:$id"); it.speaker?.playFile(id, path, rate) }
         fun ttsStop() = ui { it.speaker?.stopAll(silent = true); it.neural?.stop() }
         /** Phone voices the user can choose from (Settings > Voice & language > Phone voice). */
@@ -1490,12 +1497,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun bnrSupported(): Boolean = Build.VERSION.SDK_INT >= 33
-        fun speechStart(lang: String, useBnr: Boolean = false, functionId: String = "", apiKey: String = "") {
+        fun speechStart(lang: String, useBnr: Boolean = false, functionId: String = "", apiKey: String = "", offlineOnly: Boolean = false) {
             current?.let { a -> a.runOnUiThread {
                 if (!a.destroyed) {
                     a.dictationWakePaused = true
                     WakeWordService.pause(a, "dictation")
-                    a.dictation.start(lang, useBnr, functionId, apiKey)
+                    a.dictation.start(lang, useBnr, functionId, apiKey, offlineOnly)
                 }
             } }
         }
