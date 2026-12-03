@@ -52,25 +52,20 @@ const OpenModels = (() => {
   function voiceReady(snap = offlineSnapshot()) {
     return !!(native() && snap.backend === 'offline' && snap.model && loaded === snap.model && !busy && !importing);
   }
-  function webSearchEnabled() { return setting('openModelsWebSearch', false) === true; }
   function thinkingEnabled() { return setting('openModelsThink', true) !== false; }
+  function webSearchEnabled() { return backend() === 'offline' && thinkingEnabled(); }
   function setThinking(enabled) {
     if (backend() !== 'offline') return;
     S.settings.openModelsThink = enabled === true;
-    if (enabled === true) S.settings.openModelsWebSearch = true;
+    S.settings.openModelsWebSearch = enabled === true;
     save(); render();
     Bus.emit('open-models:changed', snapshot());
   }
   function setExpanded(value) { expanded = value === true; render(); Bus.emit('open-models:changed', snapshot()); }
-  function setWebSearch(enabled) {
-    if (backend() !== 'offline') return;
-    if (enabled !== true && thinkingEnabled()) S.settings.openModelsThink = false;
-    S.settings.openModelsWebSearch = enabled === true; save(); render();
-    Bus.emit('open-models:changed', snapshot());
-  }
   function ensureThinkingSearch() {
-    if (backend() === 'offline' && thinkingEnabled() && !webSearchEnabled()) {
-      S.settings.openModelsWebSearch = true; save();
+    const enabled = backend() === 'offline' && thinkingEnabled();
+    if (S.settings.openModelsWebSearch !== enabled) {
+      S.settings.openModelsWebSearch = enabled; save();
     }
   }
   function setBackend(b) {
@@ -211,6 +206,6 @@ const OpenModels = (() => {
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
     isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
 })();

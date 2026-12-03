@@ -2,7 +2,7 @@
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, webSearchBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
@@ -158,9 +158,8 @@ const Chat = (() => {
     } } });
     modeMenuBtn = h('button', { class: 'mode-switch-btn', type: 'button', hidden: true, 'aria-label': 'Change mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeMenuBtn) } }, icon('caret', 's'));
     thinkBtn = h('button', { class: 'composer-tool think-tool', type: 'button', hidden: true, 'aria-label': 'Show local model reasoning', on: { click: () => OpenModels.setThinking(!OpenModels.thinkingEnabled()) } }, icon('brain', 's'), h('span', {}, 'Think'));
-    webSearchBtn = h('button', { class: 'composer-tool web-search-tool', type: 'button', hidden: true, 'aria-label': 'Web Search', on: { click: () => OpenModels.setWebSearch(!OpenModels.webSearchEnabled()) } }, h('span', {}, 'Web Search'));
     modeTop = h('div', { class: 'box-top', hidden: true }, modeBtn, modeMenuBtn);
-    composerRow = h('div', { class: 'row' }, plus, thinkBtn, webSearchBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
+    composerRow = h('div', { class: 'row' }, plus, thinkBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
     drawMode();
     jump = h('button', { class: 'jump', 'aria-label': 'Scroll to latest', on: { click: () => thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' }) } }, icon('arrowdown', 's'));
     callsEl = h('div', { class: 'mcalls', hidden: true });
@@ -203,11 +202,6 @@ const Chat = (() => {
       thinkBtn.hidden = !localOpen;
       thinkBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.thinkingEnabled()));
       thinkBtn.title = localOpen ? (OpenModels.thinkingEnabled() ? 'Local reasoning is visible' : 'Local reasoning is hidden') : '';
-    }
-    if (webSearchBtn) {
-      webSearchBtn.hidden = !localOpen;
-      webSearchBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.webSearchEnabled()));
-      webSearchBtn.title = localOpen ? (OpenModels.webSearchEnabled() ? 'Web Search on' : 'Web Search off') : '';
     }
     if (typeof OpenModels !== 'undefined') OpenModels.render();
     if (voiceBtn) {

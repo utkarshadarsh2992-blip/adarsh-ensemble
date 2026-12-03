@@ -245,7 +245,7 @@ table.md td:first-child{font-weight:500}
 .dock{position:relative;padding-top:6px;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}
 .box{background:var(--paper);border:1px solid var(--line);border-radius:var(--r-xl);padding:12px 10px 8px 16px;box-shadow:var(--sh1);transition:border-color .15s,box-shadow .15s}
 .box:focus-within{border-color:color-mix(in srgb,var(--accent) 42%,var(--line));box-shadow:var(--sh2)}
-.box textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font-size:16px;line-height:1.5;max-height:min(180px,20vh);min-height:28px;padding:2px 0;display:block;overflow-y:auto;overscroll-behavior:contain}
+.box textarea{width:100%;resize:none;border:0;outline:0;background:transparent;font-size:16px;line-height:1.5;max-height:min(180px,20vh);min-height:40px;padding:2px 0;display:block;overflow-y:auto;overscroll-behavior:contain}
 @supports (height:1dvh){.box textarea{max-height:min(180px,20dvh)}}
 .box textarea::placeholder{color:var(--muted)}
 .box .row{display:flex;align-items:center;gap:2px;margin-top:6px;margin-left:-6px}
@@ -282,9 +282,6 @@ table.md td:first-child{font-weight:500}
 .composer-tool{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--fg2);font:500 13.5px/1 var(--sans);white-space:nowrap;flex:none}
 .composer-tool[aria-pressed="true"]{background:var(--card);border-color:var(--line2);color:var(--fg)}
 .composer-tool:active{background:var(--card2)}
-.composer-tool.web-search-tool{min-height:34px;padding:0 6px;border-color:transparent;background:transparent;color:var(--muted);font-size:12.5px}
-.composer-tool.web-search-tool[aria-pressed="true"]{background:transparent;border-color:transparent;color:var(--fg)}
-.composer-tool.web-search-tool:active{background:var(--card)}
 .pop-scrim{position:absolute;inset:0;z-index:32}
 .pop{position:absolute;right:12px;width:min(340px,calc(100% - 24px));max-height:72%;overflow-y:auto;background:var(--paper);border:1px solid var(--line);border-radius:var(--r-l);box-shadow:var(--sh2);padding:6px;transform-origin:bottom right;animation:popin .14s ease-out}
 .pop-h{font:500 10.5px var(--mono);letter-spacing:.09em;color:var(--muted);text-transform:uppercase;padding:8px 10px 4px}
@@ -3425,25 +3422,20 @@ const OpenModels = (() => {
   function voiceReady(snap = offlineSnapshot()) {
     return !!(native() && snap.backend === 'offline' && snap.model && loaded === snap.model && !busy && !importing);
   }
-  function webSearchEnabled() { return setting('openModelsWebSearch', false) === true; }
   function thinkingEnabled() { return setting('openModelsThink', true) !== false; }
+  function webSearchEnabled() { return backend() === 'offline' && thinkingEnabled(); }
   function setThinking(enabled) {
     if (backend() !== 'offline') return;
     S.settings.openModelsThink = enabled === true;
-    if (enabled === true) S.settings.openModelsWebSearch = true;
+    S.settings.openModelsWebSearch = enabled === true;
     save(); render();
     Bus.emit('open-models:changed', snapshot());
   }
   function setExpanded(value) { expanded = value === true; render(); Bus.emit('open-models:changed', snapshot()); }
-  function setWebSearch(enabled) {
-    if (backend() !== 'offline') return;
-    if (enabled !== true && thinkingEnabled()) S.settings.openModelsThink = false;
-    S.settings.openModelsWebSearch = enabled === true; save(); render();
-    Bus.emit('open-models:changed', snapshot());
-  }
   function ensureThinkingSearch() {
-    if (backend() === 'offline' && thinkingEnabled() && !webSearchEnabled()) {
-      S.settings.openModelsWebSearch = true; save();
+    const enabled = backend() === 'offline' && thinkingEnabled();
+    if (S.settings.openModelsWebSearch !== enabled) {
+      S.settings.openModelsWebSearch = enabled; save();
     }
   }
   function setBackend(b) {
@@ -3584,7 +3576,7 @@ const OpenModels = (() => {
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, setWebSearch, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
     isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
 })();
 
@@ -3592,7 +3584,7 @@ const OpenModels = (() => {
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, webSearchBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
@@ -3748,9 +3740,8 @@ const Chat = (() => {
     } } });
     modeMenuBtn = h('button', { class: 'mode-switch-btn', type: 'button', hidden: true, 'aria-label': 'Change mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeMenuBtn) } }, icon('caret', 's'));
     thinkBtn = h('button', { class: 'composer-tool think-tool', type: 'button', hidden: true, 'aria-label': 'Show local model reasoning', on: { click: () => OpenModels.setThinking(!OpenModels.thinkingEnabled()) } }, icon('brain', 's'), h('span', {}, 'Think'));
-    webSearchBtn = h('button', { class: 'composer-tool web-search-tool', type: 'button', hidden: true, 'aria-label': 'Web Search', on: { click: () => OpenModels.setWebSearch(!OpenModels.webSearchEnabled()) } }, h('span', {}, 'Web Search'));
     modeTop = h('div', { class: 'box-top', hidden: true }, modeBtn, modeMenuBtn);
-    composerRow = h('div', { class: 'row' }, plus, thinkBtn, webSearchBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
+    composerRow = h('div', { class: 'row' }, plus, thinkBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
     drawMode();
     jump = h('button', { class: 'jump', 'aria-label': 'Scroll to latest', on: { click: () => thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' }) } }, icon('arrowdown', 's'));
     callsEl = h('div', { class: 'mcalls', hidden: true });
@@ -3793,11 +3784,6 @@ const Chat = (() => {
       thinkBtn.hidden = !localOpen;
       thinkBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.thinkingEnabled()));
       thinkBtn.title = localOpen ? (OpenModels.thinkingEnabled() ? 'Local reasoning is visible' : 'Local reasoning is hidden') : '';
-    }
-    if (webSearchBtn) {
-      webSearchBtn.hidden = !localOpen;
-      webSearchBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.webSearchEnabled()));
-      webSearchBtn.title = localOpen ? (OpenModels.webSearchEnabled() ? 'Web Search on' : 'Web Search off') : '';
     }
     if (typeof OpenModels !== 'undefined') OpenModels.render();
     if (voiceBtn) {

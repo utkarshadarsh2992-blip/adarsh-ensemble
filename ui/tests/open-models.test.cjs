@@ -239,21 +239,17 @@ test('Open Models box opens import controls, mode arrow stays accessible, and Th
   assert.ok(app.document.querySelector('.box textarea'), 'message composer stays available');
   assert.match(text(app.document.querySelector('.modebtn')), /Open Models · Offline/);
   const think = app.document.querySelector('.think-tool');
-  const webSearch = app.document.querySelector('.web-search-tool');
   assert.equal(think.hidden, false);
   assert.equal(text(think), 'Think');
   assert.equal(think.getAttribute('aria-pressed'), 'true');
-  assert.equal(webSearch.hidden, false);
-  assert.equal(text(webSearch), 'Web Search', 'the composer shows only the search name');
-  assert.equal(webSearch.getAttribute('aria-pressed'), 'true', 'Think enables local Web Search automatically');
-  webSearch.click();
-  assert.equal(text(webSearch), 'Web Search');
-  assert.equal(webSearch.getAttribute('aria-pressed'), 'false');
-  assert.equal(think.getAttribute('aria-pressed'), 'false', 'turning Web Search off also turns off Think');
+  assert.equal(app.document.querySelector('.web-search-tool'), null, 'Web Search is not shown beside Think');
+  assert.equal(app.OpenModels.webSearchEnabled(), true, 'Think automatically enables Offline Web Search');
   think.click();
-  assert.equal(text(think), 'Think');
+  assert.equal(think.getAttribute('aria-pressed'), 'false');
+  assert.equal(app.OpenModels.webSearchEnabled(), false, 'turning Think off turns off automatic search');
+  think.click();
   assert.equal(think.getAttribute('aria-pressed'), 'true');
-  assert.equal(webSearch.getAttribute('aria-pressed'), 'true', 'turning Think back on re-enables Web Search');
+  assert.equal(app.OpenModels.webSearchEnabled(), true, 'turning Think back on restores automatic search');
   app.document.querySelector('.modebtn').click();
   assert.equal(host.hidden, false, 'tapping the Open Models box opens the hidden import/model controls');
   host.querySelector('.open-model-toggle').click();
@@ -271,7 +267,7 @@ test('Open Models box opens import controls, mode arrow stays accessible, and Th
   assert.equal(host.hidden, true, 'Done returns to compact composer');
   app.OpenModels.setBackend('api');
   assert.equal(think.hidden, true, 'Think is not offered in API/server mode');
-  assert.equal(webSearch.hidden, true, 'the local search toggle is not offered in API/server mode');
+  assert.equal(app.OpenModels.webSearchEnabled(), false, 'local Web Search never carries into API/server mode');
   assert.equal(calls.length, 0, 'selecting the mode must not trigger management or inference');
 });
 
@@ -320,6 +316,7 @@ test('Open Models composer textarea grows, caps to its computed viewport limit, 
   assert.equal(ta.style.height, '32px', 'clearing text lets the composer shrink');
   const css = fs.readFileSync(path.join(UI, 'src/css/app.css'), 'utf8');
   assert.ok(css.includes('max-height:min(180px,20dvh)'), 'textarea cap follows the dynamic keyboard-resized viewport');
+  assert.ok(css.includes('min-height:40px'), 'message input starts a little taller');
   assert.ok(css.includes('overflow-y:auto;overscroll-behavior:contain'), 'long input scrolls inside the textarea');
   assert.ok(css.includes('max-height:min(32dvh,380px)'), 'expanded model controls are bounded to the dynamic viewport');
 });
