@@ -449,9 +449,10 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
         try { ws?.close(1000, "bye") } catch (_: Exception) { }
         ws = null
         val detail = listOfNotNull(message, lastWhy, trace.takeLast(3).joinToString(" ")).joinToString(" ").lowercase()
+        val triedKeys = (keyIndex + 1).coerceAtMost(keySlots.size)
         val userMessage = when {
             Regex("\\b429\\b|quota|resource[_ ]exhausted|billing|rate limit").containsMatchIn(detail) ->
-                "Gemini Live ka quota ya billing limit hit hua. Sab configured keys try ho chuki hain; Controller mein Gemini key/quota check karein."
+                "Gemini Live ka quota ya billing limit hit hua. Is phone par $triedKeys distinct configured Gemini key${if (triedKeys == 1) "" else "s"} try hui; Controller sync aur Gemini project quota check karein."
             "thinking level must be specified" in detail || "thinkingconfig" in detail ->
                 "Adarsh Live model setup compatible nahi hai. App ko latest build par update karke dobara try karein."
             "api key" in detail || "api_key" in detail || "unauthenticated" in detail || Regex("\\b401\\b").containsMatchIn(detail) ->
@@ -483,7 +484,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
             keyIndex = nextIndex
             key = keySlots[nextIndex]
             keyRotationPending.set(false)
-            say(JSONObject().put("type", "notice").put("message", "Gemini Live key limit mila; agla configured key try kar raha hoon…"))
+            say(JSONObject().put("type", "notice").put("message", "Gemini Live key limit mila; agla configured key try kar raha hoon (${nextIndex + 1}/${keySlots.size})…"))
             reconnect(model)
         }
         return true

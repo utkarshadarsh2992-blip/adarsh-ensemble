@@ -821,11 +821,16 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
 /* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
-.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans)}
-.open-model-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(38vh,430px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@supports (height:1dvh){.open-model-host{max-height:min(38dvh,430px)}}
+.open-model-host.collapsed{margin:0 0 8px;padding:8px 10px;max-height:none;overflow:visible}
+.open-model-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .open-model-head b{font:600 13px/1.2 var(--mono);letter-spacing:.04em;color:var(--sel);text-transform:uppercase}
 .open-model-head small,.open-model-note,.open-model-device{color:var(--muted);font-size:12.5px;line-height:1.4;margin:0}
+.open-model-host.collapsed .open-model-head{margin:0}
+.open-model-host.collapsed .open-model-head small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-model-toggle{flex:none;min-height:30px;padding:0 9px;font-size:11px}
 .open-model-active{font:500 10px/1 var(--mono);color:var(--sel);white-space:nowrap;padding-top:3px}
 .open-model-backend{margin-bottom:10px}
 .open-model-body{display:flex;flex-direction:column;gap:9px}

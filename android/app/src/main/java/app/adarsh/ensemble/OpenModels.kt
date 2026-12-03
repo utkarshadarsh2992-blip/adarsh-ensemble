@@ -257,7 +257,7 @@ class OpenModels(
     private fun importUri(requestId: String, uri: Uri) {
         val name = displayName(uri) ?: "model.gguf"
         val lower = name.lowercase()
-        if (!lower.endsWith(".gguf") || SPLIT_NAME.matches(lower)) throw IllegalArgumentException("Only a single-file .gguf is supported")
+        if (isMultiPartGgufName(lower)) throw IllegalArgumentException("Split GGUF part mila; ek complete single-file model choose karein.")
         val claimed = try { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L } catch (_: Exception) { -1L }
         val initialFree = freeStorage()
         val allowed = maxModelBytes(initialFree)
@@ -499,6 +499,11 @@ class OpenModels(
     private fun displayName(uri: Uri): String? = try {
         if (uri.scheme == "content") context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c: Cursor -> if (c.moveToFirst()) c.getString(0) else null } else uri.lastPathSegment
     } catch (_: Exception) { uri.lastPathSegment }
+    private fun isMultiPartGgufName(name: String): Boolean {
+        if (SPLIT_PART_NAME.matches(name)) return true
+        val total = SPLIT_SHARD_NAME.matchEntire(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: return false
+        return total > 1
+    }
     private fun metadataFile(id: String) = File(root, "$id.json")
     private fun metadata(id: String): JSONObject = try { JSONObject(metadataFile(id).readText()) } catch (_: Exception) { JSONObject().put("name", id) }
     private fun cleanupParts() { root.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() } }
@@ -542,7 +547,8 @@ class OpenModels(
         private const val DOWNLOAD_READ_TIMEOUT_MS = 30_000
         private const val DOWNLOAD_MAX_NANOS = 30L * 60L * 1_000_000_000L
         private val MODEL_ID = Regex("m_[a-f0-9]{32}")
-        private val SPLIT_NAME = Regex(".*(?:-\\d{5}-of-\\d{5}|\\.part\\d+|\\.gguf\\.part)\\.gguf$")
+        private val SPLIT_PART_NAME = Regex(".*(?:\\.part\\d+|\\.gguf\\.part)\\.gguf$")
+        private val SPLIT_SHARD_NAME = Regex(".*-\\d{5}-of-(\\d{5})\\.gguf$")
         private const val MIN_CONTEXT = 512
         private const val MAX_CONTEXT = 4096
         private const val MAX_OUTPUT = 2048

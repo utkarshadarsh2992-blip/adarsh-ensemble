@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 CPP = ROOT / "android/app/src/main/cpp/open_models_jni.cpp"
@@ -68,7 +69,11 @@ def test_import_is_document_picker_atomic_single_file_and_opaque_id():
     assert "Intent.ACTION_OPEN_DOCUMENT" in kotlin
     assert 'setType("*/*")' in kotlin
     assert "GGUF" in kotlin and "GGUF magic missing" in kotlin
-    assert "-\\\\d{5}-of-\\\\d{5}" in kotlin
+    assert "SPLIT_SHARD_NAME" in kotlin and "-\\\\d{5}-of-(\\\\d{5})" in kotlin
+    assert "private fun isMultiPartGgufName(name: String)" in kotlin
+    assert "return total > 1" in kotlin
+    assert "if (isMultiPartGgufName(lower))" in kotlin
+    assert "if (!lower.endsWith(\".gguf\")" not in kotlin
     assert ".gguf.part" in kotlin and "renameTo(target)" in kotlin
     assert '"m_" + UUID.randomUUID().toString().replace("-", "")' in kotlin
     assert 'put("loaded", loadedId)' in kotlin
@@ -76,6 +81,24 @@ def test_import_is_document_picker_atomic_single_file_and_opaque_id():
     assert "val allowed = maxModelBytes(initialFree)" in kotlin
     assert "claimed > 0 && copied != claimed" in kotlin
     assert "metaPart" in kotlin and "target.delete()" in kotlin
+
+
+def test_single_shard_gguf_name_is_not_mistaken_for_a_split_model():
+    kotlin = KOTLIN.read_text()
+    shard_expr = re.search(r'private val SPLIT_SHARD_NAME = Regex\("([^"]+)"\)', kotlin).group(1)
+    part_expr = re.search(r'private val SPLIT_PART_NAME = Regex\("([^"]+)"\)', kotlin).group(1)
+    shard_name = re.compile(shard_expr.replace("\\\\", "\\"))
+    part_name = re.compile(part_expr.replace("\\\\", "\\"))
+
+    def multipart(name):
+        if part_name.fullmatch(name):
+            return True
+        match = shard_name.fullmatch(name)
+        return bool(match and int(match.group(1)) > 1)
+
+    assert not multipart("qwen-finetune-00001-of-00001.gguf")
+    assert multipart("qwen-finetune-00001-of-00002.gguf")
+    assert multipart("qwen-finetune.part1.gguf")
 
 
 def test_strict_bounds_and_async_lifecycle_cleanup():

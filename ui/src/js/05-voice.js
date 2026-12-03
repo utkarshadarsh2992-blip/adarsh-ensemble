@@ -614,7 +614,12 @@ const Voice = (() => {
           stateEl.textContent = ev && ev.attempt > 1 ? 'Connecting… retry' : 'Connecting…';
         }
       },
-      onNotice: (m) => { if (active(token)) caption(liveUser, m); },
+      onNotice: (m) => {
+        if (!active(token)) return;
+        caption(liveUser, m); capNow();
+        /* The next key can fail before the paced caption finishes. Keep the retry notice visible separately. */
+        toast(m, { ms: 5000 });
+      },
       onSources: (sources) => { if (active(token)) showLiveSources(sources); },
       onCamera: (ev) => { if (active(token)) cameraEvent(ev); },
       onUser: (t) => {

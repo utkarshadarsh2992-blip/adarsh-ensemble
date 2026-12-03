@@ -12,6 +12,7 @@ const OpenModels = (() => {
   let error = '';
   let listed = false;
   let refreshToken = 0;
+  let expanded = false;
 
   const setting = (key, fallback) => {
     const v = S && S.settings ? S.settings[key] : undefined;
@@ -157,8 +158,17 @@ const OpenModels = (() => {
     const b = backend(), snap = snapshot();
     host.hidden = !isMode();
     if (host.hidden) return;
-    host.replaceChildren(
-      h('div', { class: 'open-model-head' }, h('div', {}, h('b', {}, 'Open Models'), h('small', {}, 'Explicit model selection · no automatic downloads')), h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API')),
+    const chosen = models.find(m => m.id === snap.model);
+    const summary = b === 'offline'
+      ? (chosen ? (chosen.name || 'Offline model') + ' · ' + (loaded === snap.model ? 'loaded' : 'not loaded') : snap.model ? 'Selected offline model' : 'Choose or import a model')
+      : (chosen ? (chosen.name || chosen.model || chosen.id) : 'Choose a Controller model');
+    host.classList.toggle('collapsed', !expanded);
+    host.replaceChildren(h('div', { class: 'open-model-head' },
+      h('div', {}, h('b', {}, 'Open Models'), h('small', {}, expanded ? 'Explicit model selection · no automatic downloads' : summary)),
+      h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API'),
+      h('button', { class: 'btn ghost open-model-toggle', type: 'button', 'aria-expanded': String(expanded), 'aria-label': expanded ? 'Hide Open Models controls' : 'Manage Open Models', on: { click: () => { expanded = !expanded; render(); } } }, expanded ? 'Hide' : 'Manage')));
+    if (!expanded) return;
+    host.append(
       h('div', { class: 'seg open-model-backend' }, ['offline', 'api'].map(k => h('button', { type: 'button', 'aria-pressed': String(b === k), on: { click: () => setBackend(k) } }, k === 'offline' ? 'Offline' : 'API / server'))),
       b === 'offline' ? offlineView(snap) : apiView(snap)
     );

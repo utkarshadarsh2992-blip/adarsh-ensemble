@@ -242,6 +242,22 @@ test('the voice screen has a Google Live toggle that switches live <-> normal vo
   assert.match(text(app.document.querySelector('#voice .tag')), /^VOICE/);
 });
 
+test('a fast Gemini Live key retry failure cannot hide the alternate-key notice', async (t) => {
+  const calls = [];
+  const app = mount({ native: bridge(calls) });
+  t.after(() => app.close());
+  app.Voice.open();
+  await settle(20);
+  const chip = [...app.document.querySelectorAll('#voice .chipbtn')].find(b => text(b) === 'Google Live');
+  chip.click();
+  await settle(20);
+  const notice = 'Gemini Live key limit mila; agla configured key try kar raha hoon (2/2)…';
+  app.window.__adarshLive({ type: 'notice', message: notice });
+  app.window.__adarshLive({ type: 'error', message: 'Gemini Live ka quota ya billing limit hit hua.' });
+  assert.match(text(app.document.querySelector('#toasts')), /agla configured key try kar raha hoon/);
+  assert.match(text(app.document.querySelector('#voice .v-cap')), /Normal voice/);
+});
+
 test('Google Live stays visible in browser preview and is clearly Android-only', async (t) => {
   const app = mount();
   t.after(() => app.close());

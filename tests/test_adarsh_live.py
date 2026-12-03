@@ -241,6 +241,13 @@ def test_gemini_quota_rotates_configured_key_slots_without_model_fallback():
     assert "if (nextIndex !in keySlots.indices)" in LIVE
 
 
+def test_live_quota_message_reports_phone_key_count_without_revealing_keys():
+    assert "val triedKeys = (keyIndex + 1).coerceAtMost(keySlots.size)" in LIVE
+    assert "Is phone par $triedKeys distinct configured Gemini key" in LIVE
+    assert '(${nextIndex + 1}/${keySlots.size})' in LIVE
+    assert "key limit mila; agla configured key try kar raha hoon" in LIVE
+
+
 def test_extended_thinking_filler_turn_stays_thinking_until_idle():
     assert 'obj.optString("interactionStatus")' in LIVE and 'sc.optString("interactionStatus")' in LIVE
     assert '"IN_PROGRESS" -> if (!interactionInProgress)' in LIVE

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-tCpBvog4CZ0jemw6Zt1llseqiOvtzoukvtgRyGTfk78='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-ECUZdjSMgQx+0/qFMGWEvRY0jvALB/les6izRwuuf1I='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -827,11 +827,16 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 
 .think-orb{display:inline-block;width:22px;height:22px;flex:none;color:var(--fg,currentColor);vertical-align:middle}
 /* ---------- Open Models (scoped; keep the base chat/composer containment rules above intact) ---------- */
-.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans)}
-.open-model-head{display:flex;align-items:flex-start;gap:10px;margin-bottom:10px}
+.open-model-host{margin:-4px -4px 10px;padding:12px;border:1px solid color-mix(in srgb,var(--sel) 24%,var(--line));border-radius:var(--r-m);background:color-mix(in srgb,var(--sel) 5%,var(--paper));font-family:var(--sans);max-height:min(38vh,430px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+@supports (height:1dvh){.open-model-host{max-height:min(38dvh,430px)}}
+.open-model-host.collapsed{margin:0 0 8px;padding:8px 10px;max-height:none;overflow:visible}
+.open-model-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .open-model-head>div{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .open-model-head b{font:600 13px/1.2 var(--mono);letter-spacing:.04em;color:var(--sel);text-transform:uppercase}
 .open-model-head small,.open-model-note,.open-model-device{color:var(--muted);font-size:12.5px;line-height:1.4;margin:0}
+.open-model-host.collapsed .open-model-head{margin:0}
+.open-model-host.collapsed .open-model-head small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.open-model-toggle{flex:none;min-height:30px;padding:0 9px;font-size:11px}
 .open-model-active{font:500 10px/1 var(--mono);color:var(--sel);white-space:nowrap;padding-top:3px}
 .open-model-backend{margin-bottom:10px}
 .open-model-body{display:flex;flex-direction:column;gap:9px}
@@ -3352,6 +3357,7 @@ const OpenModels = (() => {
   let error = '';
   let listed = false;
   let refreshToken = 0;
+  let expanded = false;
 
   const setting = (key, fallback) => {
     const v = S && S.settings ? S.settings[key] : undefined;
@@ -3497,8 +3503,17 @@ const OpenModels = (() => {
     const b = backend(), snap = snapshot();
     host.hidden = !isMode();
     if (host.hidden) return;
-    host.replaceChildren(
-      h('div', { class: 'open-model-head' }, h('div', {}, h('b', {}, 'Open Models'), h('small', {}, 'Explicit model selection · no automatic downloads')), h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API')),
+    const chosen = models.find(m => m.id === snap.model);
+    const summary = b === 'offline'
+      ? (chosen ? (chosen.name || 'Offline model') + ' · ' + (loaded === snap.model ? 'loaded' : 'not loaded') : snap.model ? 'Selected offline model' : 'Choose or import a model')
+      : (chosen ? (chosen.name || chosen.model || chosen.id) : 'Choose a Controller model');
+    host.classList.toggle('collapsed', !expanded);
+    host.replaceChildren(h('div', { class: 'open-model-head' },
+      h('div', {}, h('b', {}, 'Open Models'), h('small', {}, expanded ? 'Explicit model selection · no automatic downloads' : summary)),
+      h('span', { class: 'open-model-active' }, b === 'offline' ? 'Local only' : 'Controller API'),
+      h('button', { class: 'btn ghost open-model-toggle', type: 'button', 'aria-expanded': String(expanded), 'aria-label': expanded ? 'Hide Open Models controls' : 'Manage Open Models', on: { click: () => { expanded = !expanded; render(); } } }, expanded ? 'Hide' : 'Manage')));
+    if (!expanded) return;
+    host.append(
       h('div', { class: 'seg open-model-backend' }, ['offline', 'api'].map(k => h('button', { type: 'button', 'aria-pressed': String(b === k), on: { click: () => setBackend(k) } }, k === 'offline' ? 'Offline' : 'API / server'))),
       b === 'offline' ? offlineView(snap) : apiView(snap)
     );
@@ -8380,7 +8395,12 @@ const Voice = (() => {
           stateEl.textContent = ev && ev.attempt > 1 ? 'Connecting… retry' : 'Connecting…';
         }
       },
-      onNotice: (m) => { if (active(token)) caption(liveUser, m); },
+      onNotice: (m) => {
+        if (!active(token)) return;
+        caption(liveUser, m); capNow();
+        /* The next key can fail before the paced caption finishes. Keep the retry notice visible separately. */
+        toast(m, { ms: 5000 });
+      },
       onSources: (sources) => { if (active(token)) showLiveSources(sources); },
       onCamera: (ev) => { if (active(token)) cameraEvent(ev); },
       onUser: (t) => {

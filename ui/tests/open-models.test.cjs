@@ -214,7 +214,7 @@ function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
   return app;
 }
 
-test('Open Models stays separate from Standard and controls are visible without an automatic catalog call', async t => {
+test('Open Models stays separate, starts compact for typing, and expands on Manage without automatic catalog calls', async t => {
   const calls = [];
   const app = mountApp(t, { native: {
     openModels: (id, json) => calls.push({ id, json: JSON.parse(json) }),
@@ -224,7 +224,18 @@ test('Open Models stays separate from Standard and controls are visible without 
   assert.equal(app.Modes.get('open_models').id, 'open_models');
   app.Modes.set('open_models');
   await wait(0);
-  assert.equal(app.document.querySelector('.open-model-host').hidden, false);
+  const host = app.document.querySelector('.open-model-host');
+  assert.equal(host.hidden, false);
+  assert.equal(host.classList.contains('collapsed'), true, 'large model controls start minimized');
+  assert.equal(host.querySelector('.open-model-body'), null, 'details do not occupy composer height while minimized');
+  assert.ok(app.document.querySelector('.box textarea'), 'message composer stays available');
+  const manage = host.querySelector('.open-model-toggle');
+  assert.equal(manage.getAttribute('aria-expanded'), 'false');
+  manage.click();
+  assert.equal(host.querySelector('.open-model-body') !== null, true, 'Manage opens model controls');
+  assert.equal(host.querySelector('.open-model-toggle').getAttribute('aria-expanded'), 'true');
+  host.querySelector('.open-model-toggle').click();
+  assert.equal(host.classList.contains('collapsed'), true, 'Hide returns to compact composer');
   assert.equal(calls.length, 0, 'selecting the mode must not trigger management or inference');
   assert.equal(app.document.querySelector('.open-model-active').textContent, 'Local only');
 });
