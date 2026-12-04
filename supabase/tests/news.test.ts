@@ -142,6 +142,21 @@ Deno.test('news-api list filters score and region before limit and paginates wit
   assertEquals(next.items.map((x:any)=>x.id),['page20']);assertEquals(next.more,false);
 });
 
+Deno.test('News list surfaces scoring blockage and pending rows without changing item timestamps',async()=>{
+  Deno.env.set('APP_SECRET','test-app-secret-123');
+  const store=new MemoryStore();
+  const original='2026-12-01T10:00:00.000Z';
+  await store.insertItem({id:'pending-news',title:'New story awaiting scoring',status:'new',created_at:original} as any);
+  await store.setKV('news:scoring:health',{status:'blocked',updated_at:'2026-12-04T15:00:00.000Z',claimed:12,scored:0,error:'Groq keys unavailable'});
+  const req=new Request('http://news.test',{method:'POST',headers:{'content-type':'application/json','x-app-secret':'test-app-secret-123'},body:JSON.stringify({action:'list',filter:'all',limit:20})});
+  const result:any=await (await handleApi(req,store,fetch,new Date('2026-12-04T15:10:00.000Z'))).json();
+  assertEquals(result.scoring_pending,true);
+  assertEquals(result.scoring_health.status,'blocked');
+  assertEquals(result.scoring_health.error,'Groq keys unavailable');
+  assertEquals(result.pending_since,original);
+  assertEquals((await store.getItem('pending-news'))?.created_at,original);
+});
+
 Deno.test('patterns validation drops unknown ids and single-region claims, caps six, and takes URLs from DB',()=>{
   const items=[patternItem('in','IN',1),patternItem('cn','CN',2),patternItem('us','US',3),patternItem('eu','EU',4)];
   const valid=(i:number)=>({title:`Pattern ${i}`,pattern:'Events point to one move.',type:'ai-race',signal:'strong',regions:[{region:'IN',what:'India move',item_ids:['in']},{region:'CN',what:'China move',item_ids:['cn']}],why_it_matters:'AI signal',watch_next:'Next launch',assumption:'May be correlation.'});

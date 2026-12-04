@@ -580,8 +580,8 @@ STREAM_PROVIDERS = frozenset(
 # TCP keep-alive probes after this many silent seconds on every model connection (llm.make_client): keeps the
 # phone's / carrier's NAT entry alive while a model is still queued or thinking. 0 = off.
 TCP_KEEPALIVE_S = int(os.getenv("TCP_KEEPALIVE_S", "15"))
-# How long ONE model attempt (one model on one key) may take before the chain moves on. Plain request: until the whole
-# answer arrives. Streamed providers (above): the longest silent gap; the whole stream may take at most 2x.
+# Hard elapsed limit for ONE model attempt (one model on one key), in addition to HTTPX's per-phase idle timeouts.
+# Streamed providers (above) also bound the longest silent gap; the caller's hard deadline caps total stream time.
 # MODEL_TIMEOUT_S overrides the default per registry label (all keys of that model); MODEL_TIMEOUTS="label=secs,..."
 # adds or changes entries. A caller that passes its own short timeout (guard, grounding check, Standard agent,
 # classifier) keeps it: those steps must fail fast. Every stage still has its own total limit (PANEL_TIMEOUT_S).

@@ -107,6 +107,7 @@ def test_offline_is_explicit_local_only_and_never_falls_back():
 
 def test_selected_model_uses_exact_provider_args_and_no_fallback(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setitem(config.REMOTE_MODE_TIMEOUTS, "standard", 42.0)
     seen = {}
 
     async def fake_single(client, spec, messages, **kwargs):
@@ -131,7 +132,7 @@ def test_selected_model_uses_exact_provider_args_and_no_fallback(monkeypatch):
     assert seen["spec"].provider == "groq"
     assert seen["spec"].model == "openai/gpt-oss-120b"
     assert seen["spec"].fallbacks == ()
-    assert seen["kwargs"] == {"temperature": 0.7, "max_tokens": 512, "budget": config.STANDARD_TIMEOUT_S, "include_reasoning": True}
+    assert seen["kwargs"] == {"temperature": 0.7, "max_tokens": 512, "budget": 42.0, "include_reasoning": True}
 
 
 def test_history_is_bounded_and_respects_current_chat_local_only_and_private_flags(monkeypatch):

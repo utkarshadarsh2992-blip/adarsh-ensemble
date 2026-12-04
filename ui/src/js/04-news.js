@@ -16,7 +16,7 @@ const News = (() => {
   const VER = { confirmed: ['good', 'PAKKA'], partly: ['warn', 'KUCH PAKKA'], single: ['warn', 'EK SOURCE'], 'state-only': ['bad', 'SIRF SARKARI'], unconfirmed: ['bad', 'UNCONFIRMED'] };
   const ACTN = { launch: 'launch', model: 'model', datacentre: 'data centre', funding: 'funding', acquisition: 'acquisition', partnership: 'partnership', ipo: 'IPO', layoffs: 'layoffs', policy: 'policy', research: 'research', incident: 'incident' };
   const ACTIONS = ['list', 'get', 'top', 'patterns', 'mark', 'telegram_copy', 'ping'];
-  const V = { filter: 'all', mode: 'feed', items: [], patterns: null, more: false, busy: false, patternBusy: false, patternRepoll: 0, patternPollCount: 0, offline: false };
+  const V = { filter: 'all', mode: 'feed', items: [], patterns: null, more: false, busy: false, patternBusy: false, patternRepoll: 0, patternPollCount: 0, offline: false, scoringHealth: null, scoringPending: false, pendingSince: '' };
   let topCache = null, pendSeq = 0;
   const pending = {};
   const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n) : '');
@@ -260,6 +260,20 @@ const News = (() => {
         strip.replaceChildren();
         return;
       }
+      if (V.scoringPending) {
+        const health = V.scoringHealth || {};
+        const reason = str(health.error, 140);
+        const state = str(health.status, 20);
+        let message = 'Nayi stories scoring ka wait kar rahi hain. Feed sirf scored stories dikhata hai, isliye date ko current nahi dikhaya gaya.';
+        if (state === 'blocked') message = 'News scoring ruki hui hai' + (reason ? ': ' + reason : '.') + ' Feed sirf scored stories dikhata hai. Controller mein doosri Groq key add karein ya quota reset ka wait karein.';
+        else if (state === 'running') {
+          const age = Date.now() - Date.parse(health.updated_at || '');
+          message = Number.isFinite(age) && age > 30 * 60e3
+            ? 'News scoring status purana hai aur nayi stories queue mein hain. Scorer ya Groq key/quota ko Controller mein check karein.'
+            : 'Nayi stories scoring mein hain; scored feed update hone tak purani verified stories hi dikhengi.';
+        }
+        note.hidden = false; note.classList.add('nw-scoring-note'); note.textContent = message;
+      } else note.classList.remove('nw-scoring-note');
       chips.hidden = false; patternRefresh.hidden = true; patternRefresh.disabled = true;
       list.replaceChildren(...V.items.map(it => card(it, paint)));
       if (!V.items.length) list.append(h('p', { class: 'muted nw-empty' }, V.busy ? 'Padh raha hoon…' : 'Is filter mein abhi koi khabar nahi.'));
@@ -302,12 +316,16 @@ const News = (() => {
       if (V.busy) return;
       V.busy = true; note.hidden = true;
       /* keep the current cards on screen (dimmed) while the new list loads, so a refresh or a filter tap never blanks the screen */
-      const prevSig = append ? '' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      const statusSig = () => (V.scoringPending ? 'pending:' : 'clear:') + str(V.scoringHealth && V.scoringHealth.status, 20) + ':' + str(V.scoringHealth && V.scoringHealth.updated_at, 40) + ':' + str(V.scoringHealth && V.scoringHealth.error, 140);
+      const prevSig = append ? '' : V.filter + '|' + statusSig() + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
       if (!append) { list.classList.add('nw-loading'); if (!V.items.length) paint(); }
       const before = append && V.items.length ? V.items[V.items.length - 1].created_at : undefined;
       const r = await call('list', { filter: V.filter, limit: 20, before });
       V.busy = false;
       if (r && r.ok !== false && Array.isArray(r.items)) {
+        V.scoringPending = r.scoring_pending === true;
+        V.pendingSince = str(r.pending_since, 40);
+        V.scoringHealth = r.scoring_health && typeof r.scoring_health === 'object' ? r.scoring_health : null;
         const got = normList(r.items); V.more = !!r.more && got.length > 0;
         if (append || got.length) {
           V.items = append ? V.items.concat(got) : got; V.offline = false;
@@ -337,7 +355,7 @@ const News = (() => {
         note.hidden = false; note.textContent = (r && r.error) || 'News nahi aayi.'; if (V.offline) note.textContent += ' Purani list dikha raha hoon.';
       }
       list.classList.remove('nw-loading');
-      const nextSig = append ? '-' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      const nextSig = append ? '-' : V.filter + '|' + statusSig() + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
       if (nextSig !== prevSig || V.lastPaintFilter !== V.filter) paint();
       else more.hidden = !V.more;
     };

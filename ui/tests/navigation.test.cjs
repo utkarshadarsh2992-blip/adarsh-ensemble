@@ -77,8 +77,8 @@ test('Website is hidden from app navigation and direct stale routes stay closed'
   assert.equal(app.document.querySelector('[data-nav="site"]'), null, 'Website is absent from the drawer');
   app.App.drawer(false);
   vm.runInContext('Modes.open(document.querySelector(".modebtn"))', app.dom.getInternalVMContext());
-  const menu = app.document.querySelector('[aria-label="Choose a mode"]');
-  assert.ok(menu, 'mode picker opened');
+  const menu = app.document.querySelector('[aria-label="Choose a provider and model"]');
+  assert.ok(menu, 'provider/model picker opened');
   assert.equal([...menu.querySelectorAll('[role="menuitem"]')].some(item => /Website/.test(text(item))), false, 'Website is absent from the mode picker');
   app.App.show('site');
   assert.equal(app.App.view, 'chat', 'direct or stale Website routes are rejected');

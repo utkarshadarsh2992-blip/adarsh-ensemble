@@ -472,3 +472,19 @@ test('stale Patterns view keeps polling until the fresh cache arrives', async ()
   assert.match(text(m.document.querySelector('#v-news')), /Compute buildout/);
   m.close();
 });
+
+
+test('News feed surfaces blocked scoring without making old story dates look current', async () => {
+  const original = '2026-12-01T10:00:00.000Z';
+  const a = api({ list: { ok: true, items: [item({ id: 'old-scored', title: 'Older scored story', created_at: original })], more: false,
+    scoring_pending: true, pending_since: '2026-12-04T15:00:00.000Z',
+    scoring_health: { status: 'blocked', updated_at: '2026-12-04T15:00:00.000Z', claimed: 12, scored: 0, error: 'Groq keys unavailable' } } });
+  const m = mount({ fetchImpl: a.f, ls: CFG });
+  await open(m);
+  const note = m.document.querySelector('#v-news .nw-note');
+  assert.equal(note.hidden, false);
+  assert.match(text(note), /Groq keys unavailable/);
+  assert.match(text(note), /doosri Groq key|quota reset/i);
+  assert.match(text(m.document.querySelector('#v-news')), /Older scored story/);
+  m.close();
+});

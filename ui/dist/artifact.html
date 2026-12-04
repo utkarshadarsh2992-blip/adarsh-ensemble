@@ -276,6 +276,9 @@ table.md td:first-child{font-weight:500}
 .modebtn.on[aria-expanded="true"],.modebtn.on:active{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
 .modebtn.open-model-mode{max-width:min(72vw,calc(100% - 42px));color:var(--fg2);background:var(--card)}
 .modebtn.open-model-mode:hover,.modebtn.open-model-mode:active,.modebtn.open-model-mode[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.main-model-group{padding:10px 12px 4px;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.main-model-loading{padding:10px 12px;margin:0;font-size:12px}
+.nw-note.nw-scoring-note{padding:10px 12px;border-left:3px solid var(--warn);border-radius:8px;background:color-mix(in srgb,var(--warn) 9%,var(--card));color:var(--fg);line-height:1.45}
 .mode-switch-btn{display:grid;width:34px;height:34px;place-items:center;flex:none;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--fg2)}
 .mode-switch-btn:hover,.mode-switch-btn:active,.mode-switch-btn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
 .mode-switch-btn[hidden]{display:none}
@@ -3424,10 +3427,14 @@ const Modes = (() => {
       ] }
   ];
 
+  /* Old mode IDs remain readable by internal legacy screens, but are no longer offered in main chat. */
+  if (S.settings.mode && !['standard', 'open_models'].includes(S.settings.mode)) {
+    S.settings.mode = 'standard'; save();
+  }
   const get = (id) => MODES.find(m => m.id === id) || MODES[0];
   const current = () => get(S.settings.mode);
   const variant = (m = current()) => (m.variants ? m.variants.find(v => v.std === (S.settings.stdStyle || '2.9')) || m.variants[0] : null);
-  const label = (m = current()) => { const v = variant(m); return v ? v.name : m.name; };
+  const label = (m = current()) => m.id === 'standard' ? (S.settings.mainModelName || S.settings.mainModel || 'gpt-oss-120b') : m.name;
   function set(id) {
     const m = get(id); if (S.settings.mode === m.id) return;
     S.settings.mode = m.id; save(); vibe(); Bus.emit('mode:changed', m);
@@ -3444,7 +3451,7 @@ const Modes = (() => {
   function onKey(e) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const items = $$('.pop-item', layer); if (!items.length) return;
+    const items = $$('.pop-item:not(:disabled)', layer); if (!items.length) return;
     e.preventDefault();
     const at = items.indexOf(document.activeElement);
     const next = e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
@@ -3455,37 +3462,65 @@ const Modes = (() => {
     anchorBtn = btn;
     const phone = $('#phone'), box = btn.closest('.box') || btn;
     const bottom = Math.max(8, Math.round(phone.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 8));
-    const now = current().id, nowStd = S.settings.stdStyle || '2.9';
-    const item = (m, v) => {
-      const on = m.id === now && (!v || v.std === nowStd);
-      return h('button', { class: 'pop-item', role: 'menuitemradio', 'aria-checked': String(on), on: { click: () => {
-        if (v && S.settings.stdStyle !== v.std) { S.settings.stdStyle = v.std; save(); vibe(); Bus.emit('std:changed', v.std); }   /* style only: background voice keeps running */
-        set(m.id); close();
-      } } },
-        h('span', { class: 'pi-ic' }, v ? h('span', { class: 'pi-v' }, v.std) : icon(m.ic)),
-        h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc)),
+    const now = current().id, selected = S.settings.mainModel || 'gpt-oss-120b';
+    const list = h('div', { class: 'main-model-list' }, h('p', { class: 'muted main-model-loading' }, 'Loading available models…'));
+    const modelItem = (m) => {
+      const on = m.id === selected, ready = m.ready === true;
+      return h('button', { class: 'pop-item main-model-item', role: 'menuitemradio', disabled: !ready,
+        'aria-checked': String(on), on: { click: () => {
+          S.settings.mainModel = m.id; S.settings.mainModelName = m.name || m.id; save();
+          if (current().id !== 'standard') set('standard');
+          vibe(); Bus.emit('main-model:changed', m); close();
+        } } },
+        h('span', { class: 'pi-ic' }, icon('sparkle')),
+        h('span', { class: 'pi-t' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (ready ? '' : (m.reason === 'disabled' ? ' · Disabled in Controller' : ' · Provider key missing')))),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
+    };
+    const fillModels = (models) => {
+      list.replaceChildren();
+      if (!models.length) list.append(h('p', { class: 'muted main-model-loading' }, 'No registry models were returned. Connect the Controller backend and try again.'));
+      let provider = '';
+      for (const m of models) {
+        const p = String(m.provider || 'Other');
+        if (p !== provider) { provider = p; list.append(h('div', { class: 'main-model-group' }, provider.replace(/_/g, ' '))); }
+        list.append(modelItem(m));
+      }
+      if (models.length && !models.some(m => m.ready === true)) list.append(h('p', { class: 'muted main-model-loading' }, 'No models are ready. Add or enable a provider key in Controller.'));
     };
     const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
       h('span', { class: 'pi-ic' }, icon('globe')),
       h('span', { class: 'pi-t' }, h('b', {}, 'Website'), h('small', {}, 'Build, preview and export a website.')),
       h('span', { class: 'pi-ck' })) : null;
+    const openModels = h('button', { class: 'pop-item open-model-entry', role: 'menuitem', on: { click: () => { set('open_models'); close(); } } },
+      h('span', { class: 'pi-ic' }, icon('server')),
+      h('span', { class: 'pi-t' }, h('b', {}, 'Open Models'), h('small', {}, 'Separate local GGUF or manual server setup.')),
+      h('span', { class: 'pi-ck' }, now === 'open_models' ? icon('check', 's') : null));
     const manageModels = now === 'open_models' ? h('button', { class: 'pop-item open-model-manage-item', role: 'menuitem', on: { click: () => {
       OpenModels.setExpanded(!OpenModels.isExpanded()); close();
     } } }, h('span', { class: 'pi-ic' }, icon('sliders')),
       h('span', { class: 'pi-t' }, h('b', {}, OpenModels.isExpanded() ? 'Hide model controls' : 'Manage Open Models'), h('small', {}, 'Import or switch models.')),
       h('span', { class: 'pi-ck' })) : null;
-    const menu = h('div', { class: 'pop', role: 'menu', 'aria-label': 'Choose a mode', style: 'bottom:' + bottom + 'px' },
-      h('div', { class: 'pop-h' }, 'Mode'),
-      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), manageModels, ...(website ? [website] : []));
+    const menu = h('div', { class: 'pop main-model-pop', role: 'menu', 'aria-label': 'Choose a provider and model', style: 'bottom:' + bottom + 'px' },
+      h('div', { class: 'pop-h' }, 'Provider & model'), list, openModels, manageModels, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');
     document.addEventListener('keydown', onKey, true);
-    const first = $('.pop-item[aria-checked="true"]', menu) || $('.pop-item', menu); if (first) first.focus({ preventScroll: true });
+    openModels.focus({ preventScroll: true });
+    const requestLayer = layer;
+    Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} }).then((result) => {
+      if (layer !== requestLayer) return;
+      if (!result || !Array.isArray(result.models)) throw new Error('Provider catalog is unavailable.');
+      fillModels(result.models);
+      const first = $('.pop-item[aria-checked="true"]:not(:disabled)', menu) || $('.pop-item:not(:disabled)', menu);
+      if (first) first.focus({ preventScroll: true });
+    }).catch((error) => {
+      if (layer !== requestLayer) return;
+      list.replaceChildren(h('p', { class: 'muted main-model-loading' }, String(error && error.message || 'Provider catalog is unavailable.')));
+    });
   }
 
-  return { list: () => MODES, get, current, variant, label, set, open, close, isOpen: () => !!layer };
+  return { list: () => MODES.filter(m => ['standard', 'open_models'].includes(m.id)), get, current, variant, label, set, open, close, isOpen: () => !!layer };
 })();
 
 'use strict';
@@ -4061,6 +4096,7 @@ const Chat = (() => {
     Bus.on('calls:changed', () => { drawCalls(); renderThread(); });
     Bus.on('mode:changed', onMode);
     Bus.on('std:changed', drawMode);
+    Bus.on('main-model:changed', drawMode);
     renderThread(); drawCalls();
   }
   function drawMode() {
@@ -4078,7 +4114,7 @@ const Chat = (() => {
         modeBtn.setAttribute('aria-expanded', String(OpenModels.isExpanded()));
         modeMenuBtn.setAttribute('aria-label', 'Change mode');
       } else {
-        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
+        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Model: ' + Modes.label(m) + '. Change provider or model');
         modeBtn.setAttribute('aria-expanded', 'false'); composerRow.insertBefore(modeBtn, micBtn);
       }
     }
@@ -4761,6 +4797,7 @@ const Chat = (() => {
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const localVoice = !!(meta && meta.localVoice === true);
     const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'gpt-oss-120b') : null;
     const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
@@ -4775,20 +4812,20 @@ const Chat = (() => {
     const um = { id: uid('m'), role: 'user', text, ts: Date.now(), requestSource: source, atts: files.map(a => ({ id: a.id, name: a.name, kind: a.kind })) };
     if (night) um.briefing = true;
     if (openSnapshot && openSnapshot.backend === 'offline') um.localOnly = true;
-    requestMeta.set(um, { source, answers, openModels: openSnapshot, localVoice });
+    requestMeta.set(um, { source, answers, openModels: openSnapshot, localVoice, mainModel });
     busy = true; // a second submission cannot race asynchronous FileReader work
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
     if (textOverride == null) { ta.value = ''; pending = []; }
     drawAtts(); onInput();
     const attachments = await Promise.all(files.map(readAtt));
-    await runBackend(c, { text, attachments, meta, source, answers, modeId, openModels: openSnapshot });
+    await runBackend(c, { text, attachments, meta, source, answers, modeId, openModels: openSnapshot, mainModel });
   }
   function pushUser(c, um) {
     if (!c.msgs.length && um.text) c.title = um.text.slice(0, 42);
     c.msgs.push(um); c.ts = Date.now(); save(); Bus.emit('chats:changed'); renderThread();
   }
-  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null }) {
+  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null, mainModel = null }) {
     if (modeId === 'open_models') {
       openModels = openModels || (typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null);
       const check = typeof OpenModels !== 'undefined' ? OpenModels.valid(openModels) : { ok: false, error: 'Open Models is unavailable.' };
@@ -4867,7 +4904,7 @@ const Chat = (() => {
       }
       const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
         ? { chatId: c.id, mode: 'open_models', text: localOpen ? modelText : text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: localOpen ? (({ think, ...cfg }) => cfg)(openModels) : openModels, meta: { voice: !!(meta && meta.voice) }, source: 'auto', answers: [], ...(searchRequested ? { offline_search_status: toolStatus, offline_tool_mode: verifyRequest ? 'verify' : 'search', offline_evidence: toolEvidence || [] } : {}), ...(localOpen && localContext ? { offline_local_context: localContext } : {}) }
-        : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
+        : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' }, ...(mainModel ? { main_model: mainModel } : {}) };
       const res = await Backend.send(request,
         { signal, onProgress: (s) => {
           /* Native Open Models deltas are cumulative and must be consumed before generic call events. */
@@ -6495,7 +6532,7 @@ const News = (() => {
   const VER = { confirmed: ['good', 'PAKKA'], partly: ['warn', 'KUCH PAKKA'], single: ['warn', 'EK SOURCE'], 'state-only': ['bad', 'SIRF SARKARI'], unconfirmed: ['bad', 'UNCONFIRMED'] };
   const ACTN = { launch: 'launch', model: 'model', datacentre: 'data centre', funding: 'funding', acquisition: 'acquisition', partnership: 'partnership', ipo: 'IPO', layoffs: 'layoffs', policy: 'policy', research: 'research', incident: 'incident' };
   const ACTIONS = ['list', 'get', 'top', 'patterns', 'mark', 'telegram_copy', 'ping'];
-  const V = { filter: 'all', mode: 'feed', items: [], patterns: null, more: false, busy: false, patternBusy: false, patternRepoll: 0, patternPollCount: 0, offline: false };
+  const V = { filter: 'all', mode: 'feed', items: [], patterns: null, more: false, busy: false, patternBusy: false, patternRepoll: 0, patternPollCount: 0, offline: false, scoringHealth: null, scoringPending: false, pendingSince: '' };
   let topCache = null, pendSeq = 0;
   const pending = {};
   const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n) : '');
@@ -6739,6 +6776,20 @@ const News = (() => {
         strip.replaceChildren();
         return;
       }
+      if (V.scoringPending) {
+        const health = V.scoringHealth || {};
+        const reason = str(health.error, 140);
+        const state = str(health.status, 20);
+        let message = 'Nayi stories scoring ka wait kar rahi hain. Feed sirf scored stories dikhata hai, isliye date ko current nahi dikhaya gaya.';
+        if (state === 'blocked') message = 'News scoring ruki hui hai' + (reason ? ': ' + reason : '.') + ' Feed sirf scored stories dikhata hai. Controller mein doosri Groq key add karein ya quota reset ka wait karein.';
+        else if (state === 'running') {
+          const age = Date.now() - Date.parse(health.updated_at || '');
+          message = Number.isFinite(age) && age > 30 * 60e3
+            ? 'News scoring status purana hai aur nayi stories queue mein hain. Scorer ya Groq key/quota ko Controller mein check karein.'
+            : 'Nayi stories scoring mein hain; scored feed update hone tak purani verified stories hi dikhengi.';
+        }
+        note.hidden = false; note.classList.add('nw-scoring-note'); note.textContent = message;
+      } else note.classList.remove('nw-scoring-note');
       chips.hidden = false; patternRefresh.hidden = true; patternRefresh.disabled = true;
       list.replaceChildren(...V.items.map(it => card(it, paint)));
       if (!V.items.length) list.append(h('p', { class: 'muted nw-empty' }, V.busy ? 'Padh raha hoon…' : 'Is filter mein abhi koi khabar nahi.'));
@@ -6781,12 +6832,16 @@ const News = (() => {
       if (V.busy) return;
       V.busy = true; note.hidden = true;
       /* keep the current cards on screen (dimmed) while the new list loads, so a refresh or a filter tap never blanks the screen */
-      const prevSig = append ? '' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      const statusSig = () => (V.scoringPending ? 'pending:' : 'clear:') + str(V.scoringHealth && V.scoringHealth.status, 20) + ':' + str(V.scoringHealth && V.scoringHealth.updated_at, 40) + ':' + str(V.scoringHealth && V.scoringHealth.error, 140);
+      const prevSig = append ? '' : V.filter + '|' + statusSig() + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
       if (!append) { list.classList.add('nw-loading'); if (!V.items.length) paint(); }
       const before = append && V.items.length ? V.items[V.items.length - 1].created_at : undefined;
       const r = await call('list', { filter: V.filter, limit: 20, before });
       V.busy = false;
       if (r && r.ok !== false && Array.isArray(r.items)) {
+        V.scoringPending = r.scoring_pending === true;
+        V.pendingSince = str(r.pending_since, 40);
+        V.scoringHealth = r.scoring_health && typeof r.scoring_health === 'object' ? r.scoring_health : null;
         const got = normList(r.items); V.more = !!r.more && got.length > 0;
         if (append || got.length) {
           V.items = append ? V.items.concat(got) : got; V.offline = false;
@@ -6816,7 +6871,7 @@ const News = (() => {
         note.hidden = false; note.textContent = (r && r.error) || 'News nahi aayi.'; if (V.offline) note.textContent += ' Purani list dikha raha hoon.';
       }
       list.classList.remove('nw-loading');
-      const nextSig = append ? '-' : V.filter + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
+      const nextSig = append ? '-' : V.filter + '|' + statusSig() + '|' + V.items.map(x => x.id + ':' + (x.score || '') + ':' + (x.verified || '')).join(',');
       if (nextSig !== prevSig || V.lastPaintFilter !== V.filter) paint();
       else more.hidden = !V.more;
     };
@@ -9722,12 +9777,12 @@ const backendHeaders = (url) => {
   if (S.conn.token && backendTokenAllowed(url)) headers.Authorization = 'Bearer ' + S.conn.token;
   return headers;
 };
-const throwApiError = (value) => {
+const throwApiError = (value, label = 'Open Models API') => {
   const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
   if (!item || typeof item !== 'object' || item.ok !== false) return;
   const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
   const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
-  throw new Error('Open Models API error (' + code + '): ' + detail);
+  throw new Error(label + ' error (' + code + '): ' + detail);
 };
 
 const HttpBackend = {
@@ -9735,14 +9790,15 @@ const HttpBackend = {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const payload = { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, philosophy: req.philosophy || undefined };
+    const payload = req.main_models ? { main_models: req.main_models } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
     if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
     const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
     const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
-    throwApiError(result);
+    const errorLabel = req.main_models ? 'Provider catalog' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
+    throwApiError(result, errorLabel);
     return result;
   },
   async openModels(op) {
@@ -9752,7 +9808,7 @@ const HttpBackend = {
     const r = await fetch(url, { method: 'POST', headers: backendHeaders(url), body: JSON.stringify({ open_models: value }) });
     if (!r.ok) throw new Error('Controller model catalog error: HTTP ' + r.status);
     const j = await r.json(); const result = Array.isArray(j) ? j[0] : (j.replies ? j.replies[0] : j);
-    throwApiError(result);
+    throwApiError(result, 'Open Models API');
     return result;
   },
   async lessons(op) {

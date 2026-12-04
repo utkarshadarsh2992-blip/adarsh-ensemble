@@ -270,6 +270,9 @@ table.md td:first-child{font-weight:500}
 .modebtn.on[aria-expanded="true"],.modebtn.on:active{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
 .modebtn.open-model-mode{max-width:min(72vw,calc(100% - 42px));color:var(--fg2);background:var(--card)}
 .modebtn.open-model-mode:hover,.modebtn.open-model-mode:active,.modebtn.open-model-mode[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
+.main-model-group{padding:10px 12px 4px;color:var(--muted);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.main-model-loading{padding:10px 12px;margin:0;font-size:12px}
+.nw-note.nw-scoring-note{padding:10px 12px;border-left:3px solid var(--warn);border-radius:8px;background:color-mix(in srgb,var(--warn) 9%,var(--card));color:var(--fg);line-height:1.45}
 .mode-switch-btn{display:grid;width:34px;height:34px;place-items:center;flex:none;border:1px solid var(--line);border-radius:50%;background:var(--card);color:var(--fg2)}
 .mode-switch-btn:hover,.mode-switch-btn:active,.mode-switch-btn[aria-expanded="true"]{background:var(--card2);color:var(--fg)}
 .mode-switch-btn[hidden]{display:none}

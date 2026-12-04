@@ -133,12 +133,12 @@ const backendHeaders = (url) => {
   if (S.conn.token && backendTokenAllowed(url)) headers.Authorization = 'Bearer ' + S.conn.token;
   return headers;
 };
-const throwApiError = (value) => {
+const throwApiError = (value, label = 'Open Models API') => {
   const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
   if (!item || typeof item !== 'object' || item.ok !== false) return;
   const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
   const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
-  throw new Error('Open Models API error (' + code + '): ' + detail);
+  throw new Error(label + ' error (' + code + '): ' + detail);
 };
 
 const HttpBackend = {
@@ -146,14 +146,15 @@ const HttpBackend = {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const payload = { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, philosophy: req.philosophy || undefined };
+    const payload = req.main_models ? { main_models: req.main_models } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
     if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
     const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
     const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
-    throwApiError(result);
+    const errorLabel = req.main_models ? 'Provider catalog' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
+    throwApiError(result, errorLabel);
     return result;
   },
   async openModels(op) {
@@ -163,7 +164,7 @@ const HttpBackend = {
     const r = await fetch(url, { method: 'POST', headers: backendHeaders(url), body: JSON.stringify({ open_models: value }) });
     if (!r.ok) throw new Error('Controller model catalog error: HTTP ' + r.status);
     const j = await r.json(); const result = Array.isArray(j) ? j[0] : (j.replies ? j.replies[0] : j);
-    throwApiError(result);
+    throwApiError(result, 'Open Models API');
     return result;
   },
   async lessons(op) {

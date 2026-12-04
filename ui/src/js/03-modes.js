@@ -72,10 +72,14 @@ const Modes = (() => {
       ] }
   ];
 
+  /* Old mode IDs remain readable by internal legacy screens, but are no longer offered in main chat. */
+  if (S.settings.mode && !['standard', 'open_models'].includes(S.settings.mode)) {
+    S.settings.mode = 'standard'; save();
+  }
   const get = (id) => MODES.find(m => m.id === id) || MODES[0];
   const current = () => get(S.settings.mode);
   const variant = (m = current()) => (m.variants ? m.variants.find(v => v.std === (S.settings.stdStyle || '2.9')) || m.variants[0] : null);
-  const label = (m = current()) => { const v = variant(m); return v ? v.name : m.name; };
+  const label = (m = current()) => m.id === 'standard' ? (S.settings.mainModelName || S.settings.mainModel || 'gpt-oss-120b') : m.name;
   function set(id) {
     const m = get(id); if (S.settings.mode === m.id) return;
     S.settings.mode = m.id; save(); vibe(); Bus.emit('mode:changed', m);
@@ -92,7 +96,7 @@ const Modes = (() => {
   function onKey(e) {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); return; }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    const items = $$('.pop-item', layer); if (!items.length) return;
+    const items = $$('.pop-item:not(:disabled)', layer); if (!items.length) return;
     e.preventDefault();
     const at = items.indexOf(document.activeElement);
     const next = e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
@@ -103,35 +107,63 @@ const Modes = (() => {
     anchorBtn = btn;
     const phone = $('#phone'), box = btn.closest('.box') || btn;
     const bottom = Math.max(8, Math.round(phone.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 8));
-    const now = current().id, nowStd = S.settings.stdStyle || '2.9';
-    const item = (m, v) => {
-      const on = m.id === now && (!v || v.std === nowStd);
-      return h('button', { class: 'pop-item', role: 'menuitemradio', 'aria-checked': String(on), on: { click: () => {
-        if (v && S.settings.stdStyle !== v.std) { S.settings.stdStyle = v.std; save(); vibe(); Bus.emit('std:changed', v.std); }   /* style only: background voice keeps running */
-        set(m.id); close();
-      } } },
-        h('span', { class: 'pi-ic' }, v ? h('span', { class: 'pi-v' }, v.std) : icon(m.ic)),
-        h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc)),
+    const now = current().id, selected = S.settings.mainModel || 'gpt-oss-120b';
+    const list = h('div', { class: 'main-model-list' }, h('p', { class: 'muted main-model-loading' }, 'Loading available models…'));
+    const modelItem = (m) => {
+      const on = m.id === selected, ready = m.ready === true;
+      return h('button', { class: 'pop-item main-model-item', role: 'menuitemradio', disabled: !ready,
+        'aria-checked': String(on), on: { click: () => {
+          S.settings.mainModel = m.id; S.settings.mainModelName = m.name || m.id; save();
+          if (current().id !== 'standard') set('standard');
+          vibe(); Bus.emit('main-model:changed', m); close();
+        } } },
+        h('span', { class: 'pi-ic' }, icon('sparkle')),
+        h('span', { class: 'pi-t' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (ready ? '' : (m.reason === 'disabled' ? ' · Disabled in Controller' : ' · Provider key missing')))),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
+    };
+    const fillModels = (models) => {
+      list.replaceChildren();
+      if (!models.length) list.append(h('p', { class: 'muted main-model-loading' }, 'No registry models were returned. Connect the Controller backend and try again.'));
+      let provider = '';
+      for (const m of models) {
+        const p = String(m.provider || 'Other');
+        if (p !== provider) { provider = p; list.append(h('div', { class: 'main-model-group' }, provider.replace(/_/g, ' '))); }
+        list.append(modelItem(m));
+      }
+      if (models.length && !models.some(m => m.ready === true)) list.append(h('p', { class: 'muted main-model-loading' }, 'No models are ready. Add or enable a provider key in Controller.'));
     };
     const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
       h('span', { class: 'pi-ic' }, icon('globe')),
       h('span', { class: 'pi-t' }, h('b', {}, 'Website'), h('small', {}, 'Build, preview and export a website.')),
       h('span', { class: 'pi-ck' })) : null;
+    const openModels = h('button', { class: 'pop-item open-model-entry', role: 'menuitem', on: { click: () => { set('open_models'); close(); } } },
+      h('span', { class: 'pi-ic' }, icon('server')),
+      h('span', { class: 'pi-t' }, h('b', {}, 'Open Models'), h('small', {}, 'Separate local GGUF or manual server setup.')),
+      h('span', { class: 'pi-ck' }, now === 'open_models' ? icon('check', 's') : null));
     const manageModels = now === 'open_models' ? h('button', { class: 'pop-item open-model-manage-item', role: 'menuitem', on: { click: () => {
       OpenModels.setExpanded(!OpenModels.isExpanded()); close();
     } } }, h('span', { class: 'pi-ic' }, icon('sliders')),
       h('span', { class: 'pi-t' }, h('b', {}, OpenModels.isExpanded() ? 'Hide model controls' : 'Manage Open Models'), h('small', {}, 'Import or switch models.')),
       h('span', { class: 'pi-ck' })) : null;
-    const menu = h('div', { class: 'pop', role: 'menu', 'aria-label': 'Choose a mode', style: 'bottom:' + bottom + 'px' },
-      h('div', { class: 'pop-h' }, 'Mode'),
-      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), manageModels, ...(website ? [website] : []));
+    const menu = h('div', { class: 'pop main-model-pop', role: 'menu', 'aria-label': 'Choose a provider and model', style: 'bottom:' + bottom + 'px' },
+      h('div', { class: 'pop-h' }, 'Provider & model'), list, openModels, manageModels, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');
     document.addEventListener('keydown', onKey, true);
-    const first = $('.pop-item[aria-checked="true"]', menu) || $('.pop-item', menu); if (first) first.focus({ preventScroll: true });
+    openModels.focus({ preventScroll: true });
+    const requestLayer = layer;
+    Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} }).then((result) => {
+      if (layer !== requestLayer) return;
+      if (!result || !Array.isArray(result.models)) throw new Error('Provider catalog is unavailable.');
+      fillModels(result.models);
+      const first = $('.pop-item[aria-checked="true"]:not(:disabled)', menu) || $('.pop-item:not(:disabled)', menu);
+      if (first) first.focus({ preventScroll: true });
+    }).catch((error) => {
+      if (layer !== requestLayer) return;
+      list.replaceChildren(h('p', { class: 'muted main-model-loading' }, String(error && error.message || 'Provider catalog is unavailable.')));
+    });
   }
 
-  return { list: () => MODES, get, current, variant, label, set, open, close, isOpen: () => !!layer };
+  return { list: () => MODES.filter(m => ['standard', 'open_models'].includes(m.id)), get, current, variant, label, set, open, close, isOpen: () => !!layer };
 })();

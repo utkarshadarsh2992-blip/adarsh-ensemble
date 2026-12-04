@@ -441,7 +441,7 @@ async def _chat(body: dict) -> dict:
                 messages,
                 temperature=options["temperature"],
                 max_tokens=options["max_tokens"],
-                budget=config.STANDARD_TIMEOUT_S,
+                budget=config.mode_timeout("standard"),
                 include_reasoning=True,
             )
 

@@ -176,6 +176,7 @@ const Chat = (() => {
     Bus.on('calls:changed', () => { drawCalls(); renderThread(); });
     Bus.on('mode:changed', onMode);
     Bus.on('std:changed', drawMode);
+    Bus.on('main-model:changed', drawMode);
     renderThread(); drawCalls();
   }
   function drawMode() {
@@ -193,7 +194,7 @@ const Chat = (() => {
         modeBtn.setAttribute('aria-expanded', String(OpenModels.isExpanded()));
         modeMenuBtn.setAttribute('aria-label', 'Change mode');
       } else {
-        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Mode: ' + Modes.label(m) + '. Change mode');
+        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Model: ' + Modes.label(m) + '. Change provider or model');
         modeBtn.setAttribute('aria-expanded', 'false'); composerRow.insertBefore(modeBtn, micBtn);
       }
     }
@@ -876,6 +877,7 @@ const Chat = (() => {
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const localVoice = !!(meta && meta.localVoice === true);
     const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'gpt-oss-120b') : null;
     const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
@@ -890,20 +892,20 @@ const Chat = (() => {
     const um = { id: uid('m'), role: 'user', text, ts: Date.now(), requestSource: source, atts: files.map(a => ({ id: a.id, name: a.name, kind: a.kind })) };
     if (night) um.briefing = true;
     if (openSnapshot && openSnapshot.backend === 'offline') um.localOnly = true;
-    requestMeta.set(um, { source, answers, openModels: openSnapshot, localVoice });
+    requestMeta.set(um, { source, answers, openModels: openSnapshot, localVoice, mainModel });
     busy = true; // a second submission cannot race asynchronous FileReader work
     pushUser(c, um);
     pasted = []; // one-shot for every submission, including live voice / typed override
     if (textOverride == null) { ta.value = ''; pending = []; }
     drawAtts(); onInput();
     const attachments = await Promise.all(files.map(readAtt));
-    await runBackend(c, { text, attachments, meta, source, answers, modeId, openModels: openSnapshot });
+    await runBackend(c, { text, attachments, meta, source, answers, modeId, openModels: openSnapshot, mainModel });
   }
   function pushUser(c, um) {
     if (!c.msgs.length && um.text) c.title = um.text.slice(0, 42);
     c.msgs.push(um); c.ts = Date.now(); save(); Bus.emit('chats:changed'); renderThread();
   }
-  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null }) {
+  async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null, mainModel = null }) {
     if (modeId === 'open_models') {
       openModels = openModels || (typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null);
       const check = typeof OpenModels !== 'undefined' ? OpenModels.valid(openModels) : { ok: false, error: 'Open Models is unavailable.' };
@@ -982,7 +984,7 @@ const Chat = (() => {
       }
       const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
         ? { chatId: c.id, mode: 'open_models', text: localOpen ? modelText : text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: localOpen ? (({ think, ...cfg }) => cfg)(openModels) : openModels, meta: { voice: !!(meta && meta.voice) }, source: 'auto', answers: [], ...(searchRequested ? { offline_search_status: toolStatus, offline_tool_mode: verifyRequest ? 'verify' : 'search', offline_evidence: toolEvidence || [] } : {}), ...(localOpen && localContext ? { offline_local_context: localContext } : {}) }
-        : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
+        : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' }, ...(mainModel ? { main_model: mainModel } : {}) };
       const res = await Backend.send(request,
         { signal, onProgress: (s) => {
           /* Native Open Models deltas are cumulative and must be consumed before generic call events. */

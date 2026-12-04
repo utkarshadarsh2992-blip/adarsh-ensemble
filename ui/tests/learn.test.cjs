@@ -142,24 +142,31 @@ test('no "Gehrai mein jao" / "Samajh gaya" buttons under a Standard 2.9 answer',
   } finally { app.close(); }
 });
 
-test('mode picker shows Standard 2.9 and 9.2; choosing one changes only the style', () => {
-  const app = mount({ settings: { mode: 'standard', stdStyle: '2.9' } });
+test('main chat picker shows provider models, hides old mode combos, and keeps Open Models separate', async () => {
+  const app = mount({ reply: req => req.main_models
+    ? { ok: true, models: [
+      { id: 'gpt-oss-120b', name: 'gpt-oss-120b', provider: 'groq', ready: true },
+      { id: 'gemini-3.8-flash', name: 'gemini-3.8-flash', provider: 'gemini', ready: true }
+    ] }
+    : { type: 'text', text: 'Pinned response.' } });
   try {
     const btn = app.document.querySelector('.modebtn');
-    assert.match(text(btn), /Standard 2\.9/);
-    btn.click();
-    const items = [...app.document.querySelectorAll('.pop-item')];
-    const names = items.map(i => text(i.querySelector('b')));
-    assert.equal(names.slice(0, 2).join(','), 'Standard 2.9,Standard 9.2');
-    assert.equal(app.document.querySelectorAll('.pi-how').length, 0, 'internal model and checking detail is hidden');
-    assert.match(text(items[0]), /Pehle chhota jawab/);
-    assert.match(text(items[1]), /Poora gehra jawab/);
-    assert.doesNotMatch(text(items[0]) + text(items[1]), /Groq only|imagine-this|trigger|mechanism|check questions/i);
-    assert.equal(items[0].getAttribute('aria-checked'), 'true');
-    items[1].click();
-    assert.equal(app.S.settings.stdStyle, '9.2');
-    assert.equal(app.S.settings.mode, 'standard');
-    assert.match(text(app.document.querySelector('.modebtn')), /Standard 9\.2/);
+    assert.match(text(btn), /gpt-oss-120b/);
+    app.Modes.open(btn);
+    await until(() => app.document.querySelector('.main-model-item'));
+    const popup = app.document.querySelector('.main-model-pop');
+    assert.match(text(popup), /Provider & model/);
+    assert.match(text(popup), /Open Models.*Separate local GGUF or manual server setup/);
+    assert.doesNotMatch(text(popup), /Physics|Business|Standard 9\.2|Standard 2\.9/);
+    assert.equal(app.Modes.list().map(m => m.id).join(','), 'standard,open_models');
+    const gemini = [...popup.querySelectorAll('.main-model-item')].find(el => text(el).includes('gemini-3.8-flash'));
+    gemini.click();
+    assert.equal(app.S.settings.mainModel, 'gemini-3.8-flash');
+    assert.equal(app.Modes.current().id, 'standard');
+    await app.Chat.submit('Explain this simply.');
+    await until(() => app.sent.some(req => req.text === 'Explain this simply.') && !app.Chat.isBusy());
+    assert.equal(app.sent.find(req => req.text === 'Explain this simply.').main_model, 'gemini-3.8-flash');
+    assert.ok(app.sent.some(req => req.main_models && req.main_models.op === 'catalog'));
   } finally { app.close(); }
 });
 

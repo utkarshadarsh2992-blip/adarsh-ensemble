@@ -15,12 +15,26 @@ import { warmPatterns } from './warm.ts';
  * under Groq's free 8k tokens-per-minute window (a 30-item batch with long
  * feed summaries hit HTTP 413 and silently stalled scoring). */
 export const SCORE_BATCH = 12;
+export const SCORING_HEALTH_KEY = 'news:scoring:health';
 const ALERT_RETRY_LIMIT = 3;
 const ALERT_RETRY_DELAYS_MS = [5 * 60_000, 15 * 60_000];
 const ALERT_RETRY_SCAN_MS = 60 * 60_000;
 
 type Scored = { items: NewsItem[]; scores: ReturnType<typeof parseScores>; tokens: number[]; failed: NewsItem[]; error?: string };
 type AlertRetry = { attempts: number; next_at: string | null };
+
+async function saveScoringHealth(store: Store, now: Date, value: Record<string, unknown>) {
+  const error = typeof value.error === 'string' ? safeFunctionError(value.error).slice(0, 140) : '';
+  try {
+    await store.setKV(SCORING_HEALTH_KEY, {
+      status: value.status,
+      updated_at: now.toISOString(),
+      claimed: Number.isSafeInteger(value.claimed) ? value.claimed : 0,
+      scored: Number.isSafeInteger(value.scored) ? value.scored : 0,
+      error,
+    });
+  } catch { /* Diagnostic persistence must never stop scoring or alerts. */ }
+}
 
 function retryKey(newsId: string): string {
   return `news:alert-retry:${newsId}`;
@@ -129,24 +143,35 @@ export async function run(store: Store, fetcher: FetchLike = fetch, now = new Da
   const notices = await markBudgetNotices(store, now);
   const currentBudget = await budget(store, now);
   const out = { claimed: 0, scored: 0, verified: 0, alerts: 0, stopped: false, budget_notices: notices };
+  await saveScoringHealth(store, now, { status: 'running' });
   if (notices.warn || notices.stop) await dispatchBudget(store, fetcher, notices.stop ? '100%' : '80%', now);
 
   // Previously verified items can retry delivery even when model scoring is stopped.
   out.alerts += await retryFailedAlerts(store, fetcher, now, settings);
   if (currentBudget.groq.state === 'stopped') {
     out.stopped = true;
+    await saveScoringHealth(store, now, { status: 'blocked', error: 'Groq daily scoring budget exhausted' });
     return out;
   }
 
   const claimed = await store.claimBatch(SCORE_BATCH);
   out.claimed = claimed.length;
-  if (!claimed.length) return out;
+  if (!claimed.length) {
+    await saveScoringHealth(store, now, { status: 'idle' });
+    return out;
+  }
   const scored = await scoreItems(store, fetcher, claimed, now);
   (out as any).error = scored.error;
   if (scored.failed.length) {
     for (const item of scored.failed) await store.updateItem(item.id, { status: 'new' });
     out.stopped = true;
   }
+  await saveScoringHealth(store, now, {
+    status: scored.failed.length ? 'blocked' : 'ok',
+    claimed: out.claimed,
+    scored: scored.items.length,
+    error: scored.error || '',
+  });
 
   for (let i = 0; i < scored.items.length; i++) {
     const item = scored.items[i];

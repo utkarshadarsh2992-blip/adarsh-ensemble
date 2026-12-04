@@ -922,7 +922,7 @@ test('AI can change app settings on command but never API keys, chats or the PIN
   await app.Chat.submit('startup animation band kar do'); assert.equal(app.S.settings.bootAnim, false);
   await app.Chat.submit('council deep karo aur depth detailed karo'); assert.equal(app.S.settings.think, 'deep'); assert.equal(app.S.settings.depth, 'detailed');
   await app.Chat.submit('model calls dikhao'); assert.equal(app.S.settings.calls, 1);
-  await app.Chat.submit('physics mode on karo'); assert.equal(app.Modes.current().id, 'physics');
+  await app.Chat.submit('physics mode on karo'); assert.equal(app.Modes.current().id, 'standard', 'retired specialist modes are not selectable from the main chat');
   await app.Chat.submit('standard mode pe jao'); assert.equal(app.Modes.current().id, 'standard');
   const chats = app.S.chats.length, lock = app.S.settings.lockOnHide;
   await app.Chat.submit('sare chats delete karo'); await app.Chat.submit('api key change karo'); await app.Chat.submit('lock on hide off karo');

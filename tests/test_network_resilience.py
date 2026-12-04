@@ -259,12 +259,60 @@ def test_a_caller_timeout_still_wins_for_every_model():
     assert {x["read_timeout"] for x in s.calls} == {60.0}
 
 
+def test_chat_enforces_hard_attempt_deadline_then_uses_next_key(monkeypatch):
+    monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, "gemini-3.8-flash", 0.02)
+
+    class DelayedFirstKey:
+        def __init__(self):
+            self.calls = []
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            key = headers["Authorization"].removeprefix("Bearer ")
+            self.calls.append((json["model"], key, timeout))
+            if key == k("gemini", 1):
+                await asyncio.sleep(0.08)  # keep the mock request pending beyond the hard attempt deadline
+            return plain()
+
+    client = DelayedFirstKey()
+    answer = run(llm.chat(client, config.use("gemini-3.8-flash", "judge", ["gpt-oss-20b"]),
+                          Q, max_tokens=128, retries=0))
+
+    assert answer == "ok"
+    assert [(model, key) for model, key, _timeout in client.calls] == [
+        (GEMINI_FLASH, k("gemini", 1)), (GEMINI_FLASH, k("gemini", 2))
+    ]
+
+
+def test_chat_single_timeout_rotates_only_to_another_key_of_the_selected_model(monkeypatch):
+    label = "gpt-oss-120b"
+    model = config.REGISTRY[label].model
+    monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, label, 0.02)
+
+    class DelayedFirstKey:
+        def __init__(self):
+            self.calls = []
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            key = headers["Authorization"].removeprefix("Bearer ")
+            self.calls.append((json["model"], key))
+            if key == k("groq", 1):
+                await asyncio.sleep(0.08)
+            return plain("selected model answered")
+
+    client = DelayedFirstKey()
+    answer = run(llm.chat_single(client, config.use(label, "open_models", ()), Q,
+                                max_tokens=128, retries=0))
+
+    assert answer == "selected model answered"
+    assert client.calls == [(model, k("groq", 1)), (model, k("groq", 2))]
+
+
 def test_controller_mode_timeout_caps_model_attempts(monkeypatch):
     monkeypatch.setitem(config.REMOTE_MODE_TIMEOUTS, "math", 45.0)
     s = Server({(GEMINI_FLASH, k("gemini", 1)): [httpx.Response(503, json={})]})
     with config.mode_timeout_scope("math"):
         assert run(ask(s, config.use("gemini-3.8-flash", "judge", ["gpt-oss-20b"]))) == "ok"
-    assert {x["read_timeout"] for x in s.calls} == {45.0}
+    assert all(44.0 < x["read_timeout"] <= 45.0 for x in s.calls)
 
 
 def test_model_timeouts_setting_is_parsed_per_label_and_shared_by_all_keys(monkeypatch):

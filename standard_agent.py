@@ -28,7 +28,7 @@ import config
 import health
 import research
 import sources as source_research
-from llm import _est_tokens, _json, _rate_info, _sem
+from llm import _est_tokens, _json, _rate_info, _sem, make_client
 from standard_sources import TurnSources
 
 MODEL_LABEL = "gpt-oss-120b"
@@ -154,14 +154,14 @@ def _standard_chain_labels() -> tuple[str, ...]:
     return enabled[:1]
 
 
-def _base_spec(label: str | None = None) -> config.ModelSpec:
+def _base_spec(label: str | None = None, *, allow_other: bool = False) -> config.ModelSpec:
     """Base Standard model, defaulting to the configured primary; a used label may include a key slot."""
     label = label or (_standard_chain_labels() or (MODEL_LABEL,))[0]
     _, sep, tail = str(label).rpartition("#")
     slot = int(tail) if sep and tail.isdigit() else 0
     base_label = config.base_label(str(label))
     spec = config.REGISTRY.get(base_label)
-    if spec is None or (spec.provider != "groq" and not getattr(config, "STANDARD_OTHER_PROVIDERS", False)):
+    if spec is None or (spec.provider != "groq" and not allow_other and not getattr(config, "STANDARD_OTHER_PROVIDERS", False)):
         raise StandardError(f"Standard chain model {base_label!r} is not a configured Groq model.")
     if slot:
         spec = config.keyed(spec, slot)
@@ -176,7 +176,7 @@ def clean(text: str) -> str:
 
 
 def _client() -> httpx.AsyncClient:
-    return httpx.AsyncClient()
+    return make_client()
 
 
 async def _wikipedia(client: httpx.AsyncClient, query: str) -> tuple[str, list[dict]]:
@@ -236,21 +236,23 @@ def _split_evidence(sources: list[dict]) -> tuple[list[dict], list[dict]]:
     return uniq[:6], evidence[:EVIDENCE_ITEMS]
 
 
-async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, tools: bool = True, web: bool = True,
+async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, selected_model: bool = False,
+                      tools: bool = True, web: bool = True,
                       max_tokens: int = 1500, effort: str = "low", temperature: float = 0.6,
                       budget: float | None = None, supplied_sources: list[dict] | None = None,
                       source_pool: TurnSources | None = None, public_question: str = "") -> dict:
     """Run the Groq-only agent. Returns {"text", "used", "searches", "wiki", "sources", "evidence", "secs"};
     evidence = short snippets of what the tools returned (for truth.check);
     raises StandardError when no Groq key could answer. `web=False` keeps Wikipedia but never sends browser_search."""
-    base = _base_spec(model_label)
+    base = _base_spec(model_label, allow_other=selected_model)
     public_question = public_question or _public_question(messages)
     source_pool = source_pool or TurnSources(public_question)
     live_required = tools and needs_live_research(public_question)
     if base.provider != "groq":
         return await _answer_other(base, messages, max_tokens=max_tokens, temperature=temperature, budget=budget,
                                    supplied_sources=supplied_sources, tools=tools, web=web,
-                                   source_pool=source_pool, public_question=public_question)
+                                   source_pool=source_pool, public_question=public_question,
+                                   strict_single=selected_model)
     prov = config.PROVIDERS["groq"]
     slots = prov.slots()
     if not slots:
@@ -364,16 +366,23 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
                             raise
                 try:
                     async with _sem("groq"):
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            reasons[spec.label] = "time budget used up"
+                            close_reservation()
+                            break
+                        attempt_timeout = max(0.001, min(config.model_timeout(spec), remaining))
                         health.note_request(spec, accounting_context)
                         request_noted = True
-                        remaining = max(0.1, deadline - time.monotonic())
-                        r = await client.post(f"{prov.url_for(slot)}/chat/completions", json=payload, headers=headers,
-                                              timeout=min(config.model_timeout(spec), remaining))
-                except httpx.HTTPError as e:
+                        async with asyncio.timeout(attempt_timeout):
+                            r = await client.post(f"{prov.url_for(slot)}/chat/completions", json=payload,
+                                                  headers=headers, timeout=attempt_timeout)
+                except (httpx.HTTPError, TimeoutError) as e:
                     close_reservation()
                     health.provider_error("groq", slot)
                     health.fail(spec, 30)
-                    reasons[spec.label] = f"network error: {type(e).__name__}"
+                    reasons[spec.label] = ("request deadline exceeded" if isinstance(e, TimeoutError)
+                                           else f"network error: {type(e).__name__}")
                     break  # server down / unreachable: next key
                 except BaseException:
                     close_reservation()
@@ -492,7 +501,8 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, t
 
 async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tokens: int, temperature: float,
                         budget: float | None, supplied_sources: list[dict] | None, tools: bool = True,
-                        web: bool = True, source_pool: TurnSources | None = None, public_question: str = "") -> dict:
+                        web: bool = True, source_pool: TurnSources | None = None, public_question: str = "",
+                        strict_single: bool = False) -> dict:
     """Owner allowed other providers (Controller): one plain call to a non-Groq Standard model over its key slots.
     Groq browser_search is unavailable here. Public-only lookups obey research/web settings, with no model fallback."""
     import llm
@@ -525,9 +535,15 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
                 sources += found
                 msgs[user_i]["content"] = str(msgs[user_i].get("content") or "") + source_pool.block(admitted)
         try:
-            text = await llm.chat(client, replace(base, fallbacks=()), msgs, temperature=temperature,
-                                  max_tokens=max_tokens, budget=max(5.0, budget - (time.monotonic() - t0)),
-                                  timeout=None)
+            remaining = max(0.001, budget - (time.monotonic() - t0))
+            if strict_single:
+                result = await llm.chat_single(client, replace(base, fallbacks=()), msgs,
+                                               temperature=temperature, max_tokens=max_tokens,
+                                               budget=remaining, include_reasoning=False)
+                text = result.get("text", "") if isinstance(result, dict) else result
+            else:
+                text = await llm.chat(client, replace(base, fallbacks=()), msgs, temperature=temperature,
+                                      max_tokens=max_tokens, budget=max(5.0, remaining), timeout=None)
         except llm.LLMError as exc:
             raise StandardError(f"{base.label} ({base.provider}) se jawab nahi aaya: {str(exc)[:200]}") from exc
     text = clean(text)
@@ -544,7 +560,8 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
 
 async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, max_tokens: int = 1500,
                  effort: str = "low", temperature: float = 0.6, budget: float | None = None,
-                 question: str | None = None, candidate_sources: list[dict] | None = None) -> dict:
+                 question: str | None = None, candidate_sources: list[dict] | None = None,
+                 model_label: str | None = None) -> dict:
     """Answer with the Standard primary model only (no model fallback)."""
     turn_messages = [dict(m) for m in messages]
     user_text = str(question) if question is not None else _public_question(turn_messages)
@@ -567,10 +584,11 @@ async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, 
         else:
             turn_messages.append({"role": "user", "content": block})
     failures = []
-    labels = _standard_chain_labels() or (MODEL_LABEL,)
+    labels = (model_label,) if model_label is not None else (_standard_chain_labels() or (MODEL_LABEL,))
     for label in labels:
         try:
             return await _answer_one(turn_messages, model_label=label, tools=tools, web=web, max_tokens=max_tokens,
+                                     selected_model=model_label is not None,
                                      effort="medium" if needs_live_research(user_text) else effort,
                                      temperature=temperature, budget=budget, supplied_sources=supplied_sources,
                                      source_pool=source_pool, public_question=user_text)

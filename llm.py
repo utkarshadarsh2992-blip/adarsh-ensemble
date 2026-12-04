@@ -160,8 +160,8 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
     collected separately; content is never inferred to be reasoning.
     finish_reason, usage and an error event are kept. A non-200 or a server that ignored stream=true and sent JSON
     is returned as it came. A stream that just stops (no finish_reason, no [DONE]) is a broken connection, not a
-    short answer: it raises like any other network error. `timeout` still bounds every silent gap; the whole
-    stream may take at most 2x timeout."""
+    short answer: it raises like any other network error. `timeout` still bounds every silent gap; callers also
+    apply a hard elapsed deadline to the whole model attempt."""
     deadline = time.monotonic() + max(2 * timeout, 60.0)
     async with client.stream("POST", url, json={**payload, "stream": True}, headers=headers, timeout=timeout) as r:
         if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
@@ -699,7 +699,7 @@ async def chat(
         for i, cand in enumerate(chain):
             if cand.label in dead:
                 continue
-            if budget and time.perf_counter() - t_start > budget:
+            if budget and time.perf_counter() - t_start >= budget:
                 reasons[cand.label] = "time budget used up"
                 out_of_time = True
                 break
@@ -714,9 +714,30 @@ async def chat(
                 mode_limit = config.active_mode_timeout()
                 if mode_limit is not None:
                     limit = min(float(limit), mode_limit)
-                text = await _try_model(client, cand, messages, temperature, max_tokens, limit,
-                                        0 if same_next else retries, boosts.get(config.base_label(cand.label)),
-                                        require_complete=require_complete)
+                attempt_limit = max(0.001, float(limit))
+                if budget:
+                    remaining = float(budget) - (time.perf_counter() - t_start)
+                    if remaining <= 0:
+                        reasons[cand.label] = "time budget used up"
+                        out_of_time = True
+                        break
+                    attempt_limit = min(attempt_limit, remaining)
+                async with asyncio.timeout(attempt_limit):
+                    text = await _try_model(client, cand, messages, temperature, max_tokens, attempt_limit,
+                                            0 if same_next else retries, boosts.get(config.base_label(cand.label)),
+                                            require_complete=require_complete)
+            except TimeoutError:
+                budget_exhausted = bool(budget and time.perf_counter() - t_start >= budget)
+                reason = "time budget used up" if budget_exhausted else f"attempt timed out after {attempt_limit:g}s"
+                reasons[cand.label] = reason
+                health.fail(cand, 30)
+                dead.add(cand.label)
+                config.emit_call({"t": "fail", "stage": health.stage(), "model": cand.label,
+                                  "provider": cand.provider, "why": reason})
+                if budget_exhausted:
+                    out_of_time = True
+                    break
+                continue
             except _Skip as e:
                 reasons[cand.label] = str(e)
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": cand.label,
@@ -826,9 +847,13 @@ async def chat_single(
                         include_reasoning=include_reasoning,
                     )
             except TimeoutError:
+                reason = f"attempt timed out after {limit:g}s"
+                reasons[candidate.label] = reason
+                dead.add(candidate.label)
+                health.fail(candidate, 30)
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
-                                  "provider": candidate.provider, "why": "selected model timed out"})
-                raise LLMError(f"{exact.label}: selected model timed out; no other model was called") from None
+                                  "provider": candidate.provider, "why": reason})
+                continue
             except _Skip as exc:
                 reasons[candidate.label] = str(exc)
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
@@ -862,4 +887,6 @@ async def chat_single(
     health.trace_add(exact, exact, False, messages=messages, secs=time.perf_counter() - started, skips=reasons)
     config.emit_call({"t": "dead", "stage": health.stage(), "model": exact.label,
                       "provider": exact.provider, "why": "selected model could not answer"})
+    if reasons and all("timed out" in reason for reason in reasons.values()):
+        raise LLMError(f"{exact.label}: selected model timed out on its configured keys; no other model was called: {reasons}")
     raise LLMError(f"{exact.role or exact.label}: selected model could not answer: {reasons}")

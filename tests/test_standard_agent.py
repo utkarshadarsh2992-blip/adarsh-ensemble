@@ -56,6 +56,12 @@ def fake_net(monkeypatch, groq_replies):
     return log
 
 
+def test_standard_client_uses_shared_model_transport(monkeypatch):
+    sentinel = object()
+    monkeypatch.setattr(standard_agent, "make_client", lambda: sentinel)
+    assert standard_agent._client() is sentinel
+
+
 def final(text, **msg):
     return 200, {"choices": [{"message": {"content": text, **msg}, "finish_reason": "stop"}],
                  "usage": {"total_tokens": 50}}
@@ -93,6 +99,37 @@ def test_controller_model_timeout_applies_to_direct_standard_groq(monkeypatch):
     log = fake_net(monkeypatch, [final("23 August 2023 ko.")])
     run(standard_agent.answer(Q, tools=False, web=False, budget=40))
     assert log[0]["read_timeout"] == 17.0
+
+
+def test_standard_hard_model_deadline_uses_next_groq_key(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
+    monkeypatch.setenv("GROQ_API_KEY_2", "gsk_two")
+    monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, "gpt-oss-120b", 0.02)
+
+    class DelayedClient:
+        def __init__(self):
+            self.calls = []
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            key = headers["Authorization"].removeprefix("Bearer ")
+            self.calls.append((key, timeout))
+            if key == "gsk_one":
+                await asyncio.sleep(0.08)
+            return httpx.Response(200, json=final("key two answered")[1])
+
+    client = DelayedClient()
+    monkeypatch.setattr(standard_agent, "_client", lambda: client)
+    result = run(standard_agent.answer(Q, tools=False, web=False, budget=5.0))
+
+    assert result["text"] == "key two answered"
+    assert [key for key, _timeout in client.calls] == ["gsk_one", "gsk_two"]
+    assert all(timeout == 0.02 for _key, timeout in client.calls)
 
 
 def test_completed_short_requests_settle_their_tpm_reservations(monkeypatch):

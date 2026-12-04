@@ -94,6 +94,15 @@ test('HTTP200 Open Models API errors reject with bounded code and message instea
   assert.notEqual(reply.text.trim(), '');
 });
 
+test('HTTP Open Models chat transport preserves the Open Models API error label', async () => {
+  const a = backendVm({ fetch: async () => ({
+    ok: true, status: 200, headers: { get: () => 'application/json' },
+    json: async () => ({ ok: false, code: 'model_unavailable', error: 'Selected model is disabled.' })
+  }) });
+  await assert.rejects(a.Backend.send({ mode: 'open_models', text: 'Explain', open_models: { backend: 'api' } }, { onProgress() {} }),
+    /Open Models API error \(model_unavailable\): Selected model is disabled\./);
+});
+
 test('Open Models retains only bounded safe metadata and displays the actual route and model', async t => {
   const app = mountApp(t, {
     settings: { mode: 'open_models', openModelsBackend: 'api', openModelsApiModel: 'alias-1' },

@@ -26,7 +26,20 @@ if(a==='list'){
   if(body.q!==undefined&&(typeof body.q!=='string'||body.q.length>120))return json({ok:false,error:'invalid query'},400,headers);
   let rows=await store.listItems(query);
   if(body.q)rows=rows.filter(x=>x.title.toLowerCase().includes(body.q.toLowerCase()));
-  return json({ok:true,items:rows.slice(0,limit).map(toItem),more:rows.length>limit},200,headers);
+  const [newRows,scoringRows,rawHealth]=await Promise.all([
+    store.listItems({status:'new',limit:1}),store.listItems({status:'scoring',limit:1}),store.getKV('news:scoring:health'),
+  ]);
+  const pending=newRows[0]||scoringRows[0]||null;
+  const allowedStatuses=['running','ok','idle','blocked','error'];
+  const scoringHealth=rawHealth&&typeof rawHealth==='object'&&!Array.isArray(rawHealth)?{
+    status:allowedStatuses.includes(String((rawHealth as any).status))?String((rawHealth as any).status):'unknown',
+    updated_at:typeof (rawHealth as any).updated_at==='string'?String((rawHealth as any).updated_at).slice(0,40):'',
+    claimed:Number.isSafeInteger((rawHealth as any).claimed)?(rawHealth as any).claimed:0,
+    scored:Number.isSafeInteger((rawHealth as any).scored)?(rawHealth as any).scored:0,
+    error:typeof (rawHealth as any).error==='string'?safeFunctionError((rawHealth as any).error).slice(0,140):'',
+  }:null;
+  return json({ok:true,items:rows.slice(0,limit).map(toItem),more:rows.length>limit,
+    scoring_health:scoringHealth,scoring_pending:Boolean(pending),pending_since:pending?.created_at||''},200,headers);
 }
 if(a==='get'){if(typeof body.id!=='string'||body.id.length>80)return json({ok:false,error:'invalid id'},400,headers);const x=await store.getItem(body.id);return x?json({ok:true,item:{...toItem(x),sources:x.sources,why:x.why}},200,headers):json({ok:false,error:'News nahi mili'},404,headers)}
 if(a==='top'){const h=Math.max(1,Math.min(168,Number(body.hours)||24)),lim=Math.max(1,Math.min(5,Number(body.limit)||5)),rows=(await store.listItems({status:'scored',since:new Date(now.getTime()-h*3600e3).toISOString(),limit:100})).sort((x,y)=>(y.score||0)-(x.score||0));return json({ok:true,items:rows.slice(0,lim).map(toItem)},200,headers)}
