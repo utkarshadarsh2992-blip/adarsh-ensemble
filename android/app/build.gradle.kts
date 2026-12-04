@@ -12,6 +12,7 @@ plugins {
 val repoRoot = rootDir.parentFile
 val engineDir = layout.buildDirectory.dir("generated/engine")
 val uiDir = layout.buildDirectory.dir("generated/ui")
+val referenceDir = layout.buildDirectory.dir("generated/appReference")
 
 android {
     namespace = "app.adarsh.ensemble"
@@ -69,6 +70,7 @@ android {
     }
 
     sourceSets["main"].assets.srcDir(uiDir)
+    sourceSets["main"].assets.srcDir(referenceDir)
 
     externalNativeBuild {
         cmake {
@@ -182,8 +184,26 @@ val syncUi = tasks.register<Copy>("syncUi") {
     }
 }
 
+val referenceAsset = File(referenceDir.get().asFile, "offline-app-reference.json")
+val syncAppReference = tasks.register<Exec>("syncAppReference") {
+    val builder = File(repoRoot, "scripts/build_offline_reference.py")
+    inputs.file(builder)
+    inputs.files(fileTree(repoRoot) {
+        include("ui/src/**/*.js", "ui/src/**/*.css", "ui/src/**/*.html")
+        include("android/app/src/main/java/**/*.kt", "android/app/src/main/cpp/**")
+        include("actions/**/*.py", "voice_v6/**/*.py", "*.py")
+        include("docs/OPEN_MODELS.md", "docs/OFFLINE_SOURCE_ACCESS.md")
+        include("android/app/build.gradle.kts", "android/app/src/main/AndroidManifest.xml")
+        exclude("**/SecureKeys.kt", "config.py", "controller_config.py", "**/main.py")
+        exclude("**/.env*", "**/tests/**", "**/build/**", "**/assets/**")
+    })
+    outputs.file(referenceAsset)
+    doFirst { referenceAsset.parentFile.mkdirs() }
+    commandLine("python3", builder.absolutePath, "--root", repoRoot.absolutePath, "--output", referenceAsset.absolutePath)
+}
+
 tasks.named("preBuild") {
-    dependsOn(syncEngine, syncUi)
+    dependsOn(syncEngine, syncUi, syncAppReference)
 }
 
 tasks.matching {
@@ -195,5 +215,5 @@ tasks.matching {
 tasks.matching {
     it.name.startsWith("merge") && it.name.endsWith("Assets")
 }.configureEach {
-    dependsOn(syncUi)
+    dependsOn(syncUi, syncAppReference)
 }

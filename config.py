@@ -300,6 +300,11 @@ def use(label: str, role: str, fallbacks=(), extra: dict | None = None) -> Model
 
 
 WEBSITE_BUILDER = use(CODER, "website_builder", ["gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1"])
+WEBSITE_TEAMS: dict[str, tuple[str, ...]] = {
+    "2d": ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra"),
+    "3d": ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra",
+           "nemotron-super-vl", "nemotron-lightning", "nemotron-nano-omni"),
+}
 
 
 # ----------------------------------------------------------------------------- role plan
@@ -571,7 +576,12 @@ TCP_KEEPALIVE_S = int(os.getenv("TCP_KEEPALIVE_S", "15"))
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "301"))  # owner: every model attempt may take 301 s
 
 # Website builder budgets are controller-overridable, but remain separate from chat mode and model timeouts.
-WEBSITE_TIMEOUTS: dict[str, float] = {}
+# Only the complete build/revision budget may exceed the normal 3600-second call/mode/model cap.
+WEBSITE_TIMEOUTS: dict[str, float] = {
+    "callSeconds": 240.0,
+    "callBudgetSeconds": 420.0,
+    "generationSeconds": 7200.0,
+}
 
 
 def _timeouts(raw: str) -> dict[str, float]:

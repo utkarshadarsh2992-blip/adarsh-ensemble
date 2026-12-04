@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { RotateCcw, Timer } from "lucide-react";
-import { websiteTimeouts, type Config, type Mode, type WebsiteTimeouts } from "../domain";
+import { timeoutSecondsValid, websiteTimeoutMaximum, websiteTimeouts, type Config, type Mode, type WebsiteTimeouts } from "../domain";
 
 type Props = {
   config: Config;
@@ -22,11 +22,13 @@ function SecondsInput({
   label,
   disabled,
   onCommit,
+  maxSeconds = 3600,
 }: {
   value: number;
   label: string;
   disabled: boolean;
   onCommit: (value: number) => void;
+  maxSeconds?: number;
 }) {
   const [draft, setDraft] = useState(String(value));
   const [issue, setIssue] = useState("");
@@ -34,8 +36,8 @@ function SecondsInput({
 
   function commit() {
     const parsed = Number(draft);
-    if (!Number.isInteger(parsed) || parsed < 5 || parsed > 3600) {
-      setIssue("Enter a whole number from 5 to 3600.");
+    if (!timeoutSecondsValid(parsed, maxSeconds)) {
+      setIssue(`Enter a whole number from 5 to ${maxSeconds}.`);
       return;
     }
     setIssue("");
@@ -48,7 +50,7 @@ function SecondsInput({
       <input
         type="number"
         min={5}
-        max={3600}
+        max={maxSeconds}
         step={1}
         inputMode="numeric"
         value={draft}
@@ -81,7 +83,7 @@ export function WebsiteTimerControls({ config, onChange, editable }: Props) {
     <section className="card" aria-labelledby="website-timeouts-title">
       <div className="section-head">
         <h2 id="website-timeouts-title"><Timer size={18} /> Website timeouts</h2>
-        <span className="badge">5–3600 sec</span>
+        <span className="badge">AI calls 5–3600 sec · total build 5–7200 sec</span>
       </div>
       <div className="timeout-list">
         {rows.map((row) => (
@@ -91,6 +93,7 @@ export function WebsiteTimerControls({ config, onChange, editable }: Props) {
               label={`${row.label} timeout in seconds`}
               value={values[row.key]}
               disabled={!editable}
+              maxSeconds={websiteTimeoutMaximum(row.key)}
               onCommit={(seconds) => onChange({
                 ...config,
                 timeouts: { ...config.timeouts, website: { ...values, [row.key]: seconds } },

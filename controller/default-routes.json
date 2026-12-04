@@ -77,6 +77,21 @@
     "gpt-oss-20b",
     "laguna-xs-2.1"
   ],
+  "feature:website2d": [
+    "kimi-k3.1-pro",
+    "laguna-xs-2.1",
+    "glm-5.3-flash",
+    "nemotron-ultra"
+  ],
+  "feature:website3d": [
+    "kimi-k3.1-pro",
+    "laguna-xs-2.1",
+    "glm-5.3-flash",
+    "nemotron-ultra",
+    "nemotron-super-vl",
+    "nemotron-lightning",
+    "nemotron-nano-omni"
+  ],
   "mode:standard:architect": [
     "gemini-3.1-flash-lite",
     "gpt-oss-20b",

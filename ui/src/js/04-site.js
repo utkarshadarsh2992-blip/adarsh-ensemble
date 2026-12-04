@@ -2,16 +2,26 @@
 /* 04-site.js : standalone Website mode. Generated files are never rendered in this page. */
 const Site = (() => {
   const MODEL_OPS = ['plan', 'generate', 'revise'];
-  const BUSY = ['planning', 'generating', 'revising', 'exporting'];
+  const BUSY = ['planning', 'generating', 'revising', 'exporting', 'restoring'];
   const SCHEMA = 1;
   const VALID_SCREENS = ['home', 'brief', 'plan', 'project'];
   const VALID_TABS = ['chat', 'files', 'preview'];
   const ID_RE = /^[a-z0-9][a-z0-9-]{2,39}$/;
   const PATH_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/;
   const MAX_STEPS = 40;
+  const COMMON_LANGUAGES = [['auto', 'Automatic'], ['en', 'English'], ['hi', 'Hindi'], ['ar', 'Arabic'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['ja', 'Japanese'], ['zh', 'Chinese']];
+
+  const safeMode = value => value === '3d' ? '3d' : '2d';
+  const safeLanguage = value => {
+    const raw = String(value == null ? '' : value).trim();
+    if (!raw || raw.toLowerCase() === 'auto') return 'auto';
+    if (raw.length > 35 || !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}$/.test(raw)) return 'auto';
+    return raw.split('-').map((part, i) => i === 0 ? part.toLowerCase() : part.length === 2 && /^[A-Za-z]+$/.test(part) ? part.toUpperCase() : part.toLowerCase()).join('-');
+  };
 
   const initial = () => ({
     screen: 'home', tab: 'chat', phase: 'idle', projects: [], project: null,
+    site_mode: '2d', language: 'auto',
     brief: '', plan: null, answers: {}, pagesText: '', direction: '', instruction: '',
     log: [], edit: null, error: null, storageError: null, notice: null,
     confirmLeave: null, job: null, draftAvailable: false,
@@ -112,7 +122,9 @@ const Site = (() => {
       case 'LIST_OK': return { ...s, projects: Array.isArray(ev.projects) ? ev.projects : [] };
       case 'DELETE_OK': return { ...s, screen: 'home', project: null, edit: null, log: [], projects: s.projects.filter(p => p.id !== ev.id), error: null, notice: 'Website project deleted.' };
       case 'DELETE_FAIL': return { ...s, error: { code: ev.code || 'delete', message: String(ev.error || 'Could not delete the project.') }, notice: null };
-      case 'NEW': return busy(s) ? s : { ...s, screen: 'brief', tab: 'chat', project: null, edit: null, brief: '', plan: null, answers: {}, pagesText: '', direction: '', instruction: '', log: [], error: null, notice: null, storageError: null, job: null, lastRequest: null, retryFingerprint: null, draftAvailable: true };
+      case 'NEW': return busy(s) ? s : { ...s, screen: 'brief', tab: 'chat', project: null, edit: null, site_mode: '2d', language: 'auto', brief: '', plan: null, answers: {}, pagesText: '', direction: '', instruction: '', log: [], error: null, notice: null, storageError: null, job: null, lastRequest: null, retryFingerprint: null, draftAvailable: true };
+      case 'MODE': return { ...s, site_mode: safeMode(ev.value), draftAvailable: true };
+      case 'LANGUAGE': return { ...s, language: safeLanguage(ev.value), draftAvailable: true };
       case 'CONTINUE': return busy(s) ? s : { ...s, screen: planOK(s.plan) ? 'plan' : 'brief', notice: null };
       case 'BRIEF': return { ...s, brief: ev.text, draftAvailable: true };
       case 'INSTRUCTION': return { ...s, instruction: ev.text, draftAvailable: true };
@@ -131,7 +143,7 @@ const Site = (() => {
       case 'OPEN': {
         // Recovery already loaded this project's workspace; a library switch has no such link.
         const retain = ev.recover === true || (s.project && s.project.id === ev.project.id);
-        return { ...s, screen: 'project', tab: 'preview', project: ev.project, edit: null, instruction: '', error: null,
+        return { ...s, screen: 'project', tab: 'preview', project: ev.project, site_mode: safeMode(ev.project.site_mode || '2d'), language: safeLanguage(ev.project.language || 'auto'), edit: null, instruction: '', error: null,
           notice: null, draftAvailable: true, log: retain ? s.log : [], job: retain ? s.job : null };
       }
       case 'OPEN_FAIL': return { ...s, error: { code: ev.code || 'open', message: String(ev.error || 'Could not open the project.') } };
@@ -141,6 +153,9 @@ const Site = (() => {
       case 'EDIT_CLOSE': return { ...s, edit: null };
       case 'SAVE_OK': return { ...s, project: ev.project, edit: s.edit ? { ...s.edit, orig: s.edit.text } : null, error: null, notice: 'Saved as a new version.' };
       case 'SAVE_FAIL': return { ...s, error: { code: ev.code || 'save', message: String(ev.error || 'Could not save.') } };
+      case 'RESTORE_START': return busy(s) || dirty(s) ? s : jobStart({ ...s, phase: 'restoring', error: null }, 'restore', 'Restoring saved version');
+      case 'RESTORE_OK': return jobEnd({ ...s, phase: 'idle', project: ev.project, site_mode: safeMode(ev.project.site_mode), language: safeLanguage(ev.project.language), edit: null, error: null, notice: 'Previous version restored as a new version.' }, 'completed');
+      case 'RESTORE_FAIL': return fail(s, ev);
       case 'PREVIEW_OK': return { ...s, project: ev.project || s.project, error: null, notice: ev.marked === false ? 'Preview opened, but its saved status could not be updated.' : 'Preview opened. It runs offline and sandboxed.' };
       case 'PREVIEW_FAIL': return { ...s, error: { code: 'preview', message: String(ev.error || 'Preview is not available.') } };
       case 'EXPORT_START': return busy(s) || dirty(s) ? s : jobStart({ ...s, phase: 'exporting', error: null }, 'export', 'Preparing ZIP');
@@ -154,7 +169,7 @@ const Site = (() => {
       case 'MODEL_SAVE_BLOCKED': return { ...s, phase: 'idle', job: null, lastRequest: null, retryFingerprint: null, error: null };
       case 'RECOVER': {
         const recoveredJob = ev.workspace.job && typeof ev.workspace.job === 'object' ? { ...ev.workspace.job, steps: normalizeSteps(ev.workspace.job) } : null;
-        return { ...s, screen: safeScreen(ev.workspace.screen), tab: safeTab(ev.workspace.tab), brief: typeof ev.workspace.brief === 'string' ? ev.workspace.brief : '', plan: planOK(ev.workspace.plan) ? ev.workspace.plan : null, answers: ev.workspace.answers && typeof ev.workspace.answers === 'object' ? ev.workspace.answers : {}, pagesText: typeof ev.workspace.pagesText === 'string' ? ev.workspace.pagesText : '', direction: typeof ev.workspace.direction === 'string' ? ev.workspace.direction : '', instruction: typeof ev.workspace.instruction === 'string' ? ev.workspace.instruction : '', log: Array.isArray(ev.workspace.log) ? ev.workspace.log : [], edit: ev.workspace.edit && typeof ev.workspace.edit === 'object' ? ev.workspace.edit : null, error: ev.workspace.error || null, job: recoveredJob, project: null, draftAvailable: true };
+        return { ...s, screen: safeScreen(ev.workspace.screen), tab: safeTab(ev.workspace.tab), site_mode: safeMode(ev.workspace.site_mode), language: safeLanguage(ev.workspace.language), brief: typeof ev.workspace.brief === 'string' ? ev.workspace.brief : '', plan: planOK(ev.workspace.plan) ? ev.workspace.plan : null, answers: ev.workspace.answers && typeof ev.workspace.answers === 'object' ? ev.workspace.answers : {}, pagesText: typeof ev.workspace.pagesText === 'string' ? ev.workspace.pagesText : '', direction: typeof ev.workspace.direction === 'string' ? ev.workspace.direction : '', instruction: typeof ev.workspace.instruction === 'string' ? ev.workspace.instruction : '', log: Array.isArray(ev.workspace.log) ? ev.workspace.log : [], edit: ev.workspace.edit && typeof ev.workspace.edit === 'object' ? ev.workspace.edit : null, error: ev.workspace.error || null, job: recoveredJob, project: null, draftAvailable: true };
       }
       case 'RECOVER_INTERRUPTED': {
         const ended = jobEnd({ ...s }, 'failed');
@@ -187,7 +202,7 @@ const Site = (() => {
 
   const call = (op, o) => Backend.site(op, o);
   let ST = initial(), root = null, aborter = null;
-  let operationToken = 0, localToken = 0, stateVersion = 0, elapsedTimer = 0;
+  let operationToken = 0, localToken = 0, stateVersion = 0, elapsedTimer = 0, renderedScreen = null;
   let localSaveBusy = false;
   let saveTimer = 0, savePending = false, saveChain = Promise.resolve(), workspaceAttempted = false;
   const isDraftMutation = ev => !['LIST_OK', 'WORKSPACE_SAVE_OK', 'WORKSPACE_SAVE_ERROR', 'JOB_PROGRESS'].includes(ev.type);
@@ -217,7 +232,7 @@ const Site = (() => {
 
   const workspaceEnabled = () => nativeBackend() && Backend.isNative();
   const workspaceData = () => ({
-    schema: SCHEMA, screen: ST.screen, tab: ST.tab, brief: ST.brief, plan: copy(ST.plan), answers: copy(ST.answers),
+    schema: SCHEMA, screen: ST.screen, tab: ST.tab, site_mode: safeMode(ST.site_mode), language: safeLanguage(ST.language), brief: ST.brief, plan: copy(ST.plan), answers: copy(ST.answers),
     pagesText: ST.pagesText, direction: ST.direction, instruction: ST.instruction, project_id: ST.project ? ST.project.id : null,
     log: copy(ST.log.slice(-40)), edit: copy(ST.edit), error: copy(ST.error), job: copy(ST.job)
   });
@@ -285,7 +300,7 @@ const Site = (() => {
     }
   }
 
-  const fingerprint = () => JSON.stringify({ brief: ST.brief, plan: ST.plan, answers: ST.answers, pagesText: ST.pagesText, direction: ST.direction, instruction: ST.instruction, project: ST.project && ST.project.id, edit: ST.edit && { path: ST.edit.path, text: ST.edit.text } });
+  const fingerprint = () => JSON.stringify({ site_mode: safeMode(ST.site_mode), language: safeLanguage(ST.language), brief: ST.brief, plan: ST.plan, answers: ST.answers, pagesText: ST.pagesText, direction: ST.direction, instruction: ST.instruction, project: ST.project && ST.project.id, edit: ST.edit && { path: ST.edit.path, text: ST.edit.text } });
   const canRetry = (s = ST) => !!(s.lastRequest && s.retryFingerprint && s.retryFingerprint === fingerprint());
   const stageFor = phase => ({ planning: 'Planning website', generating: 'Writing website', revising: 'Applying change', exporting: 'Preparing ZIP' })[phase] || 'Working';
   const elapsed = job => job && job.startedAt ? Math.max(0, (job.status === 'running' ? now() : (job.endedAt || now())) - job.startedAt) : 0;
@@ -359,15 +374,17 @@ const Site = (() => {
 
   const pagesList = () => String(ST.pagesText || '').split(',').map(x => x.trim()).filter(Boolean).slice(0, 10);
   const answersList = () => (planOK(ST.plan) ? (ST.plan.questions || []) : []).map(q => ({ id: q.id, question: q.question, answer: ST.answers[q.id] || '' })).filter(a => a.answer);
-  const doPlan = () => modelOp({ op: 'plan', brief: ST.brief }, 'PLAN_START', 'PLAN_OK', 'PLAN_FAIL');
+  const doPlan = () => modelOp({ op: 'plan', brief: ST.brief, site_mode: safeMode(ST.site_mode), language: safeLanguage(ST.language), team_enabled: true }, 'PLAN_START', 'PLAN_OK', 'PLAN_FAIL');
   const doGenerate = (replaceId, skipQuestions = false) => {
     if (!replaceId && (ST.screen !== 'plan' || !planOK(ST.plan))) return;
-    return modelOp({ op: 'generate', brief: ST.brief, answers: skipQuestions ? [] : answersList(), proposal: { pages: pagesList(), direction: ST.direction }, ...(replaceId ? { project_id: replaceId, confirm_replace: true } : {}) }, 'GEN_START', 'GEN_OK', 'GEN_FAIL');
+    const project = replaceId && ST.project && ST.project.id === replaceId ? ST.project : null;
+    return modelOp({ op: 'generate', brief: ST.brief, answers: skipQuestions ? [] : answersList(), proposal: { pages: pagesList(), direction: ST.direction }, site_mode: safeMode(project ? (project.site_mode || '2d') : ST.site_mode), language: safeLanguage(project ? (project.language || 'auto') : ST.language), team_enabled: true, ...(replaceId ? { project_id: replaceId, confirm_replace: true } : {}) }, 'GEN_START', 'GEN_OK', 'GEN_FAIL');
   };
   const doRevise = () => {
     const instruction = ST.instruction.trim();
     if (!instruction || !ST.project) return;
-    return modelOp({ op: 'revise', project_id: ST.project.id, instruction }, 'REV_START', 'REV_OK', 'REV_FAIL', { instruction });
+    const project = ST.project;
+    return modelOp({ op: 'revise', project_id: project.id, instruction, site_mode: safeMode(project.site_mode || '2d'), language: safeLanguage(project.language || 'auto'), team_enabled: true }, 'REV_START', 'REV_OK', 'REV_FAIL', { instruction });
   };
   const retryLast = () => {
     if (!canRetry() || busy(ST)) return;
@@ -458,6 +475,28 @@ const Site = (() => {
       else dispatch({ type: 'PREVIEW_OK', project: p, marked: false });
     } catch (_) {
       if (token === operationToken && !opened) dispatch({ type: 'PREVIEW_FAIL', error: 'Preview could not open.' });
+    }
+  }
+
+  async function restorePrevious(version, confirmed = false) {
+    if (!ST.project || busy(ST) || dirty(ST)) return;
+    const project = ST.project;
+    const earlier = (project.versions || []).filter(v => Number.isInteger(v) && v > 0 && v < project.current).sort((a, b) => b - a);
+    const target = version === undefined ? earlier[0] : version;
+    if (!earlier.includes(target)) return toast('No retained earlier version is available.');
+    if (!confirmed) return confirmSheet({ title: 'Restore version ' + target + '?', text: 'The selected version becomes a new saved version. Your current version is kept.', label: 'Restore', onYes: () => restorePrevious(target, true) });
+    dispatch({ type: 'RESTORE_START' });
+    if (ST.phase !== 'restoring') return;
+    const token = ++operationToken;
+    try {
+      const result = await call({ op: 'restore', project_id: project.id, version: target, confirm: true, expected_current: project.current });
+      if (token !== operationToken || ST.phase !== 'restoring') return;
+      if (result && result.ok === true && projectOK(result.project)) {
+        dispatch({ type: 'RESTORE_OK', project: result.project });
+        refreshList().catch(() => {});
+      } else dispatch({ type: 'RESTORE_FAIL', code: result && result.code, error: result && result.error || 'Could not restore that version.' });
+    } catch (_) {
+      if (token === operationToken) dispatch({ type: 'RESTORE_FAIL', error: 'Could not restore that version. Reopen the project to check its saved state.' });
     }
   }
 
@@ -562,7 +601,7 @@ const Site = (() => {
     const head = h('div', { class: 'site-activity-head' },
       h('span', { class: 'site-eyebrow' }, 'Adarsh'),
       h('span', { class: 'site-elapsed' }, elapsedText(elapsed(s.job))),
-      btn('ghost site-stop', 'Stop', cancelCurrent, { aria: 'Stop and keep the project as it was' }));
+      s.phase === 'restoring' ? null : btn('ghost site-stop', 'Stop', cancelCurrent, { aria: 'Stop and keep the project as it was' }));
     return h('div', { class: 'site-activity', role: 'status', 'aria-live': 'polite' }, head, timeline(s.job));
   }
 
@@ -612,7 +651,7 @@ const Site = (() => {
   };
 
   function cancelCurrent() {
-    if (!busy(ST)) return;
+    if (!busy(ST) || ST.phase === 'restoring') return;
     operationToken += 1;
     if (aborter) { try { aborter.abort(); } catch (_) {} }
     aborter = null;
@@ -623,7 +662,7 @@ const Site = (() => {
     return [h('div', { class: 'site-gate' }, h('span', { class: 'site-eyebrow' }, 'Website Studio'), h('h2', {}, 'Build in the Android app'), h('p', { class: 'site-lead' }, 'Your draft stays on this phone. Open the Android app to start.'), btn('pri', 'Open Android app', () => toast('Open the Android app to continue.'))), h('details', { class: 'site-info' }, h('summary', {}, 'About storage and generation'), h('p', {}, 'Saved on phone · generation uses your model API. This browser page does not save Website data to a server.'))];
   }
 
-  const hasDraftContent = s => !!(s.brief.trim() || planOK(s.plan) || Object.keys(s.answers || {}).length || s.pagesText.trim() || s.direction.trim() || s.instruction.trim() || s.edit || s.project);
+  const hasDraftContent = s => !!(s.site_mode !== '2d' || s.language !== 'auto' || s.brief.trim() || planOK(s.plan) || Object.keys(s.answers || {}).length || s.pagesText.trim() || s.direction.trim() || s.instruction.trim() || s.edit || s.project);
 
   function busyChat(s) {
     const text = s.job && s.job.op === 'revise' ? s.instruction : s.job && s.job.op === 'export' ? 'Export ' + (s.project ? s.project.title : 'website') : s.brief;
@@ -632,32 +671,57 @@ const Site = (() => {
   }
 
   function studioHeader(s) {
+    const names = ['My Websites', 'Create Website', 'Build Workspace', 'Preview / Deliver'];
+    const current = ({ home: 0, brief: 1, plan: 2, project: 3 })[s.screen] || 0;
     return h('div', { class: 'site-studio-head' },
-      h('div', { class: 'site-studio-title' }, h('div', { class: 'site-kicker' }, 'Website Studio'), h('span', { class: 'site-private' }, 'On this phone')));
+      h('div', { class: 'site-studio-title' }, h('div', { class: 'site-kicker' }, 'Website Studio'), h('span', { class: 'site-private' }, 'On this phone')),
+      h('nav', { class: 'site-stepper', 'aria-label': 'Website Studio stages' }, names.map((name, i) => h('div', { class: 'site-step' + (i === current ? ' on' : i < current ? ' done' : ''), 'aria-current': i === current ? 'step' : null }, h('span', { class: 'site-step-num', 'aria-hidden': 'true' }, String(i + 1)), h('span', {}, name)))),
+      current > 0 ? btn('ghost site-back', 'Back', back) : null);
+  }
+
+  function modeLanguageControls(s) {
+    const options = [['2d', '2D', 'Standard website'], ['3d', '3D', 'Immersive experience']];
+    const language = safeLanguage(s.language);
+    const common = COMMON_LANGUAGES.some(([code]) => code === language);
+    let custom;
+    const selector = h('select', { class: 'site-select', 'aria-label': 'Website language', on: { change: () => {
+      if (selector.value === 'custom') { custom.hidden = false; custom.focus(); return; }
+      dispatch({ type: 'LANGUAGE', value: selector.value });
+    } } }, ...COMMON_LANGUAGES.map(([code, label]) => h('option', { value: code }, label)), h('option', { value: 'custom' }, 'Custom language code…'));
+    selector.value = common ? language : 'custom';
+    custom = h('input', { type: 'text', class: 'site-language-code', maxlength: '35', placeholder: 'e.g. hi, ar, en-GB', value: common ? '' : language, hidden: common, 'aria-label': 'Custom language code', on: { input: () => {
+      const raw = custom.value.trim();
+      if (raw && safeLanguage(raw) !== 'auto') quiet({ type: 'LANGUAGE', value: raw });
+    } } });
+    return h('div', { class: 'site-config' },
+      h('fieldset', { class: 'site-mode-group' }, h('legend', {}, 'Site format'), h('div', { class: 'site-mode-options', role: 'radiogroup', 'aria-label': 'Site format' }, options.map(([value, label, description]) => h('button', { type: 'button', class: 'site-mode-option' + (safeMode(s.site_mode) === value ? ' on' : ''), role: 'radio', 'aria-checked': String(safeMode(s.site_mode) === value), on: { click: () => dispatch({ type: 'MODE', value }) } }, h('b', {}, label), h('small', {}, description), h('span', { class: 'site-mode-team' }, (value === '3d' ? '7' : '4') + '-model team'))))),
+      safeMode(s.site_mode) === '3d' ? h('p', { class: 'site-hint' }, '3D is procedural WebGL/CSS/canvas only; GLB imports and a React build pipeline are not supported.') : null,
+      field('Website language', h('div', { class: 'site-language' }, selector, custom)));
+  }
+
+  function categorySuggestions() {
+    const suggestions = [
+      ['Portfolio', 'A portfolio website for my work, with an about section and selected projects.'],
+      ['Small business', 'A small business website explaining services, hours, and how to get in touch.'],
+      ['Event', 'An event website with a schedule, location, speakers, and registration details.'],
+      ['Community', 'A community website introducing the group and its activities.']
+    ];
+    return h('div', { class: 'site-category-block' }, h('span', { class: 'site-field-label' }, 'Start with a category'), h('div', { class: 'site-category-list' }, suggestions.map(([label, text]) => btn('ghost site-category', label, () => dispatch({ type: 'BRIEF', text })))));
   }
 
   function home(s) {
     if (nativeOnlyBlocked()) return gate();
-    const prompt = h('textarea', { rows: '3', maxlength: '4000', placeholder: 'Describe the site you want to build…', 'aria-label': 'Describe your website', on: { input: () => quiet({ type: 'BRIEF', text: prompt.value }) } });
-    prompt.value = s.brief;
-    const start = async () => {
-      const text = prompt.value;
-      if (text.trim().length < 8) return toast('Add a little more detail first.');
-      dispatch({ type: 'NEW' });
-      quiet({ type: 'BRIEF', text });
-      await doPlan();
-    };
-    return [h('section', { class: 'site-welcome' }, h('h1', {}, 'What are we building?'), h('div', { class: 'site-composer site-home-composer' }, prompt, h('div', { class: 'site-composer-foot' }, btn('pri', 'Plan site', start, { disabled: busy(s) })))),
-      s.draftAvailable && hasDraftContent(s) ? btn('ghost site-continue', 'Continue', continueDraft, { disabled: busy(s) }) : null,
+    return [h('section', { class: 'site-welcome' }, h('span', { class: 'site-eyebrow' }, 'Your project dashboard'), h('h1', {}, 'My Websites'), h('p', { class: 'site-lead' }, 'Create, refine, and export sites saved on this phone.'), btn('pri site-create', 'Create Website', () => dispatch({ type: 'NEW' }), { disabled: busy(s) })),
+      s.draftAvailable && hasDraftContent(s) ? btn('ghost site-continue', 'Continue draft', continueDraft, { disabled: busy(s) }) : null,
       h('details', { class: 'site-info' }, h('summary', {}, 'Saved on phone · model API'), h('p', {}, 'Your Website projects stay on this phone. Nothing here publishes or uploads your site.')),
-      h('div', { class: 'site-library-head' }, h('b', {}, 'Library'), h('span', {}, s.projects.length ? s.projects.length + ' saved' : 'Empty')),
+      h('div', { class: 'site-library-head' }, h('b', {}, 'Projects'), h('span', {}, s.projects.length ? s.projects.length + ' saved' : 'Empty')),
       s.projects.length ? h('div', { class: 'site-library', role: 'list', 'aria-label': 'Your saved websites' }, s.projects.map(p => h('button', { class: 'site-project-card', role: 'listitem', disabled: busy(s), on: { click: () => openProject(p.id) } }, icon('globe'), h('span', { class: 't' }, h('b', {}, p.title || p.id), h('small', {}, 'Version ' + p.current + ' · ' + stateChips(p).join(' · '))), icon('chev', 'site-card-chevron')))) : h('p', { class: 'site-empty' }, 'Your saved sites will appear here.')];
   }
 
   function brief(s) {
     const ta = h('textarea', { rows: '6', placeholder: 'A clean portfolio for my robotics projects…', maxlength: '4000', value: s.brief, disabled: busy(s), 'aria-label': 'Describe your website', on: { input: () => quiet({ type: 'BRIEF', text: ta.value }) } });
     ta.value = s.brief;
-    return [h('div', { class: 'site-chat-intro' }, h('span', { class: 'site-eyebrow' }, 'New site'), h('h1', {}, 'Describe your website'), h('p', { class: 'site-lead' }, 'Keep it concrete. You can refine the result after previewing.')), h('div', { class: 'site-composer' }, ta, h('div', { class: 'site-composer-foot' }, h('small', {}, 'Your brief stays editable'), btn('pri', 'Plan', async () => { if (ta.value.trim().length < 8) return toast('Add a little more detail first.'); quiet({ type: 'BRIEF', text: ta.value }); await doPlan(); }, { disabled: busy(s) })))];
+    return [h('div', { class: 'site-chat-intro' }, h('span', { class: 'site-eyebrow' }, 'Stage 2 · New project'), h('h1', {}, 'Create Website'), h('p', { class: 'site-lead' }, 'Choose a format and language, then describe what you need.')), categorySuggestions(), modeLanguageControls(s), h('div', { class: 'site-composer' }, ta, h('div', { class: 'site-composer-foot' }, h('small', {}, 'Your brief stays editable'), btn('pri', 'Plan website', async () => { if (ta.value.trim().length < 8) return toast('Add a little more detail first.'); quiet({ type: 'BRIEF', text: ta.value }); await doPlan(); }, { disabled: busy(s) })))];
   }
 
   function questionBlock(s, q) {
@@ -671,10 +735,11 @@ const Site = (() => {
     const pages = h('input', { type: 'text', value: s.pagesText, disabled: busy(s), 'aria-label': 'Pages, separated by commas', on: { input: () => quiet({ type: 'PAGES', text: pages.value }) } });
     const dir = h('input', { type: 'text', value: s.direction, disabled: busy(s), 'aria-label': 'Visual direction', on: { input: () => quiet({ type: 'DIRECTION', text: dir.value }) } });
     const proposal = s.plan && s.plan.proposal;
-    return [h('div', { class: 'site-chat-intro' }, h('span', { class: 'site-eyebrow' }, 'Proposed direction'), h('h1', {}, 'Shape the first build'), h('p', { class: 'site-lead' }, 'Tweak the essentials or build this proposal as-is.')), proposal ? h('div', { class: 'site-proposal' }, h('div', { class: 'site-proposal-head' }, h('b', {}, 'Build proposal'), h('span', {}, 'Ready')), h('div', { class: 'site-proposal-row' }, h('span', {}, 'Pages'), h('strong', {}, (proposal.pages || []).join(' · '))), h('div', { class: 'site-proposal-row' }, h('span', {}, 'Direction'), h('strong', {}, proposal.direction || 'Open'))) : null,
+    return [h('div', { class: 'site-chat-intro' }, h('span', { class: 'site-eyebrow' }, 'Stage 3 · Build workspace'), h('h1', {}, 'Build Workspace'), h('p', { class: 'site-lead' }, 'Review the proposal, then start the build. Progress and errors reflect actual builder events.')), h('div', { class: 'site-build-config' }, h('b', {}, safeMode(s.site_mode).toUpperCase() + ' · ' + (safeLanguage(s.language) === 'auto' ? 'Automatic language' : safeLanguage(s.language))), h('span', {}, (safeMode(s.site_mode) === '3d' ? '7' : '4') + '-model team')),
+      proposal ? h('div', { class: 'site-proposal' }, h('div', { class: 'site-proposal-head' }, h('b', {}, 'Build proposal'), h('span', {}, 'Ready')), h('div', { class: 'site-proposal-row' }, h('span', {}, 'Pages'), h('strong', {}, (proposal.pages || []).join(' · '))), h('div', { class: 'site-proposal-row' }, h('span', {}, 'Direction'), h('strong', {}, proposal.direction || 'Open'))) : null,
       qs.length ? h('details', { class: 'site-options' }, h('summary', {}, 'Optional questions (' + qs.length + ')'), qs.map(q => questionBlock(s, q))) : null,
       h('div', { class: 'site-fields-grid' }, field('Pages', pages), field('Direction', dir)),
-      h('div', { class: 'site-action-row' }, btn('pri', 'Build site', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(); }, { disabled: busy(s) }), btn('ghost', 'Skip questions / use proposal', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(undefined, true); }, { disabled: busy(s) }))];
+      h('div', { class: 'site-action-row' }, btn('pri', 'Build website', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(); }, { disabled: busy(s) }), btn('ghost', 'Skip questions / use proposal', () => { quiet({ type: 'PAGES', text: pages.value }); quiet({ type: 'DIRECTION', text: dir.value }); doGenerate(undefined, true); }, { disabled: busy(s) }))];
   }
 
   const qualityIssues = p => p && p.quality && p.quality.scope === 'source' && Array.isArray(p.quality.issues) ? p.quality.issues.filter(x => x && typeof x.message === 'string').slice(0, 12) : [];
@@ -687,8 +752,8 @@ const Site = (() => {
 
   function resultCard(s, p) {
     const notes = qualityNotes(p);
-    return h('div', { class: 'site-result-card' }, h('span', { class: 'site-eyebrow' }, 'Ready to preview'), h('h1', {}, p.title), p.summary ? h('p', { class: 'site-lead' }, p.summary) : null,
-      h('div', { class: 'site-result-actions' }, btn('pri site-preview-action', 'Preview', preview, { disabled: busy(s) || dirty(s) })),
+    return h('div', { class: 'site-result-card' }, h('span', { class: 'site-eyebrow' }, 'Stage 4 · Preview / Deliver'), h('h1', {}, p.title), p.summary ? h('p', { class: 'site-lead' }, p.summary) : null,
+      h('div', { class: 'site-result-actions' }, btn('pri site-preview-action', 'Responsive preview', preview, { disabled: busy(s) || dirty(s) })),
       notes, s.job ? h('details', { class: 'site-build-history' }, h('summary', {}, s.job.status === 'completed' ? 'Build activity' : 'Build ended: ' + stepStatusLabel(s.job.status)), timeline(s.job, true)) : null);
   }
 
@@ -714,11 +779,12 @@ const Site = (() => {
       panel = warn.length ? [h('p', { class: 'site-hint' }, 'Offline preview cannot load external references: ' + warn.join(', '))] : [];
     }
     return [h('div', { class: 'site-head site-project-head' }, h('div', {}, h('span', { class: 'site-eyebrow' }, 'Saved site'), h('small', {}, 'Version ' + p.current)), chips(p)), resultCard(s, p),
-      h('div', { class: 'site-tabs', role: 'tablist', 'aria-label': 'Builder sections' }, tab('preview', 'Overview'), tab('chat', 'Refine'), tab('files', 'Files')),
+      h('div', { class: 'site-tabs', role: 'tablist', 'aria-label': 'Builder sections' }, tab('preview', 'Preview & export'), tab('chat', 'Edit'), tab('files', 'Files (advanced)')),
       h('div', { id: 'site-panel', role: 'tabpanel', 'aria-labelledby': 'site-tab-' + s.tab, class: 'site-panel', hidden: !panel.length }, panel),
-      h('div', { class: 'site-foot' }, btn('ghost', 'Export ZIP', exportZip, { disabled: busy(s) || dirty(s) }),
+      h('div', { class: 'site-foot' }, btn('ghost', 'Export offline ZIP', exportZip, { disabled: busy(s) || dirty(s) }),
         h('details', { class: 'site-info' }, h('summary', {}, 'Project options'),
           h('p', {}, 'ZIP export saves to Downloads; it does not publish this site.'),
+          (p.versions || []).some(v => Number.isInteger(v) && v > 0 && v < p.current) ? btn('ghost', 'Restore previous version', () => restorePrevious(), { disabled: busy(s) || dirty(s) }) : null,
           btn('ghost site-delete', 'Delete project', () => deleteProject(p), { disabled: busy(s) || dirty(s) })))];
   }
 
@@ -727,11 +793,17 @@ const Site = (() => {
     clearTimeout(elapsedTimer);
     const s = ST;
     const body = busy(s) ? busyChat(s) : s.screen === 'home' ? home(s) : s.screen === 'brief' ? brief(s) : s.screen === 'plan' ? plan(s) : projectView(s);
+    const stageChanged = renderedScreen !== null && renderedScreen !== s.screen;
     const scroller = root.closest ? root.closest('.scroll') : null;
     const keepScroll = scroller ? scroller.scrollTop : 0;
     root.textContent = '';
     root.append(studioHeader(s), statusRail(s), ...body.flat().filter(Boolean));
-    if (scroller) scroller.scrollTop = keepScroll;
+    if (scroller) scroller.scrollTop = stageChanged ? 0 : keepScroll;
+    renderedScreen = s.screen;
+    if (stageChanged) {
+      const heading = root.querySelector('.site-welcome h1, .site-chat-intro h1, .site-result-card h1');
+      if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus({ preventScroll: true }); }
+    }
     progressTick();
   }
 
@@ -774,6 +846,7 @@ const Site = (() => {
   }
 
   function back() {
+    if (ST.phase === 'restoring') { toast('Finishing the local version restore.'); return true; }
     if (ST.screen === 'home' && !busy(ST) && !dirty(ST)) return false;
     const next = reduce(ST, { type: 'BACK' });
     if (next.confirmLeave) { askLeave(next.confirmLeave); return true; }
@@ -798,7 +871,7 @@ const Site = (() => {
     if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('pagehide', suspend);
   }
   const open = () => App.show('site');
-  const flows = { plan: doPlan, generate: doGenerate, revise: doRevise, retry: retryLast, cancel: cancelCurrent, preview, exportZip, deleteProject, openFile, saveFile, openProject, continueDraft, recover: recoverWorkspace, flush: flushWorkspace, clear: clearWorkspace, suspend };
+  const flows = { plan: doPlan, generate: doGenerate, revise: doRevise, retry: retryLast, cancel: cancelCurrent, preview, restorePrevious, exportZip, deleteProject, openFile, saveFile, openProject, continueDraft, recover: recoverWorkspace, flush: flushWorkspace, clear: clearWorkspace, suspend };
   return { initial, reduce, stateChips, dirty, busy, view, back, open, flushWorkspace, clearWorkspace, suspend, MODEL_OPS, flows, _set(x) { ST = x; stateVersion += 1; scheduleWorkspaceSave(); }, get state() { return ST; } };
 })();
 if (typeof module !== 'undefined') module.exports = { Site };

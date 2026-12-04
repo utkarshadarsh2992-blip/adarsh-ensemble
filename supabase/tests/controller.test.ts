@@ -55,11 +55,18 @@ test('bundled seed and all bundled route defaults validate', () => {
   assert.equal(result.timeouts.modelDefaultSeconds, 301);
   assert.deepEqual(result.timeouts.models, {});
   assert.deepEqual(result.timeouts.website, {
-    callSeconds: 240, callBudgetSeconds: 420, generationSeconds: 780,
+    callSeconds: 240, callBudgetSeconds: 420, generationSeconds: 7200,
   });
-  assert.equal(Object.keys(BUNDLED_ROUTE_CHAINS).length, 101);
+  assert.equal(Object.keys(BUNDLED_ROUTE_CHAINS).length, 103);
   assert.deepEqual(BUNDLED_ROUTE_CHAINS['feature:website'], [
     'glm-5.3-flash', 'gemini-3.8-flash', 'nemotron-ultra', 'gpt-oss-20b', 'laguna-xs-2.1',
+  ]);
+  assert.deepEqual(BUNDLED_ROUTE_CHAINS['feature:website2d'], [
+    'kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra',
+  ]);
+  assert.deepEqual(BUNDLED_ROUTE_CHAINS['feature:website3d'], [
+    'kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra',
+    'nemotron-super-vl', 'nemotron-lightning', 'nemotron-nano-omni',
   ]);
   assert.equal('standard:single' in BUNDLED_ROUTE_CHAINS, false);
 });
@@ -71,7 +78,7 @@ test('Controller accepts bounded mode/model timeouts and normalizes partial v1 v
       modes: { standard: 900, math: 600 },
       modelDefaultSeconds: 240,
       models: { 'gpt-oss-120b': 360 },
-      website: { callSeconds: 5, generationSeconds: 3600 },
+      website: { callSeconds: 5, generationSeconds: 7200 },
     },
   };
   const result = validateConfig(explicit);
@@ -81,7 +88,17 @@ test('Controller accepts bounded mode/model timeouts and normalizes partial v1 v
   assert.equal(result.timeouts.modelDefaultSeconds, 240);
   assert.equal(result.timeouts.models['gpt-oss-120b'], 360);
   assert.deepEqual(result.timeouts.website, {
-    callSeconds: 5, callBudgetSeconds: 420, generationSeconds: 3600,
+    callSeconds: 5, callBudgetSeconds: 420, generationSeconds: 7200,
+  });
+  const upperBounds = validateConfig({ ...validConfig(), timeouts: {
+    modes: { standard: 3600 }, modelDefaultSeconds: 3600, models: { 'gpt-oss-120b': 3600 },
+    website: { callSeconds: 3600, callBudgetSeconds: 3600, generationSeconds: 7200 },
+  } });
+  assert.equal(upperBounds.timeouts.modes.standard, 3600);
+  assert.equal(upperBounds.timeouts.modelDefaultSeconds, 3600);
+  assert.equal(upperBounds.timeouts.models['gpt-oss-120b'], 3600);
+  assert.deepEqual(upperBounds.timeouts.website, {
+    callSeconds: 3600, callBudgetSeconds: 3600, generationSeconds: 7200,
   });
 
   for (const timeouts of [
@@ -90,11 +107,15 @@ test('Controller accepts bounded mode/model timeouts and normalizes partial v1 v
     { modes: { standard: 3601 } },
     { modes: { standard: 30.5 } },
     { modelDefaultSeconds: 0 },
+    { modelDefaultSeconds: 3601 },
     { models: { missingModel: 60 } },
     { models: { 'gpt-oss-120b': true } },
+    { models: { 'gpt-oss-120b': 3601 } },
     { website: { unknown: 60 } },
     { website: { callSeconds: 4 } },
     { website: { callSeconds: 3601 } },
+    { website: { callBudgetSeconds: 3601 } },
+    { website: { generationSeconds: 7201 } },
     { website: { callSeconds: 5.5 } },
     { website: { callSeconds: true } },
     { website: { callSeconds: null } },
@@ -180,6 +201,49 @@ test('all Standard and nonstandard role routes require core providers and a diff
   const duplicate = validConfig();
   duplicate.routes = { 'utility:quick': ['gpt-oss-120b', 'gpt-oss-120b', 'nemotron-ultra', 'gemini-3.8-flash'] };
   assert.throws(() => validateConfig(duplicate));
+});
+
+test('Website team routes require exact enabled distinct rosters but not fallback provider coverage', () => {
+  const config = validConfig();
+  const team2d = ['kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nv-nemotron-ultra'];
+  const team3d = ['kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra',
+    'nemotron-super-vl', 'nemotron-lightning', 'nemotron-nano-omni'];
+  config.routes = { 'feature:website2d': team2d, 'feature:website3d': team3d };
+  assert.deepEqual(validateConfig(config).routes, config.routes);
+
+  // Legacy v1 docs may omit team overrides; unavailable defaults are handled by Website build preflight.
+  const legacy = validConfig();
+  legacy.models = legacy.models.filter((model) => model.label !== 'nemotron-nano-omni');
+  assert.deepEqual(validateConfig(legacy).routes, {});
+  const legacyDisabled = validConfig();
+  legacyDisabled.models = legacyDisabled.models.map((model) => model.label === 'nemotron-nano-omni'
+    ? { ...model, enabled: false } : model);
+  assert.doesNotThrow(() => validateConfig(legacyDisabled));
+
+  for (const routes of [
+    { 'feature:website2d': team2d.slice(0, 3) },
+    { 'feature:website2d': [...team2d.slice(0, 3), team2d[0]] },
+    { 'feature:website2d': [...team2d.slice(0, 3), 'not-in-registry'] },
+    { 'feature:website3d': Array(7).fill('kimi-k3.1-pro') },
+  ]) {
+    assert.throws(() => validateConfig({ ...validConfig(), routes }));
+  }
+  const disabled = validConfig();
+  disabled.models = disabled.models.map((model) => model.label === 'glm-5.3-flash'
+    ? { ...model, enabled: false } : model);
+  disabled.routes = { 'feature:website2d': team2d };
+  assert.throws(() => validateConfig(disabled));
+});
+
+test('Website team routes reject different labels for the same provider/model identity', () => {
+  const config = validConfig();
+  const primary = config.models.find((model) => model.label === 'kimi-k3.1-pro')!;
+  const alias = config.models.find((model) => model.label === 'laguna-xs-2.1')!;
+  alias.provider = primary.provider;
+  alias.model = primary.model;
+  config.routes = { 'feature:website2d': ['kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra'] };
+  assert.throws(() => validateConfig(config), (error: any) =>
+    error?.details?.invalid_routes?.some((row: any) => row.reason === 'duplicate-model-identity'));
 });
 
 test('unused disabled models are permitted, but removed bundled references fail with actionable route labels', () => {

@@ -76,6 +76,16 @@ test('research and council source URLs render unsafe values as text, not links',
   });
 });
 
+test('live Thinking block keeps its orbital icon but does not show the Thinking word', t => {
+  const app = mount(); t.after(() => app.close());
+  const live = app.Council.live();
+  app.document.body.append(live.el);
+  assert.ok(live.el.querySelector('.think-orb'));
+  assert.equal(live.el.querySelector('.lab'), null);
+  assert.doesNotMatch(text(live.el), /Thinking/);
+  assert.match(live.el.getAttribute('aria-label'), /Thinking details/);
+});
+
 test('oversized backend replies are bounded and visibly marked as omitted', t => {
   const app = mount({ route: async () => ({ type: 'text', text: 'x'.repeat(300000) }) });
   t.after(() => app.close());

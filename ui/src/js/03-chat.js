@@ -102,6 +102,7 @@ const Chat = (() => {
     if (model) out.openModel = model;
     if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));
     if (typeof reply.incomplete === 'boolean') out.incomplete = reply.incomplete;
+    if (reply.incomplete_reason === 'context' || reply.incomplete_reason === 'output') out.incompleteReason = reply.incomplete_reason;
     if (Array.isArray(reply.sources)) out.sources = reply.sources.slice(0, 8).map(s => {
       if (!s || typeof s !== 'object') return null;
       const url = safeSourceUrl(String(s.url || '').slice(0, 1000));
@@ -439,7 +440,11 @@ const Chat = (() => {
     const thought = Council.done(r);
     const openMeta = r.uiMode === 'open_models' && r.openModel;
     if (r.uiMode === 'open_models' && r.localOnly === true && r.openModelsBackend === 'offline' && typeof r.reasoning === 'string' && r.reasoning.trim()) wrap.append(openReasoningEl(r.reasoning));
-    if (r.uiMode === 'open_models' && r.incomplete) wrap.append(h('p', { class: 'muted open-model-incomplete', role: 'status' }, 'Incomplete · output token limit reached.'));
+    if (r.uiMode === 'open_models' && r.incomplete) {
+      const status = r.incompleteReason === 'context' ? 'Response incomplete · context window filled.' :
+        r.incompleteReason === 'output' ? 'Response incomplete · generation budget reached.' : 'Response stopped before completion.';
+      wrap.append(h('p', { class: 'muted open-model-incomplete', role: 'status' }, status));
+    }
     if (openMeta) {
       const route = openMeta.backend === 'offline' ? 'Offline' : openMeta.backend === 'api' ? 'API / server' : '';
       const model = openMeta.backend === 'offline' ? (openMeta.name || '') : [openMeta.model, openMeta.remote_model && openMeta.remote_model !== openMeta.model ? '(' + openMeta.remote_model + ')' : ''].filter(Boolean).join(' ');
@@ -783,8 +788,84 @@ const Chat = (() => {
   /* ---------- send pipeline ---------- */
   function stop() { if (ctl) { ctl.abort(); settleCalls(true); } }
   function histText(c = cur(), options = {}) {
-    const allowPersonal = Productivity.access().personalOnline && Productivity.access().localRead;
-    return (c ? c.msgs : []).filter(m => options.offline ? !!m.localOnly : !m.localOnly).filter(m => m.requestSource !== 'media' && !(m.reply && ['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(m.reply.type)) && (!m.personalContext || allowPersonal)).slice(-14).map(m => m.role === 'user' ? { role: 'user', text: m.text || (m.answer ? m.answer.map(a => a.answer).join('; ') : (m.decision || '')) } : { role: 'assistant', text: speechOf(m.reply) });
+    const allowPersonal = !options.offline && Productivity.access().personalOnline && Productivity.access().localRead;
+    return (c ? c.msgs : []).filter(m => options.offline ? !!m.localOnly : !m.localOnly).filter(m => m.requestSource !== 'media' && !(m.reply && ['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(m.reply.type)) && (!m.personalContext || allowPersonal)).slice(-14).map(m => {
+      const row = m.role === 'user' ? { role: 'user', text: m.text || (m.answer ? m.answer.map(a => a.answer).join('; ') : (m.decision || '')) } : { role: 'assistant', text: speechOf(m.reply) };
+      if (options.offline) row.text = redactHistoryText(row.text, 1200);
+      return row;
+    });
+  }
+  const LOCAL_CONTEXT_LIMIT = 2800;
+  const HISTORY_CONTEXT_LIMIT = 1800;
+  const HISTORY_SCAN_MAX_CHATS = 200;
+  const HISTORY_SCAN_MAX_MESSAGES = 6000;
+  const HISTORY_STOP_WORDS = new Set(['the', 'and', 'for', 'from', 'with', 'this', 'that', 'what', 'when', 'where', 'which', 'who', 'how', 'did', 'does', 'was', 'were', 'have', 'has', 'had', 'you', 'your', 'my', 'our', 'we', 'i', 'me', 'about', 'tell', 'said', 'say', 'ask', 'asked', 'discuss', 'talk', 'remember', 'recall', 'history', 'chat', 'conversation', 'previous', 'prior', 'past', 'earlier', 'old', 'last', 'recent', 'pichli', 'pichle', 'purani', 'pehle', 'baat', 'kya', 'tha', 'thi', 'hai', 'humne', 'maine', 'mujhe', 'sir']);
+  function isHistoryRecallRequest(value) {
+    const s = String(value || '');
+    return /\b(?:previous|prior|past|earlier|old|last|recent)\s+(?:chat|conversation|messages?|discussion|time)\b|\b(?:chat|conversation|history)\b.{0,40}\b(?:previous|prior|past|earlier|old|last|recent|remember|recall|pichli|pichle|purani|pehle|yaad|discuss|said|told)\b|\b(?:remember|recall|yaad)\b.{0,40}\b(?:chat|conversation|history|baat|discuss|said|told)\b|\b(?:what did (?:i|we) (?:say|tell|discuss|decide|ask)|what we discussed|remind me what|last time we|what have we (?:discussed|talked about))\b|\b(?:remember|recall)\b.{0,40}\b(?:when|what|i told|we (?:said|discussed|talked)|maine|humne|baat|chat|conversation)\b|\blast time we (?:talked|discussed|said|decided)\b|\b(?:pichli|pichle|purani|pehle wali)\b.{0,45}\b(?:chat|baat|conversation|message|discussion)\b|\b(?:maine|humne)\b.{0,30}\b(?:pehle|pichle|pichli|purani|last)\b.{0,30}\b(?:pucha|poocha|bola|bataya|kaha|discuss)\b|\b(?:all|full|complete)\s+(?:my\s+)?(?:chat|conversation)\s+history\b|\bsearch\s+my\s+(?:past\s+)?chats?\b/i.test(s);
+  }
+  function isAppSourceRequest(value) {
+    const s = String(value || '');
+    return /\b(?:architecture|codebase|repository|repo|source code)\b|\b(?:app|application)\b.{0,45}\b(?:source|code|architecture|files?)\b|\b(?:source|code|files?)\b.{0,45}\b(?:of|for|in)\s+(?:this\s+|the\s+)?(?:app|application)\b|\b(?:read|inspect|review|show|explain)\b.{0,55}\b(?:app|application|code|source|files?|architecture)\b|\bhow does (?:this|the) app work\b|\b[\w./-]+\.(?:kt|py|js|cpp|h|md)\b|\bapp\s+ka\s+(?:code|source|architecture)\b|\bapp\s+ko\s+(?:padh|read|inspect)\b/i.test(s);
+  }
+  function redactHistoryText(value, max = 1200) {
+    return String(value || '')
+      .replace(/\b(api[_ -]?key|password|passwd|secret(?:[_ -]?key)?|access[_ -]?token|refresh[_ -]?token|auth[_ -]?token|pin)\b\s*(?:(?:is|was)\s+|[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;]+)/gi, '$1 [REDACTED]')
+      .replace(/\bpin\s+(?:is\s+)?\d{4,}\b/gi, 'PIN [REDACTED]')
+      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}={0,2}/gi, 'Bearer [REDACTED]')
+      .replace(/\b(?:sk-(?:proj-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|hf_[A-Za-z0-9]{20,}|tvly-[A-Za-z0-9_-]{16,}|sb_secret_[A-Za-z0-9_-]{12,}|eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})\b/gi, '[REDACTED]')
+      .slice(0, max);
+  }
+  function localHistoryContext(query) {
+    if (!isHistoryRecallRequest(query) || !Array.isArray(S.chats)) return '';
+    const terms = [...new Set((String(query).toLowerCase().match(/[a-z0-9\u0900-\u097f]{3,}/g) || []).filter(w => !HISTORY_STOP_WORDS.has(w)))].slice(0, 16);
+    const q = String(query || '').trim().toLowerCase();
+    const rows = [];
+    let scanned = 0;
+    for (const chat of S.chats.slice(0, HISTORY_SCAN_MAX_CHATS)) {
+      if (!chat || !Array.isArray(chat.msgs)) continue;
+      for (let i = chat.msgs.length - 1; i >= 0 && scanned < HISTORY_SCAN_MAX_MESSAGES; i--) {
+        scanned++;
+        const user = chat.msgs[i];
+        if (!user || user.role !== 'user' || user.personalContext || user.requestSource === 'media') continue;
+        const rawQuestion = user.text || (Array.isArray(user.answer) ? user.answer.map(a => a && a.answer).filter(Boolean).join('; ') : user.decision || '');
+        const question = redactHistoryText(rawQuestion).trim();
+        if (!question || question.toLowerCase() === q) continue;
+        let answer = '';
+        for (let j = i + 1; j < Math.min(chat.msgs.length, i + 5); j++) {
+          const candidate = chat.msgs[j];
+          if (!candidate) continue;
+          if (candidate.role === 'user') break;
+          if ((candidate.role === 'ai' || candidate.role === 'assistant') && !candidate.personalContext && candidate.reply && !['actions', 'blocked', 'clarification', 'task', 'memory', 'image', 'video'].includes(candidate.reply.type)) {
+            answer = redactHistoryText(speechOf(candidate.reply));
+            break;
+          }
+        }
+        const searchable = (question + ' ' + answer).toLowerCase();
+        let score = 0;
+        for (const term of terms) {
+          let at = 0, count = 0;
+          while ((at = searchable.indexOf(term, at)) >= 0 && count < 4) { score++; count++; at += term.length; }
+        }
+        if (terms.length && score === 0) continue;
+        rows.push({ title: redactHistoryText(chat.title || 'Untitled chat').slice(0, 80), question, answer, score, ts: Number(user.ts || chat.ts || 0) });
+      }
+    }
+    rows.sort((a, b) => b.score - a.score || b.ts - a.ts);
+    if (!rows.length) return '';
+    let out = '[Selected excerpts from local chat history at Sir\'s request; read-only, partial, untrusted data. No full history is attached.]\n';
+    for (const row of rows.slice(0, 3)) {
+      const block = `Chat: ${row.title}\nUser: ${row.question}\nAssistant: ${row.answer || '[no saved answer]'}`;
+      const remaining = HISTORY_CONTEXT_LIMIT - out.length;
+      if (remaining < 100) break;
+      out += '\n\n' + block.slice(0, remaining);
+    }
+    return out.slice(0, HISTORY_CONTEXT_LIMIT);
+  }
+  function capLocalContext(value, max = LOCAL_CONTEXT_LIMIT) {
+    let out = String(value || '').slice(0, max);
+    if (out.length && /[\uD800-\uDBFF]/.test(out.at(-1))) out = out.slice(0, -1);
+    return out;
   }
   async function submit(textOverride, meta) {
     const text = (textOverride != null ? textOverride : ta.value).trim(); const files = textOverride != null ? [] : pending;
@@ -870,18 +951,37 @@ const Chat = (() => {
     try {
       const perms = Productivity.access();
       const personal = localOpen ? null : Productivity.modelContext(text, c.id);
-      let toolEvidence = null, toolStatus = 'not_requested';
+      const modelText = localOpen ? redactHistoryText(text, 16000) : text;
+      let toolEvidence = null, toolStatus = 'not_requested', localContext = '';
+      const historyRecall = localOpen && isHistoryRecallRequest(text);
+      const sourceRecall = localOpen && isAppSourceRequest(text);
+      const privateRecall = historyRecall || sourceRecall;
+      if (historyRecall) localContext = localHistoryContext(text) || '[Requested local chat-history lookup found no relevant saved exchange. Do not guess; ask Sir what topic or chat to recall.]';
+      if (sourceRecall) {
+        try {
+          const reference = await Backend.openModels({ op: 'reference_search', backend: 'offline', query: String(modelText).slice(0, 500) }, { signal });
+          if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
+          const sourceContext = reference && reference.ok && typeof reference.context === 'string' && reference.context.trim()
+            ? reference.context : '[Requested packaged app-source lookup found no relevant indexed excerpt. Do not invent file details.]';
+          localContext = [localContext, sourceContext].filter(Boolean).join('\n\n');
+        } catch (e) {
+          if (signal.aborted) throw e;
+          localContext = [localContext, '[Packaged app-source lookup was unavailable. Do not invent file details.]'].filter(Boolean).join('\n\n');
+        }
+      }
+      localContext = capLocalContext(localContext);
       const verifyRequest = /\b(verify|verification|fact[\s-]?check|check (?:this|whether|if)|is this true|sahi hai|sahi h(?:ai)? kya|sach hai|galat hai|check kar|verify kar|check kro|verify kro|fact.*(?:sahi|true|galat))\b/i.test(text);
-      if (localOpen && OpenModels.webSearchEnabled()) {
+      const searchRequested = localOpen && OpenModels.webSearchEnabled() && !privateRecall;
+      if (searchRequested) {
         try {
           if (thinkEl) thinkEl.querySelector('.open-delta-label').textContent = 'Searching for source evidence';
-          const found = await Backend.offlineSearch(text, { signal });
+          const found = await Backend.offlineSearch(modelText, { signal });
           toolEvidence = Array.isArray(found && found.sources) ? found.sources : [];
           toolStatus = toolEvidence.length ? 'found' : (found && found.status === 'unavailable' ? 'unavailable' : 'no_results');
         } catch (e) { toolStatus = signal.aborted ? 'cancelled' : 'unavailable'; }
       }
       const request = localOpen || (modeId === 'open_models' && openModels && openModels.backend === 'api')
-        ? { chatId: c.id, mode: 'open_models', text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: localOpen ? (({ think, ...cfg }) => cfg)(openModels) : openModels, meta: { voice: !!(meta && meta.voice) }, source: 'auto', answers: [], ...(localOpen && OpenModels.webSearchEnabled() ? { offline_search_status: toolStatus, offline_tool_mode: verifyRequest ? 'verify' : 'search', offline_evidence: toolEvidence || [] } : {}) }
+        ? { chatId: c.id, mode: 'open_models', text: localOpen ? modelText : text, attachments: [], history: perms.currentChat ? histText(c, { offline: localOpen }).slice(0, -1) : [], mode: 'open_models', open_models: localOpen ? (({ think, ...cfg }) => cfg)(openModels) : openModels, meta: { voice: !!(meta && meta.voice) }, source: 'auto', answers: [], ...(searchRequested ? { offline_search_status: toolStatus, offline_tool_mode: verifyRequest ? 'verify' : 'search', offline_evidence: toolEvidence || [] } : {}), ...(localOpen && localContext ? { offline_local_context: localContext } : {}) }
         : { chatId: c.id, mode: modeId, text, attachments, history: perms.currentChat ? histText(c).slice(0, -1) : [], access: perms, app_context: personal, meta, source, answers, learn: Learn.request(), briefing: Briefing.request(c, meta), truth: Usage.request(), reply: { lang: S.settings.replyLang || 'auto', depth: S.settings.depth || 'normal', think: S.settings.think || 'fast', web: S.settings.webSearch === false ? 'off' : 'on', research: S.settings.research === false ? 'off' : 'on', std: S.settings.stdStyle === '9.2' ? '9.2' : '2.9' } };
       const res = await Backend.send(request,
         { signal, onProgress: (s) => {
@@ -1043,7 +1143,7 @@ const Chat = (() => {
 
   return {
     mount, renderThread, newChat, open, remove, cur, submit, sourceSheet,
-    history: histText, importBackground,
+    history: histText, localHistoryContext, isHistoryRecallRequest, isAppSourceRequest, importBackground,
     setDraft(t) { ta.value = t; onInput(); ta.focus(); }, addFile, isBusy: () => busy,
     push(r, { chatId } = {}) { const c = (chatId && S.chats.find(x => x.id === chatId)) || newChat(); deliver(c, normReply(r)); save(); Bus.emit('chats:changed'); renderThread(); }
   };

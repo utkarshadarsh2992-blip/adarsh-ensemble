@@ -279,6 +279,7 @@ test('Open Models selection snapshot is bounded, stored separately, and Controll
   app.OpenModels.setModel('local-1');
   assert.equal(app.OpenModels.snapshot().backend, 'offline');
   assert.equal(app.OpenModels.snapshot().model, 'local-1');
+  assert.equal(app.OpenModels.snapshot().max_tokens, 0, 'Offline ignores a legacy stored fixed output cap');
   assert.equal(app.OpenModels.snapshot().think, true);
   app.OpenModels.setThinking(false);
   assert.equal(app.OpenModels.snapshot().think, false, 'Think preference is persisted in the local-only snapshot');
@@ -295,6 +296,13 @@ test('Open Models rejects an output reserve larger than its context before trans
   const check = app.OpenModels.valid();
   assert.equal(check.ok, false);
   assert.match(check.error, /cannot exceed the context/i);
+});
+
+test('Offline auto output budgeting leaves the API output-token default unchanged', t => {
+  const app = mountApp(t, { settings: { openModelsBackend: 'offline', openModelsMaxTokens: 512 } });
+  assert.equal(app.OpenModels.snapshot().max_tokens, 0);
+  app.OpenModels.setBackend('api');
+  assert.equal(app.OpenModels.snapshot().max_tokens, 512);
 });
 
 test('Open Models composer textarea grows, caps to its computed viewport limit, and shrinks again', t => {
@@ -337,7 +345,7 @@ test('native Open Models deltas render in the transient DOM, final answer is not
   const req = calls.find(x => x.req);
   assert.ok(req);
   assert.deepEqual(automaticSearch, { offline_search: { query: 'Explain locally' } }, 'Think-enabled Offline mode searches automatically before local generation');
-  assert.deepEqual(req.req.open_models, { backend: 'offline', model: 'local-1', context: 2048, max_tokens: 512, temperature: .7 });
+  assert.deepEqual(req.req.open_models, { backend: 'offline', model: 'local-1', context: 2048, max_tokens: 0, temperature: .7 });
   assert.equal(req.req.mode, 'open_models');
   assert.equal(req.req.app_context, undefined);
   app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: '<think>partial local reasoning</think>partial local answer' }));
@@ -513,7 +521,7 @@ test('Think hides tagged local reasoning without hiding the answer', async t => 
   assert.match(text(app.document.querySelector('.msg[data-id] > .prose')), /Visible answer/);
 });
 
-test('truncated model-emitted reasoning stays genuine and the token-limit notice is out of band', async t => {
+test('truncated model-emitted reasoning stays genuine and context-exhaustion notice is out of band', async t => {
   const calls = [];
   let app;
   const native = {
@@ -527,13 +535,13 @@ test('truncated model-emitted reasoning stays genuine and the token-limit notice
   const req = calls[0], sampled = '<think>only sampled thought before the limit';
   app.window.__adarshProgress(req.id, '\u0001open_delta ' + JSON.stringify({ text: sampled }));
   await wait(20);
-  app.window.__adarshResult(req.id, JSON.stringify({ type: 'text', text: sampled, incomplete: true, openModel: { backend: 'offline', model: 'local-1' } }), null);
+  app.window.__adarshResult(req.id, JSON.stringify({ type: 'text', text: sampled, incomplete: true, incomplete_reason: 'context', openModel: { backend: 'offline', model: 'local-1' } }), null);
   await running;
   const reply = app.S.chats[0].msgs.at(-1).reply;
   assert.equal(reply.reasoning, 'only sampled thought before the limit');
   assert.equal(reply.text, '');
   assert.equal(reply.incomplete, true);
-  assert.match(text(app.document.querySelector('.open-model-incomplete')), /output token limit reached/i);
+  assert.match(text(app.document.querySelector('.open-model-incomplete')), /context window filled/i);
   assert.doesNotMatch(reply.reasoning, /incomplete|token limit/i, 'runtime status is never added to model-emitted reasoning');
 });
 
@@ -578,4 +586,99 @@ test('switching backend clears the old catalog rather than showing API aliases a
   app.OpenModels.setBackend('offline');
   assert.equal(app.OpenModels.getState().models.length, 0);
   assert.equal(app.OpenModels.getState().listed, false);
+});
+
+test('explicit prior-chat recall is relevant, redacted, bounded, read-only, and never sent to web search', async t => {
+  const calls = [];
+  let app;
+  const native = {
+    openModels: (id, json) => calls.push({ kind: 'management', id, req: JSON.parse(json) }),
+    sendQuiet: (id, json) => { calls.push({ kind: 'search', id, req: JSON.parse(json) }); app.window.__adarshResult(id, JSON.stringify({ ok: true, status: 'no_results', sources: [] }), null); },
+    send: (id, json) => calls.push({ kind: 'answer', id, req: JSON.parse(json) }),
+    status: () => JSON.stringify({ ready: true }), cancel: () => {}
+  };
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1', openModelsThink: true }, native });
+  app.Modes.set('open_models');
+  app.S.chats.push({ id: 'old-chat', title: 'Model timeout discussion', ts: 1000, msgs: [
+    { id: 'old-u', role: 'user', text: 'We discussed the local model timeout and source routing.', ts: 1000 },
+    { id: 'old-a', role: 'ai', reply: { type: 'text', text: 'Keep the timeout at 301 seconds. API key: TOP_SECRET_SENTINEL' }, ts: 1001 }
+  ] });
+  const before = JSON.stringify(app.S.chats);
+  assert.equal(app.Chat.localHistoryContext('What did we discuss in the previous chat about model timeout routing?').includes('TOP_SECRET_SENTINEL'), false);
+  assert.ok(app.Chat.localHistoryContext('What did we discuss in the previous chat about model timeout routing?').length <= 1800);
+  assert.equal(JSON.stringify(app.S.chats), before, 'history retrieval does not mutate persisted conversations');
+  const currentHistory = app.Chat.history({ msgs: [
+    { role: 'user', localOnly: true, text: 'PIN is 123456 and API key: sk-proj-12345678901234567890' },
+    { role: 'user', localOnly: true, personalContext: true, text: 'private profile marker' }
+  ] }, { offline: true });
+  assert.doesNotMatch(JSON.stringify(currentHistory), /123456|sk-proj-|private profile marker/);
+  assert.equal(app.Chat.localHistoryContext('Explain photosynthesis').length, 0, 'old chats are not read for unrelated prompts');
+
+  app.Chat.setDraft('What did we discuss in the previous chat about model timeout routing?');
+  const running = app.Chat.submit();
+  await wait(0);
+  assert.equal(calls.some(c => c.kind === 'search'), false, 'private recall suppresses automatic web search even when Think is on');
+  const answer = calls.find(c => c.kind === 'answer');
+  assert.ok(answer);
+  assert.match(answer.req.offline_local_context, /local chat history/);
+  assert.match(answer.req.offline_local_context, /301 seconds/);
+  assert.doesNotMatch(answer.req.offline_local_context, /TOP_SECRET_SENTINEL/);
+  assert.equal(answer.req.offline_search_status, undefined);
+  app.window.__adarshResult(answer.id, JSON.stringify({ type: 'text', text: 'The prior chat discussed a 301-second timeout.', openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
+});
+
+test('app architecture recall queries the packaged native reader and do not invoke external search', async t => {
+  const calls = [];
+  let app;
+  const native = {
+    openModels: (id, json) => calls.push({ kind: 'management', id, req: JSON.parse(json) }),
+    sendQuiet: (id, json) => { calls.push({ kind: 'search', id, req: JSON.parse(json) }); app.window.__adarshResult(id, JSON.stringify({ ok: true, status: 'no_results', sources: [] }), null); },
+    send: (id, json) => calls.push({ kind: 'answer', id, req: JSON.parse(json) }),
+    status: () => JSON.stringify({ ready: true }), cancel: () => {}
+  };
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1', openModelsThink: true }, native });
+  app.Modes.set('open_models');
+  const question = 'Explain how this app architecture routes Offline Open Models source reading.';
+  assert.equal(app.Chat.isAppSourceRequest(question), true);
+  app.Chat.setDraft(question);
+  const running = app.Chat.submit();
+  await wait(0);
+  const lookup = calls.find(c => c.kind === 'management' && c.req.op === 'reference_search');
+  assert.ok(lookup, 'source requests use the dedicated native asset reader');
+  assert.equal(lookup.req.backend, 'offline');
+  app.window.__adarshResult(lookup.id, JSON.stringify({ ok: true, found: true, files: ['docs/OFFLINE_SOURCE_ACCESS.md'], context: '[Packaged app source excerpts]\ndocs/OFFLINE_SOURCE_ACCESS.md: ' + 'read-only allowlist '.repeat(300) }), null);
+  await wait(0);
+  assert.equal(calls.some(c => c.kind === 'search'), false, 'source recall does not send the query to web search');
+  const answer = calls.find(c => c.kind === 'answer');
+  assert.ok(answer);
+  assert.match(answer.req.offline_local_context, /read-only allowlist/);
+  assert.ok(answer.req.offline_local_context.length <= 2800, 'source excerpts are capped before native inference');
+  assert.equal(answer.req.offline_search_status, undefined);
+  app.window.__adarshResult(answer.id, JSON.stringify({ type: 'text', text: 'The app reads a packaged, allowlisted asset.', openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
+});
+
+test('Offline current prompt and optional search redact credential values before either tool sees them', async t => {
+  const calls = [];
+  let app;
+  const native = {
+    openModels: () => {},
+    sendQuiet: (id, json) => { calls.push({ kind: 'search', id, req: JSON.parse(json) }); app.window.__adarshResult(id, JSON.stringify({ ok: true, status: 'no_results', sources: [] }), null); },
+    send: (id, json) => calls.push({ kind: 'answer', id, req: JSON.parse(json) }),
+    status: () => JSON.stringify({ ready: true }), cancel: () => {}
+  };
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsOfflineModel: 'local-1', openModelsThink: true }, native });
+  app.Modes.set('open_models');
+  const secret = 'gsk_abcdefghijklmnopqrstuvwx';
+  const running = app.Chat.submit('Explain this API key:' + secret + ' and PIN is 123456');
+  await wait(0);
+  const search = calls.find(c => c.kind === 'search');
+  const answer = calls.find(c => c.kind === 'answer');
+  assert.ok(search && answer);
+  assert.doesNotMatch(search.req.offline_search.query, /gsk_abcdefghijkl|123456/);
+  assert.doesNotMatch(answer.req.text, /gsk_abcdefghijkl|123456/);
+  assert.match(answer.req.text, /REDACTED/);
+  app.window.__adarshResult(answer.id, JSON.stringify({ type: 'text', text: 'I cannot see credential values.', openModel: { backend: 'offline', model: 'local-1' } }), null);
+  await running;
 });

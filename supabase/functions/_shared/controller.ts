@@ -93,7 +93,7 @@ const DEFAULT_MODEL_TIMEOUT_SECONDS = 301;
 const DEFAULT_WEBSITE_TIMEOUTS: ControllerTimeouts['website'] = {
   callSeconds: 240,
   callBudgetSeconds: 420,
-  generationSeconds: 780,
+  generationSeconds: 7200,
 };
 const MIN_TIMEOUT_SECONDS = 5;
 const MAX_TIMEOUT_SECONDS = 3600;
@@ -170,6 +170,8 @@ export const BUNDLED_ROUTE_CHAINS: Readonly<Record<string, readonly string[]>> =
   'utility:master_auditor': chain('cf-gpt-oss-120b', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'nv-nemotron-ultra', 'gpt-oss-120b', 'nemotron-lightning'),
   'utility:guard_llm': chain('gemini-3.1-flash-lite', 'nemotron-lightning', 'gpt-oss-20b'),
   'feature:website': chain('glm-5.3-flash', 'gemini-3.8-flash', 'nemotron-ultra', 'gpt-oss-20b', 'laguna-xs-2.1'),
+  'feature:website2d': chain('kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra'),
+  'feature:website3d': chain('kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra', 'nemotron-super-vl', 'nemotron-lightning', 'nemotron-nano-omni'),
   'mode:standard:architect': chain('gemini-3.1-flash-lite', 'gpt-oss-20b', 'nemotron-lightning', 'gemini-3.5-flash-lite'),
   'mode:standard:theorist': chain('gpt-oss-20b', 'gemini-3.5-flash-lite', 'gpt-oss-120b', 'ling-3.2-flash'),
   'mode:standard:empiricist': chain('gemma-4-26b-g', 'qwen3.8-27b', 'ling-3.2-flash', 'gemini-3.5-flash-lite'),
@@ -262,7 +264,11 @@ export const BUNDLED_ROUTE_CHAINS: Readonly<Record<string, readonly string[]>> =
   'mode:coding:falsifier3': chain('gemma-4-26b-g', 'gpt-oss-20b', 'flint'),
 };
 
-const routePattern = /^mode:(?:standard|verified|physics|math|business|coding):(?:architect|theorist|empiricist|specialist|pattern|skeptic|debater|judge|method|evidence|refiner|verifier|falsifier[123])$|^utility:(?:quick|auditor|master_writer|master_auditor|classifier|stripper|verifier|judge|synthesizer|guard_llm)$|^feature:website$/;
+const routePattern = /^mode:(?:standard|verified|physics|math|business|coding):(?:architect|theorist|empiricist|specialist|pattern|skeptic|debater|judge|method|evidence|refiner|verifier|falsifier[123])$|^utility:(?:quick|auditor|master_writer|master_auditor|classifier|stripper|verifier|judge|synthesizer|guard_llm)$|^feature:website(?:2d|3d)?$/;
+const WEBSITE_TEAM_ROUTE_SIZES: Record<string, number> = {
+  'feature:website2d': 4,
+  'feature:website3d': 7,
+};
 
 function validateBaseUrl(provider: ProviderId, raw: unknown): string {
   const value = boundedString(raw, 500, 'invalid_config');
@@ -376,6 +382,9 @@ export function validateConfig(input: unknown): ControllerConfig {
   // Resolve the exact effective chain for every bundled route; disabling/removing a default reference is rejected until overridden.
   const routeIssues: Record<string, unknown>[] = [];
   for (const [key, bundled] of Object.entries(BUNDLED_ROUTE_CHAINS)) {
+    // Team routes are optional in legacy v1 documents. Do not reject an old document
+    // merely because a bundled team member is absent/disabled; build preflight handles it.
+    if (Object.hasOwn(WEBSITE_TEAM_ROUTE_SIZES, key) && routes[key] === undefined) continue;
     const effective = routes[key] ?? [...bundled];
     if (effective.length < 1 || effective.length > 10 || new Set(effective).size !== effective.length) {
       routeIssues.push({ route_key: key, reason: 'invalid-chain-length-or-duplicates' });
@@ -388,6 +397,21 @@ export function validateConfig(input: unknown): ControllerConfig {
         reason: 'unavailable-model',
         unavailable_labels: unavailable.filter((label) => /^[A-Za-z0-9._:/@+-]{1,128}$/.test(label) && !looksSecretLike(label)),
       });
+      continue;
+    }
+    const teamSize = WEBSITE_TEAM_ROUTE_SIZES[key];
+    if (teamSize !== undefined) {
+      if (effective.length !== teamSize) {
+        routeIssues.push({ route_key: key, reason: 'invalid-team-size', expected: teamSize });
+      } else {
+        const identities = effective.map((label) => {
+          const model = enabledByLabel.get(label)!;
+          return `${model.provider}\u0000${model.model}`;
+        });
+        if (new Set(identities).size !== identities.length) {
+          routeIssues.push({ route_key: key, reason: 'duplicate-model-identity' });
+        }
+      }
       continue;
     }
     const invariant = routeInvariantIssue(effective, enabledByLabel);
@@ -442,7 +466,8 @@ export function validateConfig(input: unknown): ControllerConfig {
   const website = { ...DEFAULT_WEBSITE_TIMEOUTS };
   for (const kind of Object.keys(DEFAULT_WEBSITE_TIMEOUTS) as Array<keyof ControllerTimeouts['website']>) {
     if (rawWebsiteTimeouts[kind] !== undefined) {
-      website[kind] = integer(rawWebsiteTimeouts[kind], MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS, 'invalid_config');
+      const maximum = kind === 'generationSeconds' ? 7200 : MAX_TIMEOUT_SECONDS;
+      website[kind] = integer(rawWebsiteTimeouts[kind], MIN_TIMEOUT_SECONDS, maximum, 'invalid_config');
     }
   }
   const timeouts: ControllerTimeouts = { modes: modeTimeouts, modelDefaultSeconds, models: modelTimeouts, website };

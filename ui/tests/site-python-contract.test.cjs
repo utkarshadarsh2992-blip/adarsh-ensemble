@@ -14,6 +14,7 @@ import asyncio, json, sys
 import site_builder as sb
 op = json.load(sys.stdin)
 stages = []
+models = []
 async def fake_model(messages, stage, **kwargs):
     if stage == 'site:plan':
         return json.dumps({'ready': True, 'questions': [{'id': 'audience', 'question': 'Audience?', 'options': ['Students', 'Teams']}], 'proposal': {'pages': ['Home'], 'direction': 'Blue and technical'}})
@@ -35,11 +36,31 @@ async def fake_model(messages, stage, **kwargs):
         files[path] = files[path].replace('styles.css', 'missing.css')
     return files[path] + '\\n' + marker
 sb._ask_model = fake_model
+async def fake_team(model_label, messages, stage, **kwargs):
+    models.append({'label': model_label, 'stage': stage})
+    if stage == 'site:team:architect':
+        return json.dumps({'direction': 'Blue and technical', 'pages': ['Home'], 'components': ['Accessible header'], 'acceptance': ['Responsive layout']})
+    if stage == 'site:team:frontend-guidance':
+        return json.dumps({'component_guidance': ['Use semantic markup and local shared styles.']})
+    if stage == 'site:team:media-requirements':
+        return json.dumps({'analysis': 'Written brief only.', 'requirements': ['Use local procedural geometry'], 'unknowns': []})
+    if stage in ('site:team:visual-source-review', 'site:team:review', 'site:team:review:final'):
+        return json.dumps({'findings': []})
+    if stage == 'site:team:fixer':
+        return json.dumps({'files': []})
+    return await fake_model(messages, stage, **kwargs)
+sb._ask_team_model = fake_team
+# Keep the actual dispatch/contextvar path so opted-in UI requests really use the strict team.
+original_ask = sb._ask_model
+async def dispatch_fake(messages, stage, **kwargs):
+    label = sb._TEAM_MODEL.get()
+    return await fake_team(label, messages, stage, **kwargs) if label else await original_ask(messages, stage, **kwargs)
+sb._ask_model = dispatch_fake
 if sb.is_model_op(op):
     result = asyncio.run(sb.handle_model(op, on_progress=stages.append))
 else:
     result = sb.handle_local(op)
-print(json.dumps({'result': result, 'stages': stages}))
+print(json.dumps({'result': result, 'stages': stages, 'models': models}))
 `;
 function invokePython(dir, op) {
   const child = spawnSync(process.env.PYTHON || 'python3', ['-c', python], {
@@ -49,10 +70,11 @@ function invokePython(dir, op) {
   assert.equal(child.status, 0, child.stderr);
   return JSON.parse(child.stdout);
 }
-function mount(dir, events) {
+function mount(dir, events, modelEvents = []) {
   const ctx = { Backend: { isNative: () => true, site: async (op, options = {}) => {
     events.push(op.op);
     const output = invokePython(dir, op);
+    modelEvents.push(...output.models);
     if (options.onProgress) output.stages.forEach(options.onProgress);
     return output.result;
   } }, App: { show() {} }, h() { throw new Error('No DOM needed'); }, console, window: { AdarshNative: {
@@ -71,13 +93,15 @@ function mount(dir, events) {
 test('actual JS job timestamps, choices, generated files and recovery survive Python phone storage', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adarsh-site-contract-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const events = [], site = mount(dir, events);
+  const events = [], modelEvents = [], site = mount(dir, events, modelEvents);
   site._set({ ...site.initial(), screen: 'brief', brief: 'A blue portfolio for my robotics projects' });
   await site.flows.plan();
   assert.equal(site.state.screen, 'plan'); assert.equal(site.state.storageError, null);
   site._set({ ...site.state, answers: { audience: 'Teams' }, pagesText: 'Home', direction: 'Blue and technical' });
   await site.flows.generate(); await site.flows.flush();
   assert.equal(site.state.screen, 'project'); assert.equal(site.state.storageError, null);
+  assert.equal(site.state.project.team_enabled, true);
+  assert.deepEqual([...new Set(modelEvents.map(row => row.label))].sort(), ['kimi-k3.1-pro', 'laguna-xs-2.1', 'glm-5.3-flash', 'nemotron-ultra'].sort());
   assert.equal(site.state.project.files[0].path, 'index.html');
   const disk = JSON.parse(fs.readFileSync(path.join(dir, '.workspace.json'), 'utf8'));
   assert.equal(typeof disk.job.startedAt, 'number'); assert.equal(disk.job.status, 'completed');
@@ -104,6 +128,26 @@ test('actual JS job timestamps, choices, generated files and recovery survive Py
   assert.ok(fs.existsSync(path.join(dir, 'robot-portfolio-v1.zip')));
   await restored.flows.flush();
   assert.ok(events.indexOf('workspace_save') < events.indexOf('generate'));
+});
+
+test('production 3D Website UI request reaches all seven Python team roles and keeps RTL settings on recovery', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adarsh-site-3d-contract-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const modelEvents = [], site = mount(dir, [], modelEvents);
+  site._set({ ...site.initial(), screen: 'brief', site_mode: '3d', language: 'ar', brief: 'A procedural 3D robotics portfolio in Arabic' });
+  await site.flows.plan(); await site.flows.generate(); await site.flows.flush();
+  assert.equal(site.state.error, null);
+  assert.equal(site.state.project.site_mode, '3d');
+  assert.equal(site.state.project.language, 'ar');
+  assert.equal(site.state.project.team_enabled, true);
+  assert.equal(new Set(modelEvents.map(row => row.label)).size, 7);
+  assert.ok(modelEvents.some(row => row.label === 'nemotron-super-vl' && row.stage === 'site:team:visual-source-review'));
+  assert.ok(modelEvents.some(row => row.label === 'nemotron-lightning' && row.stage === 'site:team:fixer'));
+  assert.ok(modelEvents.some(row => row.label === 'nemotron-nano-omni' && row.stage === 'site:team:media-requirements'));
+  const content = fs.readFileSync(path.join(dir, site.state.project.id, 'versions/v0001/index.html'), 'utf8');
+  assert.match(content, /<html lang="ar" dir="rtl">/);
+  const recovered = mount(dir, []); await recovered.flows.recover();
+  assert.equal(recovered.state.site_mode, '3d'); assert.equal(recovered.state.language, 'ar');
 });
 
 test('Python phone storage preserves completed steps and fails only the active step after interruption', async t => {
@@ -160,4 +204,27 @@ test('a source-check repair failure travels through the real engine without comm
   const disk = JSON.parse(fs.readFileSync(path.join(dir, '.workspace.json'), 'utf8'));
   assert.equal(disk.instruction, 'Apply the broken-link-fixture revision');
   assert.equal(disk.job.status, 'failed');
+});
+
+test('Website restore confirmation copies a retained version into a new phone-local revision', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adarsh-site-restore-contract-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const events = [], site = mount(dir, events);
+  site._set({ ...site.initial(), screen: 'brief', brief: 'A portfolio for robotics projects' });
+  await site.flows.plan(); await site.flows.generate();
+  const id = site.state.project.id;
+  const original = fs.readFileSync(path.join(dir, id, 'versions/v0001/index.html'), 'utf8');
+  const edit = invokePython(dir, { op: 'save_file', project_id: id, path: 'index.html', content: original.replace('Experimental robotics', 'Updated robotics') });
+  assert.equal(edit.result.ok, true);
+  await site.flows.openProject(id);
+  assert.equal(site.state.project.current, 2);
+  await site.flows.restorePrevious();
+  assert.equal(site.state.project.current, 2, 'No restore without the confirmation callback');
+  assert.equal(events.includes('restore'), false);
+  await site.flows.restorePrevious(1, true); await site.flows.flush();
+  assert.equal(site.state.phase, 'idle'); assert.equal(site.state.error, null);
+  assert.equal(site.state.project.current, 3);
+  assert.ok(events.includes('restore'));
+  assert.equal(fs.readFileSync(path.join(dir, id, 'versions/v0003/index.html'), 'utf8'), original);
+  assert.match(fs.readFileSync(path.join(dir, id, 'versions/v0002/index.html'), 'utf8'), /Updated robotics/);
 });

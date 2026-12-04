@@ -7,9 +7,15 @@ import {
   routeError,
   detachModelFromRoutes,
   setWebsitePrimary,
+  setWebsiteTeamMember,
   websiteChain,
+  websiteTeam,
   websiteTimeouts,
   WEBSITE_ROUTE,
+  WEBSITE_TEAM_ROUTES,
+  DEFAULT_WEBSITE_TEAMS,
+  websiteTimeoutMaximum,
+  timeoutSecondsValid,
   type Config,
   type State,
 } from "./domain";
@@ -88,10 +94,59 @@ test("Website selector rejects disabled/missing models and does not save broken 
   if (fallback.ok) assert.equal(routeError(WEBSITE_ROUTE, fallback.config.routes[WEBSITE_ROUTE], fallback.config), null);
 });
 test("Website timers tolerate old v1 configs and keep separate attempt/stage/build values", () => {
-  assert.deepEqual(websiteTimeouts(base), { callSeconds: 240, callBudgetSeconds: 420, generationSeconds: 780 });
+  assert.deepEqual(websiteTimeouts(base), { callSeconds: 240, callBudgetSeconds: 420, generationSeconds: 7200 });
+  assert.equal(websiteTimeoutMaximum("generationSeconds"), 7200);
+  assert.equal(websiteTimeoutMaximum("callSeconds"), 3600);
+  assert.equal(websiteTimeoutMaximum("callBudgetSeconds"), 3600);
+  assert.equal(timeoutSecondsValid(7200, websiteTimeoutMaximum("generationSeconds")), true);
+  assert.equal(timeoutSecondsValid(7201, websiteTimeoutMaximum("generationSeconds")), false);
+  assert.equal(timeoutSecondsValid(3600), true);
+  assert.equal(timeoutSecondsValid(3601), false);
+  assert.equal(timeoutSecondsValid(5.5, websiteTimeoutMaximum("generationSeconds")), false);
   const config: Config = { ...base, timeouts: { ...base.timeouts, website: { callSeconds: 600, callBudgetSeconds: 900, generationSeconds: 1800 } } };
   assert.deepEqual(websiteTimeouts(config), config.timeouts.website);
   assert.equal(config.timeouts.modes.standard, 300);
+});
+test("Website team roles use exact bundled rosters, allow enabled unique picks and skip fallback coverage rules", () => {
+  const teamModels = [...DEFAULT_WEBSITE_TEAMS["3d"], "team-extra"].map((label) => ({
+    label, provider: "nvidia" as const, model: `vendor/${label}`, enabled: true, extra: {},
+  }));
+  const config: Config = { ...base, models: teamModels };
+  const defaults = {
+    [WEBSITE_TEAM_ROUTES["2d"]]: [...DEFAULT_WEBSITE_TEAMS["2d"]],
+    [WEBSITE_TEAM_ROUTES["3d"]]: [...DEFAULT_WEBSITE_TEAMS["3d"]],
+  };
+  assert.deepEqual(websiteTeam(config, defaults, "2d"), DEFAULT_WEBSITE_TEAMS["2d"]);
+  assert.deepEqual(websiteTeam(config, defaults, "3d"), DEFAULT_WEBSITE_TEAMS["3d"]);
+
+  const changed = setWebsiteTeamMember(config, "2d", 3, "team-extra", defaults);
+  assert.ok(changed.ok);
+  if (!changed.ok) return;
+  assert.deepEqual(changed.config.routes[WEBSITE_TEAM_ROUTES["2d"]], [
+    ...DEFAULT_WEBSITE_TEAMS["2d"].slice(0, 3), "team-extra",
+  ]);
+  assert.equal(routeError(WEBSITE_TEAM_ROUTES["2d"], changed.config.routes[WEBSITE_TEAM_ROUTES["2d"]], changed.config), null);
+  assert.deepEqual(changed.config.routes[WEBSITE_ROUTE], config.routes[WEBSITE_ROUTE]);
+  const changed3d = setWebsiteTeamMember(config, "3d", 6, "team-extra", defaults);
+  assert.ok(changed3d.ok);
+  if (changed3d.ok) {
+    assert.equal(changed3d.config.routes[WEBSITE_TEAM_ROUTES["3d"]].length, 7);
+    assert.equal(changed3d.config.routes[WEBSITE_TEAM_ROUTES["3d"]][6], "team-extra");
+    assert.equal(routeError(WEBSITE_TEAM_ROUTES["3d"], changed3d.config.routes[WEBSITE_TEAM_ROUTES["3d"]], changed3d.config), null);
+  }
+
+  assert.equal(setWebsiteTeamMember(config, "2d", 0, "laguna-xs-2.1", defaults).ok, false);
+  assert.equal(setWebsiteTeamMember(config, "2d", 0, "missing", defaults).ok, false);
+  const disabled: Config = { ...config, models: teamModels.map((model) => ({
+    ...model, enabled: !["team-extra", "nemotron-nano-omni"].includes(model.label),
+  })) };
+  assert.equal(setWebsiteTeamMember(disabled, "2d", 3, "team-extra", defaults).ok, false);
+  assert.ok(routeError(WEBSITE_TEAM_ROUTES["3d"], [...DEFAULT_WEBSITE_TEAMS["3d"]], disabled));
+  assert.ok(routeError(WEBSITE_TEAM_ROUTES["2d"], ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash"], config));
+  assert.ok(routeError(WEBSITE_TEAM_ROUTES["2d"], ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "kimi-k3.1-pro"], config));
+  assert.ok(routeError(WEBSITE_TEAM_ROUTES["2d"], ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "missing"], config));
+  const aliased = { ...config, models: [...teamModels, { ...teamModels[0], label: "alias-kimi" }] };
+  assert.match(routeError(WEBSITE_TEAM_ROUTES["2d"], ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "alias-kimi"], aliased) || "", /provider\/model identity/);
 });
 test("endpoint validator permits fixed provider HTTPS hosts and Cloudflare account placeholder only", () => {
   assert.equal(endpointError("groq", base.providers.groq.base_url), null);

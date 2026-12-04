@@ -40,7 +40,8 @@ const OpenModels = (() => {
       backend: b,
       model: selected(b),
       context: Math.round(clamp(setting('openModelsContext', DEFAULT.context), 512, 4096, DEFAULT.context)),
-      max_tokens: Math.round(clamp(setting('openModelsMaxTokens', DEFAULT.max_tokens), 64, 2048, DEFAULT.max_tokens)),
+      // Offline uses 0 as an auto-budget sentinel: generate into all remaining context.
+      max_tokens: b === 'offline' ? 0 : Math.round(clamp(setting('openModelsMaxTokens', DEFAULT.max_tokens), 64, 2048, DEFAULT.max_tokens)),
       temperature: Math.round(clamp(setting('openModelsTemperature', DEFAULT.temperature), 0, 2, DEFAULT.temperature) * 100) / 100
     };
     if (b === 'offline') result.think = thinkingEnabled();

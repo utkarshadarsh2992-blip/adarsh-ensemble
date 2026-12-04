@@ -317,7 +317,7 @@
     "website": {
       "callSeconds": 240,
       "callBudgetSeconds": 420,
-      "generationSeconds": 780
+      "generationSeconds": 7200
     }
   }
 }

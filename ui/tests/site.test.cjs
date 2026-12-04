@@ -27,6 +27,7 @@ const ok = (extra) => ({ ok: true, ...extra });
 
 test('state: generating then success lands in the project with only "Generated"', () => {
   const { Site } = load(() => ok());
+  assert.equal(Site.initial().site_mode, '2d'); assert.equal(Site.initial().language, 'auto');
   let s = Site.reduce(Site.initial(), { type: 'NEW' });
   s = Site.reduce(s, { type: 'GEN_START' });
   assert.equal(s.phase, 'generating');
@@ -118,7 +119,52 @@ test('flow: generate sends brief, answers and confirmed proposal; success opens 
   assert.deepEqual(J(g.proposal), { pages: ['Home', 'Projects'], direction: 'dark' });
   assert.deepEqual(J(g.answers), [{ id: 'aud', question: 'Audience?', answer: 'Recruiters' }]);
   assert.equal(g.project_id, undefined);
+  assert.equal(g.site_mode, '2d'); assert.equal(g.language, 'auto'); assert.equal(g.team_enabled, true);
   assert.equal(Site.state.screen, 'project');
+});
+
+test('flow: plan and generate pass selected 3D mode, bounded language and enabled team', async () => {
+  const { Site, calls } = load(op => op.op === 'plan' ? ok({ plan: { questions: [], proposal: { pages: ['Home'], direction: 'Bright' } } }) : ok({ project: P() }));
+  Site._set({ ...Site.initial(), screen: 'brief', brief: 'A site for an art studio', site_mode: '3d', language: 'ar' });
+  await Site.flows.plan();
+  const planRequest = calls.find(c => c.op === 'plan');
+  assert.equal(planRequest.site_mode, '3d'); assert.equal(planRequest.language, 'ar'); assert.equal(planRequest.team_enabled, true);
+  await Site.flows.generate();
+  const generateRequest = calls.find(c => c.op === 'generate');
+  assert.equal(generateRequest.site_mode, '3d'); assert.equal(generateRequest.language, 'ar'); assert.equal(generateRequest.team_enabled, true);
+});
+
+test('state: invalid modes and language tags recover to safe defaults; valid bounded tags canonicalize', () => {
+  const { Site } = load(() => ok());
+  let s = Site.reduce(Site.initial(), { type: 'MODE', value: 'unknown' });
+  s = Site.reduce(s, { type: 'LANGUAGE', value: 'not_a_tag' });
+  assert.equal(s.site_mode, '2d'); assert.equal(s.language, 'auto');
+  s = Site.reduce(s, { type: 'MODE', value: '3d' });
+  s = Site.reduce(s, { type: 'LANGUAGE', value: 'en-gb' });
+  assert.equal(s.site_mode, '3d'); assert.equal(s.language, 'en-GB');
+});
+
+test('flow: revision prefers saved project mode/language metadata over workspace selection', async () => {
+  const { Site, calls } = load(op => op.op === 'list' ? ok({ projects: [] }) : ok({ project: P({ current: 2 }) }));
+  Site._set({ ...Site.initial(), screen: 'project', site_mode: '2d', language: 'fr', project: P({ site_mode: '3d', language: 'ar' }), instruction: 'Add a contact section' });
+  await Site.flows.revise();
+  const request = calls.find(c => c.op === 'revise');
+  assert.equal(request.site_mode, '3d'); assert.equal(request.language, 'ar'); assert.equal(request.team_enabled, true);
+});
+
+test('legacy project without saved mode/language never inherits another draft during open, revise, or rebuild', async () => {
+  const { Site, calls } = load(op => op.op === 'list' ? ok({ projects: [] }) : ok({ project: P({ current: 2 }) }));
+  const legacy = P();
+  let opened = Site.reduce({ ...Site.initial(), site_mode: '3d', language: 'hi' }, { type: 'OPEN', project: legacy });
+  assert.equal(opened.site_mode, '2d'); assert.equal(opened.language, 'auto');
+  Site._set({ ...Site.initial(), screen: 'project', site_mode: '3d', language: 'hi', project: legacy, instruction: 'Add a page' });
+  await Site.flows.revise();
+  const revise = calls.find(c => c.op === 'revise');
+  assert.equal(revise.site_mode, '2d'); assert.equal(revise.language, 'auto');
+  Site._set({ ...Site.initial(), screen: 'project', site_mode: '3d', language: 'hi', project: legacy, brief: 'portfolio site' });
+  await Site.flows.generate(legacy.id);
+  const rebuild = calls.find(c => c.op === 'generate');
+  assert.equal(rebuild.site_mode, '2d'); assert.equal(rebuild.language, 'auto');
 });
 
 test('flow: rebuild of an existing project passes explicit confirm_replace', async () => {
@@ -407,8 +453,21 @@ test('native workspace recovery restores choices, edit, error and reopens only t
   assert.deepEqual(J(Site.state.log), workspace.log);
   assert.equal(Site.state.answers.audience, 'Teams');
   assert.equal(Site.state.edit.text, 'draft');
+  assert.equal(Site.state.site_mode, '2d'); assert.equal(Site.state.language, 'auto');
   assert.equal(Site.state.error.code, 'model_failed');
   assert.deepEqual(calls.map(x => x.op), ['workspace_get', 'get']);
+});
+
+test('native workspace persists selected site mode and language with the draft', async () => {
+  let saved;
+  const { Site, calls } = load(op => {
+    if (op.op === 'workspace_save') { saved = op.workspace; return ok({}); }
+    return ok({});
+  }, { native: true });
+  Site._set({ ...Site.initial(), screen: 'brief', brief: 'A Hindi-language site', site_mode: '3d', language: 'hi' });
+  await Site.flows.flush();
+  assert.equal(saved.site_mode, '3d'); assert.equal(saved.language, 'hi');
+  assert.ok(calls.some(op => op.op === 'workspace_save'));
 });
 
 test('native workspace recovery makes a running job explicit interrupted error', async () => {

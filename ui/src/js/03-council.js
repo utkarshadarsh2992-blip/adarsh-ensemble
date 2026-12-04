@@ -64,9 +64,9 @@ const Council = (() => {
   function shell(label, onOpen, running) {
     const lines = h('div', { class: 'tl' });
     const chv = h('button', { class: 'chv', 'aria-label': 'Lines dikhao/chhupao', on: { click: (e) => { e.stopPropagation(); el.classList.toggle('open'); lines.scrollTop = lines.scrollHeight; } } }, icon('chev', 'chev'));
-    const lab = h('span', { class: 'lab' }, label);
+    const lab = running ? null : h('span', { class: 'lab' }, label);
     const head = h('div', { class: 'th' }, running ? thinkOrb() : null, lab, h('span', { style: 'flex:1' }), chv);
-    const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': 'Poora detail page kholo',
+    const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': running ? 'Thinking details kholo' : 'Thought details kholo',
       on: { click: onOpen, keydown: (e) => { if (e.key === 'Enter') onOpen(); } } }, head, lines);
     return { el, lines, lab };
   }

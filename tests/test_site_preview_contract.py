@@ -35,6 +35,18 @@ def test_preview_webview_settings_are_locked_down():
     assert "setDownloadListener" not in a and "onShowFileChooser" not in a and "loadUrl(\"file:" not in a
 
 
+def test_preview_viewports_change_only_the_isolated_document_not_exported_source():
+    a = kt("SitePreviewActivity.kt")
+    assert 'listOf(0 to "Mobile", 768 to "Tablet", 1280 to "Desktop")' in a
+    assert "useWideViewPort = true" in a and "loadWithOverviewMode = true" in a
+    assert "uri.scheme == \"https\" && uri.host == SitePreviewPolicy.HOST" in a
+    assert '"width=device-width, initial-scale=1"' in a
+    assert "document.querySelectorAll('meta[name=\"viewport\"]')" in a
+    assert "web.evaluateJavascript" in a
+    assert "writeText" not in a and "writeBytes" not in a
+    assert "addJavascriptInterface" not in a and "allowFileAccess = true" not in a
+
+
 def test_preview_serves_only_through_the_policy_and_blocks_everything_else():
     a = kt("SitePreviewActivity.kt")
     assert "shouldInterceptRequest" in a and "SitePreviewPolicy.resolve(root" in a

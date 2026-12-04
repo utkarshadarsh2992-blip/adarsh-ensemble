@@ -36,6 +36,31 @@ test('Website autosave keeps the same focused input, cursor and actual phone scr
   assert.ok(a.calls.some(op => op.op === 'workspace_save' && op.workspace.brief.endsWith('with projects')));
 });
 
+test('stage transitions reset scroll and move keyboard focus to the new visible heading', async t => {
+  const a = mount(t, async op => {
+    if (op.op === 'plan') return { ok: true, plan };
+    if (op.op === 'generate') return { ok: true, project };
+    return { ok: true, projects: [] };
+  });
+  a.Site.view(a.stack); await wait(0);
+  a.scroll.scrollTop = 230;
+  [...a.stack.querySelectorAll('button')].find(button => button.textContent === 'Create Website').click();
+  assert.equal(a.scroll.scrollTop, 0);
+  assert.equal(a.w.document.activeElement, a.stack.querySelector('.site-chat-intro h1'));
+  const brief = a.stack.querySelector('textarea'); brief.value = 'A detailed robotics portfolio';
+  brief.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  a.scroll.scrollTop = 270;
+  [...a.stack.querySelectorAll('button')].find(button => button.textContent === 'Plan website').click();
+  await wait(0);
+  assert.equal(a.scroll.scrollTop, 0);
+  assert.equal(a.w.document.activeElement, a.stack.querySelector('.site-chat-intro h1'));
+  a.scroll.scrollTop = 310;
+  [...a.stack.querySelectorAll('button')].find(button => button.textContent === 'Build website').click();
+  await wait(0);
+  assert.equal(a.scroll.scrollTop, 0);
+  assert.equal(a.w.document.activeElement, a.stack.querySelector('.site-result-card h1'));
+});
+
 test('initial project-list refresh cannot suppress saved Website draft recovery', async t => {
   const a = mount(t, async op => {
     if (op.op === 'workspace_get') { await wait(15); return { ok: true, workspace: { schema: 1, screen: 'home', brief: 'Recovered phone draft', plan, answers: {}, pagesText: 'Home', direction: 'Blue', log: [] } }; }
@@ -44,10 +69,10 @@ test('initial project-list refresh cannot suppress saved Website draft recovery'
   });
   a.Site.view(a.stack); await wait(35);
   assert.equal(a.Site.state.brief, 'Recovered phone draft');
-  const button = [...a.stack.querySelectorAll('button')].find(b => b.textContent === 'Continue');
+  const button = [...a.stack.querySelectorAll('button')].find(b => b.textContent === 'Continue draft');
   assert.ok(button); button.click();
   assert.equal(a.Site.state.screen, 'plan');
-  assert.equal(a.stack.querySelector('.site-stepper'), null);
+  assert.ok(a.stack.querySelector('.site-stepper').textContent.includes('Build Workspace'));
 });
 
 test('Back confirmation dismissed during a build does not discard its eventual result', async t => {
@@ -171,16 +196,32 @@ test('failed and stopped new builds retain a visible timeline before a project e
   release({ ok: true, project }); await second;
 });
 
-test('home composer plans once without an extra brief form or automatic generation', async t => {
+test('dashboard creates a project with category, mode, language controls and sends the chosen plan metadata', async t => {
   const a = mount(t, async op => op.op === 'plan' ? { ok: true, plan } : { ok: true, projects: [] });
   a.Site.view(a.stack); await wait(0);
+  assert.ok([...a.stack.querySelectorAll('.site-step')].some(el => el.textContent.includes('My Websites')));
+  const create = [...a.stack.querySelectorAll('button')].find(b => b.textContent === 'Create Website');
+  assert.ok(create); create.click();
+  assert.equal(a.Site.state.screen, 'brief');
+  assert.ok(a.stack.textContent.includes('Start with a category'));
+  [...a.stack.querySelectorAll('button')].find(b => b.textContent === 'Portfolio').click();
   const prompt = a.stack.querySelector('textarea');
-  prompt.value = 'A clear robotics portfolio';
-  prompt.dispatchEvent(new a.w.Event('input', { bubbles: true }));
-  const button = [...a.stack.querySelectorAll('button')].find(b => b.textContent === 'Plan site');
+  assert.match(prompt.value, /portfolio website/i);
+  [...a.stack.querySelectorAll('button')].find(b => b.textContent.includes('3D')).click();
+  assert.match(a.stack.textContent, /procedural WebGL\/CSS\/canvas only/);
+  const language = a.stack.querySelector('select[aria-label="Website language"]');
+  language.value = 'hi'; language.dispatchEvent(new a.w.Event('change', { bubbles: true }));
+  language.value = 'custom'; language.dispatchEvent(new a.w.Event('change', { bubbles: true }));
+  const custom = a.stack.querySelector('input[aria-label="Custom language code"]');
+  custom.value = 'ar'; custom.dispatchEvent(new a.w.Event('input', { bubbles: true }));
+  assert.equal(a.Site.state.site_mode, '3d'); assert.equal(a.Site.state.language, 'ar');
+  const button = [...a.stack.querySelectorAll('button')].find(b => b.textContent === 'Plan website');
   assert.ok(button); button.click(); await wait(0); await a.Site.flows.flush();
   assert.equal(a.Site.state.screen, 'plan');
   assert.equal(a.Site.state.brief, prompt.value);
   assert.equal(a.calls.filter(op => op.op === 'plan').length, 1);
   assert.equal(a.calls.filter(op => op.op === 'generate').length, 0);
+  const request = a.calls.find(op => op.op === 'plan');
+  assert.equal(request.site_mode, '3d'); assert.equal(request.language, 'ar'); assert.equal(request.team_enabled, true);
+  assert.ok(a.stack.textContent.includes('Build Workspace'));
 });

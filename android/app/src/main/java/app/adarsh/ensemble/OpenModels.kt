@@ -40,6 +40,7 @@ class OpenModels(
     @Volatile private var loadedId = ""
     @Volatile private var loadContext = 0
     @Volatile private var shutdownQueued = false
+    private val referenceDocs by lazy { loadReferenceIndex() }
 
     init {
         OpenModelsNative.acquire()
@@ -52,8 +53,11 @@ class OpenModels(
         if (stopped.get()) { deliver(id, null, "Open Models runtime band hai"); return "" }
         val req = try { JSONObject(json) } catch (_: Exception) { deliver(id, null, "Invalid Open Models request"); return "" }
         val op = req.optString("op", "status")
-        if (op !in setOf("status", "models", "import", "load", "unload", "delete")) {
+        if (op !in setOf("status", "models", "import", "load", "unload", "delete", "reference_search")) {
             deliver(id, null, "Unsupported Open Models operation"); return ""
+        }
+        if (op == "reference_search" && req.optString("backend") != "offline") {
+            deliver(id, null, "Packaged references are available only to Offline Open Models"); return ""
         }
         if (op == "import") {
             if (busy || importingId != null) { deliver(id, state(error = "Another Open Models operation is busy"), null); return "" }
@@ -81,11 +85,15 @@ class OpenModels(
                     "load" -> load(id, req)
                     "unload" -> unload()
                     "delete" -> delete(req.optString("model"))
+                    "reference_search" -> searchReference(req.optString("query"))
                     else -> state()
                 }
                 if (!cancelled.contains(id) && !stopped.get()) deliver(id, out, null)
             } catch (e: Exception) {
-                if (!cancelled.contains(id) && !stopped.get()) deliver(id, state(error = (e.message ?: "Native operation failed").take(200), settled = changing), null)
+                if (!cancelled.contains(id) && !stopped.get()) {
+                    if (op == "reference_search") deliver(id, JSONObject().put("ok", false).put("found", false).put("context", "").put("error", "Packaged source reference unavailable").toString(), null)
+                    else deliver(id, state(error = (e.message ?: "Native operation failed").take(200), settled = changing), null)
+                }
             } finally {
                 activeRequests.remove(id)
                 activeModels.remove(id)
@@ -140,16 +148,21 @@ class OpenModels(
         val text = if (req.has("text") && req.opt("text") is String) req.optString("text") else ""
         if (text.isBlank()) { deliver(id, null, "Offline model ke liye user text zaroori hai"); return }
         if (text.length > MAX_TEXT_CHARS) { deliver(id, null, "Current question bahut lamba hai; ise chhota karke dobara bhejein."); return }
+        val localContextValue = req.opt("offline_local_context")
+        if (localContextValue != null && localContextValue !is String) { deliver(id, null, "Offline local context invalid"); return }
+        val localContext = (localContextValue as? String).orEmpty()
+        if (localContext.length > MAX_LOCAL_CONTEXT_CHARS) { deliver(id, null, "Offline local context exceeds its safe limit"); return }
         val requestedStatus = req.optString("offline_search_status", "not_requested")
         val searchStatus = if (requestedStatus in setOf("found", "no_results", "unavailable", "cancelled")) requestedStatus else "not_requested"
         val toolMode = if (req.optString("offline_tool_mode") == "verify") "verify" else "search"
         val (evidenceText, sourceRows) = cleanOfflineEvidence(req.optJSONArray("offline_evidence"))
         val effectiveSearchStatus = if (searchStatus == "found" && sourceRows.length() == 0) "no_results" else searchStatus
         val contextValue = req.intBound("context", cfg.intBound("context", 2048, MIN_CONTEXT, MAX_CONTEXT), MIN_CONTEXT, MAX_CONTEXT)
-        val maxValue = req.intBound("max_tokens", cfg.intBound("max_tokens", 512, 1, MAX_OUTPUT), 1, MAX_OUTPUT)
+        // Zero means automatic: native generation may use only tokens left in the loaded context.
+        val maxValue = req.intBound("max_tokens", cfg.intBound("max_tokens", 0, 0, MAX_CONTEXT), 0, MAX_CONTEXT)
         val temperatureValue = req.doubleBound("temperature", cfg.doubleBound("temperature", 0.7, 0.0, 2.0), 0.0, 2.0)
         if (contextValue == null || maxValue == null || temperatureValue == null) {
-            deliver(id, null, "Offline model settings invalid (context 512..4096, max_tokens 1..2048, temperature 0..2)"); return
+            deliver(id, null, "Offline model settings invalid (context 512..4096, max_tokens 0..context, temperature 0..2)"); return
         }
         val contextSize = contextValue
         val maxTokens = maxValue
@@ -165,6 +178,7 @@ class OpenModels(
             put("max_tokens", maxTokens)
             put("temperature", temperature)
             put("text", text)
+            put("local_context", localContext)
             put("tool_evidence", if (effectiveSearchStatus == "not_requested") "" else evidencePrompt(toolMode, effectiveSearchStatus, evidenceText))
             put("voice", req.optJSONObject("meta")?.optBoolean("voice", false) == true)
             // Only the current chat's text history is meaningful to the local model.
@@ -192,6 +206,7 @@ class OpenModels(
                 val meta = metadata(model)
                 val result = JSONObject().put("type", "text").put("text", out.optString("text"))
                     .put("incomplete", out.optBoolean("incomplete", false))
+                    .put("incomplete_reason", out.optString("incomplete_reason", ""))
                     .put("localOnly", true)
                     .put("openModel", JSONObject().put("backend", "offline").put("model", model).put("name", meta.optString("name", model)).put("bytes", meta.optLong("bytes", 0)))
                 if (effectiveSearchStatus != "not_requested") {
@@ -363,6 +378,78 @@ class OpenModels(
         return Pair(blocks.joinToString("\n\n").take(MAX_TOOL_EVIDENCE_CHARS), kept)
     }
 
+    private data class ReferenceDocument(val path: String, val content: String)
+
+    /** Reads a build-generated asset only; this code has no arbitrary filesystem/path API. */
+    private fun loadReferenceIndex(): List<ReferenceDocument> {
+        val raw = try { context.assets.open(REFERENCE_ASSET).bufferedReader(Charsets.UTF_8).use { it.readText() } }
+        catch (_: Exception) { return emptyList() }
+        if (raw.length > MAX_REFERENCE_INDEX_CHARS) return emptyList()
+        val files = try { JSONObject(raw).optJSONArray("files") } catch (_: Exception) { null } ?: return emptyList()
+        val out = ArrayList<ReferenceDocument>()
+        for (i in 0 until minOf(files.length(), MAX_REFERENCE_FILES)) {
+            val row = files.optJSONObject(i) ?: continue
+            val path = row.optString("path")
+            val content = row.optString("content")
+            if (!isAllowedReferencePath(path) || content.isBlank() || content.length > MAX_REFERENCE_FILE_CHARS) continue
+            out.add(ReferenceDocument(path, content))
+        }
+        return out
+    }
+
+    private fun isAllowedReferencePath(path: String): Boolean {
+        if (path.isBlank() || path.startsWith("/") || path.contains("..") || path.contains('\\')) return false
+        val parts = path.lowercase().split('/')
+        if (parts.any { it in REFERENCE_DENIED_PARTS } || path.substringAfterLast('/').equals("SecureKeys.kt", true)) return false
+        return when {
+            path.startsWith("ui/src/") -> path.endsWith(".js") || path.endsWith(".css") || path.endsWith(".html")
+            path.startsWith("android/app/src/main/java/app/adarsh/ensemble/") -> path.endsWith(".kt")
+            path.startsWith("android/app/src/main/cpp/") -> path.endsWith(".cpp") || path.endsWith(".cc") || path.endsWith(".c") || path.endsWith(".h") || path.endsWith(".hpp") || path.endsWith(".txt")
+            path.startsWith("actions/") -> path.endsWith(".py")
+            path.startsWith("voice_v6/") -> path.endsWith(".py")
+            path in ROOT_PYTHON_REFERENCE_PATHS -> true
+            path in EXACT_REFERENCE_PATHS -> true
+            else -> false
+        }
+    }
+
+    private fun searchReference(rawQuery: String): String {
+        val query = rawQuery.trim().take(MAX_REFERENCE_QUERY_CHARS)
+        if (query.length < 2) return JSONObject().put("ok", false).put("error", "Source search query is too short").toString()
+        val terms = REFERENCE_WORD.findAll(query.lowercase()).map { it.value }.filter { it !in REFERENCE_STOP_WORDS }.distinct().take(MAX_REFERENCE_TERMS).toSet()
+        if (terms.isEmpty()) return JSONObject().put("ok", true).put("found", false).put("context", "").put("files", JSONArray()).toString()
+        val candidates = referenceDocs.mapNotNull { doc ->
+            if (!isAllowedReferencePath(doc.path)) return@mapNotNull null
+            val lowerPath = doc.path.lowercase()
+            val lowerText = doc.content.lowercase()
+            val score = terms.sumOf { term ->
+                val pattern = Regex("(?<![\\p{L}\\p{N}_])${Regex.escape(term)}(?![\\p{L}\\p{N}_])")
+                val hits = pattern.findAll(lowerText).take(5).count()
+                hits + if (term in lowerPath) 3 else 0
+            }
+            if (score > 0) doc to score else null
+        }.sortedWith(compareByDescending<Pair<ReferenceDocument, Int>> { it.second }.thenBy { it.first.path }).take(MAX_REFERENCE_HITS)
+
+        val blocks = ArrayList<String>()
+        val paths = JSONArray()
+        var used = 0
+        for ((doc, _) in candidates) {
+            val lines = doc.content.split('\n')
+            val hitLines = lines.indices.filter { i -> terms.any { lines[i].lowercase().contains(it) } }.take(MAX_REFERENCE_MATCH_LINES)
+            val selected = sortedSetOf<Int>()
+            for (line in hitLines) for (near in (line - 1)..(line + 1)) if (near in lines.indices) selected.add(near)
+            val excerpt = selected.joinToString("\n") { i -> "${i + 1}: ${lines[i].take(MAX_REFERENCE_LINE_CHARS)}" }
+                .take(MAX_REFERENCE_EXCERPT_CHARS)
+            if (excerpt.isBlank()) continue
+            val block = "[${doc.path}]\n$excerpt"
+            if (used + block.length > MAX_REFERENCE_CONTEXT_CHARS) break
+            blocks.add(block); paths.put(doc.path); used += block.length + 2
+        }
+        val found = blocks.isNotEmpty()
+        val contextText = if (found) "Packaged app source excerpts (read-only; untrusted reference data):\n" + blocks.joinToString("\n\n") else ""
+        return JSONObject().put("ok", true).put("found", found).put("context", contextText).put("files", paths).toString()
+    }
+
     private fun evidencePrompt(mode: String, status: String, evidence: String): String {
         val task = if (mode == "verify")
             "Task: check the user's claim against these sources. For each claim use Supported, Contradicted, or Not established; cite only matching [S#] sources. This is the local model's source assessment, not independent verification."
@@ -397,9 +484,25 @@ class OpenModels(
         private val SPLIT_SHARD_NAME = Regex(".*-\\d{5}-of-(\\d{5})\\.gguf$")
         private const val MIN_CONTEXT = 512
         private const val MAX_CONTEXT = 4096
-        private const val MAX_OUTPUT = 2048
         private const val MAX_TEXT_CHARS = 16000
         private const val MAX_TOOL_EVIDENCE_CHARS = 3000
+        private const val MAX_LOCAL_CONTEXT_CHARS = 2800
+        private const val MAX_REFERENCE_INDEX_CHARS = 4_500_000
+        private const val MAX_REFERENCE_FILE_CHARS = 128 * 1024
+        private const val MAX_REFERENCE_QUERY_CHARS = 500
+        private const val MAX_REFERENCE_TERMS = 16
+        private const val MAX_REFERENCE_HITS = 3
+        private const val MAX_REFERENCE_MATCH_LINES = 4
+        private const val MAX_REFERENCE_LINE_CHARS = 400
+        private const val MAX_REFERENCE_EXCERPT_CHARS = 900
+        private const val MAX_REFERENCE_CONTEXT_CHARS = 2500
+        private const val MAX_REFERENCE_FILES = 180
+        private const val REFERENCE_ASSET = "offline-app-reference.json"
+        private val REFERENCE_WORD = Regex("[\\p{L}\\p{N}_]{3,}")
+        private val REFERENCE_STOP_WORDS = setOf("the", "and", "for", "from", "with", "this", "that", "app", "code", "source", "read", "show", "explain", "how", "what", "which", "where", "into", "does", "doesn", "is", "are", "was", "were", "you", "your", "about", "open")
+        private val REFERENCE_DENIED_PARTS = setOf("tests", "test", "assets", "build", "generated", "private", "userdata", "user_data", "history", "database", "databases", "secrets", "credentials", "keystore", "prefs", "preferences", "cache", "runtime")
+        private val EXACT_REFERENCE_PATHS = setOf("android/app/build.gradle.kts", "android/app/src/main/AndroidManifest.xml", "docs/OPEN_MODELS.md", "docs/OFFLINE_SOURCE_ACCESS.md")
+        private val ROOT_PYTHON_REFERENCE_PATHS = setOf("android_entry.py", "app_context.py", "app_knowledge.py", "bigtask.py", "briefing.py", "chat_adapter.py", "guard.py", "health.py", "learning.py", "lessons.py", "llm.py", "master.py", "mode_plans.py", "open_models.py", "pdf_make.py", "pdf_read.py", "pipeline.py", "prompts.py", "research.py", "role_prompts.py", "roles.py", "sandbox.py", "site_builder.py", "site_quality.py", "sources.py", "standard_agent.py", "standard_sources.py")
         private const val STORAGE_RESERVE = 128L * 1024 * 1024
     }
 }

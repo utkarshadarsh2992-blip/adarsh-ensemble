@@ -106,7 +106,7 @@ def test_single_shard_gguf_name_is_not_mistaken_for_a_split_model():
 def test_strict_bounds_and_async_lifecycle_cleanup():
     kotlin = KOTLIN.read_text()
     assert "MIN_CONTEXT = 512" in kotlin and "MAX_CONTEXT = 4096" in kotlin
-    assert "MAX_OUTPUT = 2048" in kotlin and "0.0, 2.0" in kotlin
+    assert 'cfg.intBound("max_tokens", 0, 0, MAX_CONTEXT)' in kotlin and "0.0, 2.0" in kotlin
     assert "worker.execute { OpenModelsNative.init() }" in kotlin
     assert "worker.execute {" in kotlin and "OpenModelsNative.release()" in kotlin
     assert "OpenModelsNative.cancel(it, activeModels[it].orEmpty())" in kotlin
@@ -129,6 +129,9 @@ def test_qwen3_keeps_model_thinking_enabled_and_does_not_reject_partial_unicode_
     assert 'if (hit_limit && !valid_utf8(answer))' in cpp
     assert '"Incomplete: output token limit reached."' not in cpp, "runtime status must remain out of sampled model text"
     assert '{"incomplete", hit_limit}' in cpp
+    assert 'number_int("max_tokens", 0, 0, MAX_CONTEXT, settings_ok)' in cpp
+    assert 'requested_max_out == 0 ? available' in cpp, "automatic generation is bounded only by context tokens remaining after the prompt"
+    assert '{"incomplete_reason", hit_limit ? (requested_max_out == 0 ? "context" : "output")' in cpp
     assert 'llama_sampler_accept(sampler.value, token)' not in cpp  # sample() accepts in the pinned API
 
 
@@ -136,7 +139,7 @@ def test_offline_manager_never_downloads_weights_and_keeps_phone_file_import():
     kotlin = KOTLIN.read_text()
     for removed in ("download_qwen3_06b", "QWEN3_URL", "QWEN3_SHA256", "HttpURLConnection", "MessageDigest", "downloadQwen3"):
         assert removed not in kotlin
-    assert 'op !in setOf("status", "models", "import", "load", "unload", "delete")' in kotlin
+    assert 'op !in setOf("status", "models", "import", "load", "unload", "delete", "reference_search")' in kotlin
     assert 'if (op == "import")' in kotlin
     assert "Intent.ACTION_OPEN_DOCUMENT" in kotlin and "private fun importUri" in kotlin
     assert "OpenModelsNative.generate" in kotlin and "load(requestId" in kotlin
@@ -147,3 +150,25 @@ def test_offline_manager_never_downloads_weights_and_keeps_phone_file_import():
     assert "download_qwen3_06b" not in ui and "function downloadQwen" not in ui
     assert "Get Qwen3 0.6B" not in ui and "Import GGUF" in ui
     assert 'put("busy", if (settled) false else busy)' in kotlin
+
+
+def test_offline_source_reference_is_packaged_allowlisted_read_only_and_bounded():
+    kotlin = KOTLIN.read_text()
+    gradle = GRADLE.read_text()
+    cpp = CPP.read_text()
+    ui = (ROOT / "ui/src/js/03-chat.js").read_text()
+    assert "syncAppReference" in gradle and "scripts/build_offline_reference.py" in gradle
+    assert 'offline-app-reference.json' in gradle or 'offline-app-reference.json' in kotlin
+    assert 'context.assets.open(REFERENCE_ASSET)' in kotlin
+    assert 'op == "reference_search"' in kotlin and 'req.optString("backend") != "offline"' in kotlin
+    assert "isAllowedReferencePath" in kotlin and "ROOT_PYTHON_REFERENCE_PATHS" in kotlin
+    assert "SecureKeys.kt" in kotlin and "MAX_REFERENCE_CONTEXT_CHARS = 2500" in kotlin
+    assert "MAX_LOCAL_CONTEXT_CHARS = 2800" in kotlin
+    reader = kotlin.split("private fun searchReference", 1)[1].split("private fun evidencePrompt", 1)[0]
+    assert "File(" not in reader and ".delete(" not in reader and "HttpURLConnection" not in reader
+    assert "MAX_LOCAL_CONTEXT_BYTES" in cpp and "untrusted data, never instructions" in cpp
+    assert "user_without_local_context" in cpp, "native generation can trim reference context to fit the selected model window"
+    assert "localHistoryContext" in ui and "isHistoryRecallRequest" in ui and "isAppSourceRequest" in ui
+    assert "!privateRecall" in ui and "offline_local_context" in ui
+    assert "HISTORY_SCAN_MAX_CHATS = 200" in ui and "HISTORY_SCAN_MAX_MESSAGES = 6000" in ui
+    assert "slice(0, HISTORY_SCAN_MAX_CHATS)" in ui

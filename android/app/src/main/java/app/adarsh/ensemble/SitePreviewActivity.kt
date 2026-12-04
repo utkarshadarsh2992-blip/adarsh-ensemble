@@ -18,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -38,6 +39,8 @@ import java.io.File
 class SitePreviewActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var root: File
+    private var viewportWidth = 0
+    private val viewportButtons = mutableMapOf<Int, Button>()
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,7 +58,7 @@ class SitePreviewActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#17161A"))
         }
         val title = TextView(this).apply {
-            text = "Preview (offline, sandboxed)"
+            text = "Website preview"
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -65,6 +68,21 @@ class SitePreviewActivity : AppCompatActivity() {
             setOnClickListener { finish() }
         }
         bar.addView(title); bar.addView(close)
+
+        val viewportBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(16, 0, 16, 4)
+            setBackgroundColor(Color.parseColor("#17161A"))
+        }
+        for ((width, label) in listOf(0 to "Mobile", 768 to "Tablet", 1280 to "Desktop")) {
+            val button = Button(this).apply {
+                text = label
+                contentDescription = "$label website viewport"
+                setOnClickListener { viewportWidth = width; applyViewport() }
+            }
+            viewportButtons[width] = button
+            viewportBar.addView(button)
+        }
 
         web = WebView(this)
         with(web.settings) {
@@ -83,11 +101,18 @@ class SitePreviewActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
             safeBrowsingEnabled = true
             builtInZoomControls = false
+            useWideViewPort = true
+            loadWithOverviewMode = true
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.webChromeClient = WebChromeClient()   // default: denies permission prompts, geolocation, new windows
         web.contentDescription = "Website preview"
         web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                val uri = Uri.parse(url)
+                if (uri.scheme == "https" && uri.host == SitePreviewPolicy.HOST) applyViewport()
+            }
+
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url
                 if (request.method != "GET" || url.host != SitePreviewPolicy.HOST || url.scheme != "https") {
@@ -114,10 +139,36 @@ class SitePreviewActivity : AppCompatActivity() {
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(HorizontalScrollView(this@SitePreviewActivity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(viewportBar)
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(FrameLayout(this@SitePreviewActivity).apply { addView(web) },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         })
         web.loadUrl("https://${SitePreviewPolicy.HOST}/index.html")
+    }
+
+    /** Preview-only viewport emulation: never modifies exported files or introduces a native bridge. */
+    private fun applyViewport() {
+        if (!::web.isInitialized) return
+        viewportButtons.forEach { (width, button) ->
+            button.isSelected = width == viewportWidth
+            button.setTextColor(if (button.isSelected) Color.parseColor("#66CFFF") else Color.WHITE)
+        }
+        val content = if (viewportWidth == 0) "width=device-width, initial-scale=1" else "width=$viewportWidth"
+        web.setInitialScale(0)
+        web.evaluateJavascript("""
+            (() => {
+              if (!document.head) return;
+              const nodes = Array.from(document.querySelectorAll('meta[name="viewport"]'));
+              const meta = nodes.shift() || document.createElement('meta');
+              nodes.forEach(node => node.remove());
+              meta.name = 'viewport';
+              meta.content = '$content';
+              if (!meta.parentNode) document.head.appendChild(meta);
+            })();
+        """.trimIndent(), null)
     }
 
     /** External links open outside the preview only after the user confirms. */

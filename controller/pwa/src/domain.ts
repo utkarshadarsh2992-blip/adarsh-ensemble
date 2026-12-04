@@ -30,6 +30,7 @@ export type Model = {
   enabled: boolean;
   extra: Record<string, string>;
 };
+export const modelIdentity = (model: Model): string => `${model.provider}\u0000${model.model}`;
 export type Quality = {
   truthLevel?: "strict" | "balanced" | "creative";
   factCheck?: "off" | "auto" | "always";
@@ -52,8 +53,24 @@ export type WebsiteTimeouts = {
 export const DEFAULT_WEBSITE_TIMEOUTS: WebsiteTimeouts = {
   callSeconds: 240,
   callBudgetSeconds: 420,
-  generationSeconds: 780,
+  generationSeconds: 7200,
 };
+export type WebsiteTeamMode = "2d" | "3d";
+export const WEBSITE_TEAM_ROUTES: Record<WebsiteTeamMode, string> = {
+  "2d": "feature:website2d",
+  "3d": "feature:website3d",
+};
+export const DEFAULT_WEBSITE_TEAMS: Record<WebsiteTeamMode, readonly string[]> = {
+  "2d": ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra"],
+  "3d": ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra", "nemotron-super-vl", "nemotron-lightning", "nemotron-nano-omni"],
+};
+const WEBSITE_TEAM_SIZES: Record<WebsiteTeamMode, number> = { "2d": 4, "3d": 7 };
+export function websiteTimeoutMaximum(key: keyof WebsiteTimeouts): number {
+  return key === "generationSeconds" ? 7200 : 3600;
+}
+export function timeoutSecondsValid(value: number, maximum = 3600): boolean {
+  return Number.isInteger(value) && value >= 5 && value <= maximum;
+}
 export type Timeouts = {
   modes: Record<Mode, number>;
   modelDefaultSeconds: number;
@@ -213,6 +230,20 @@ export function routeError(
   labels: string[],
   config: Config,
 ): string | null {
+  const teamMode = (Object.keys(WEBSITE_TEAM_ROUTES) as WebsiteTeamMode[])
+    .find((mode) => WEBSITE_TEAM_ROUTES[mode] === key);
+  if (teamMode) {
+    if (labels.length !== WEBSITE_TEAM_SIZES[teamMode])
+      return `Choose exactly ${WEBSITE_TEAM_SIZES[teamMode]} Website ${teamMode.toUpperCase()} team models.`;
+    if (new Set(labels).size !== labels.length)
+      return "Each Website team role needs a different model.";
+    const models = labels.map((label) => config.models.find((model) => model.label === label && model.enabled));
+    if (models.some((model) => !model))
+      return "Every Website team role needs an existing enabled model.";
+    if (new Set(models.map((model) => modelIdentity(model!))).size !== models.length)
+      return "Every Website team role needs a different provider/model identity.";
+    return null;
+  }
   if (
     !labels.length ||
     labels.length > 10 ||
@@ -288,6 +319,13 @@ export function detachModelFromRoutes(
       : defaults[key];
     if (!current || !current.includes(label)) continue;
     let chain = current.filter((l) => l !== label);
+    if ((Object.values(WEBSITE_TEAM_ROUTES) as string[]).includes(key)) {
+      const issue = routeError(key, chain, after);
+      if (issue) return { ok: false, error: `${key}: ${issue}` };
+      routes[key] = chain;
+      changed.push(key);
+      continue;
+    }
     for (let guard = 0; guard < 12; guard++) {
       const issue = routeError(key, chain, after);
       if (!issue) break;
@@ -418,6 +456,35 @@ export function setStandardPrimary(
 }
 
 export const WEBSITE_ROUTE = "feature:website";
+export function websiteTeam(
+  config: Config,
+  bundled: Record<string, string[]>,
+  mode: WebsiteTeamMode,
+): string[] {
+  const key = WEBSITE_TEAM_ROUTES[mode];
+  return [...(config.routes[key] ?? bundled[key] ?? DEFAULT_WEBSITE_TEAMS[mode])];
+}
+/** Change one team role without applying generic fallback coverage or substituting other roles. */
+export function setWebsiteTeamMember(
+  config: Config,
+  mode: WebsiteTeamMode,
+  index: number,
+  label: string,
+  bundled: Record<string, string[]>,
+): { ok: true; config: Config } | { ok: false; error: string } {
+  const selected = config.models.find((model) => model.label === label && model.enabled);
+  if (!selected) return { ok: false, error: "Choose an existing enabled Website team model." };
+  const team = websiteTeam(config, bundled, mode);
+  if (!Number.isInteger(index) || index < 0 || index >= WEBSITE_TEAM_SIZES[mode] || team.length !== WEBSITE_TEAM_SIZES[mode])
+    return { ok: false, error: `Website ${mode.toUpperCase()} team requires ${WEBSITE_TEAM_SIZES[mode]} roles.` };
+  if (team.some((existing, role) => role !== index && existing === label))
+    return { ok: false, error: "A model can fill only one role in this Website team." };
+  team[index] = label;
+  return {
+    ok: true,
+    config: { ...config, routes: { ...config.routes, [WEBSITE_TEAM_ROUTES[mode]]: team } },
+  };
+}
 export function websiteTimeouts(config: Config): WebsiteTimeouts {
   return { ...DEFAULT_WEBSITE_TIMEOUTS, ...config.timeouts.website };
 }

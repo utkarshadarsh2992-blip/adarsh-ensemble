@@ -37,10 +37,17 @@ CORE = {"groq", "openrouter", "gemini"}
 MODES = {"standard", "verified", "physics", "math", "business", "coding"}
 DEFAULT_MODE_TIMEOUTS = {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480}
 DEFAULT_MODEL_TIMEOUT_SECONDS = 301
-DEFAULT_WEBSITE_TIMEOUTS = {"callSeconds": 240, "callBudgetSeconds": 420, "generationSeconds": 780}
+DEFAULT_WEBSITE_TIMEOUTS = {"callSeconds": 240, "callBudgetSeconds": 420, "generationSeconds": 7200}
 MIN_TIMEOUT_SECONDS = 5
 MAX_TIMEOUT_SECONDS = 3600
-FEATURE_ROUTES = {"website"}
+WEBSITE_TEAM_ROUTES = {"2d": "feature:website2d", "3d": "feature:website3d"}
+WEBSITE_TEAM_SIZES = {"2d": 4, "3d": 7}
+DEFAULT_WEBSITE_TEAMS = {
+    "2d": ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra"),
+    "3d": ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra",
+           "nemotron-super-vl", "nemotron-lightning", "nemotron-nano-omni"),
+}
+FEATURE_ROUTES = {"website", "website2d", "website3d"}
 DEFAULT_WEBSITE_ROUTE = ("glm-5.3-flash", "gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1")
 ROLE_NAMES = {
     "architect", "theorist", "empiricist", "specialist", "pattern", "skeptic", "debater",
@@ -223,6 +230,17 @@ def validate_document(document: Any) -> dict:
                 raise ControllerConfigError(f"route {key} contains an invalid label")
         if len(set(value)) != len(value):
             raise ControllerConfigError(f"route {key} repeats a model label")
+        team = next((name for name, route_key in WEBSITE_TEAM_ROUTES.items() if route_key == key), None)
+        if team is not None:
+            if len(value) != WEBSITE_TEAM_SIZES[team]:
+                raise ControllerConfigError(f"route {key} must contain exactly {WEBSITE_TEAM_SIZES[team]} distinct enabled models")
+            enabled = {row["label"] for row in models if row["enabled"]}
+            if any(label not in labels or label not in enabled for label in value):
+                raise ControllerConfigError(f"route {key} must reference existing enabled model labels")
+            by_label = {row["label"]: row for row in models}
+            identities = [(by_label[label]["provider"], by_label[label]["model"]) for label in value]
+            if len(set(identities)) != len(identities):
+                raise ControllerConfigError(f"route {key} must use distinct provider/model identities")
         routes[key] = list(value)
 
     quality = _object(doc.get("quality"), "quality")
@@ -272,8 +290,9 @@ def validate_document(document: Any) -> dict:
     website_timeouts = {}
     for kind, default in DEFAULT_WEBSITE_TIMEOUTS.items():
         value = raw_website_timeouts.get(kind, default)
-        if type(value) is not int or not MIN_TIMEOUT_SECONDS <= value <= MAX_TIMEOUT_SECONDS:
-            raise ControllerConfigError(f"timeouts.website.{kind} must be an integer from {MIN_TIMEOUT_SECONDS} to {MAX_TIMEOUT_SECONDS}")
+        max_seconds = 7200 if kind == "generationSeconds" else MAX_TIMEOUT_SECONDS
+        if type(value) is not int or not MIN_TIMEOUT_SECONDS <= value <= max_seconds:
+            raise ControllerConfigError(f"timeouts.website.{kind} must be an integer from {MIN_TIMEOUT_SECONDS} to {max_seconds}")
         website_timeouts[kind] = value
     timeouts = {"modes": mode_timeouts, "modelDefaultSeconds": model_default, "models": model_timeouts,
                 "website": website_timeouts}
@@ -293,7 +312,7 @@ def _capture_base():
         "PANEL", "DEBATERS", "CLASSIFIER", "GUARD", "GUARD_LLM", "STRIPPER", "VERIFIER", "JUDGE",
         "SYNTHESIZER", "QUICK", "AUDITOR", "MASTER_WRITER", "MASTER_AUDITOR", "ARCHITECT", "THEORIST",
         "EMPIRICIST", "SPECIALISTS", "SKEPTIC", "DEBATER", "METHOD_REVIEWER", "EVIDENCE_REVIEWER", "REFINER",
-        "WEBSITE_BUILDER", "WEBSITE_TIMEOUTS", "AUDIT_ENABLED", "GROUND_ENABLED", "REVIEW_ENABLED", "DEBATE_ENABLED", "RESEARCH_ENABLED",
+        "WEBSITE_BUILDER", "WEBSITE_TEAMS", "WEBSITE_TIMEOUTS", "AUDIT_ENABLED", "GROUND_ENABLED", "REVIEW_ENABLED", "DEBATE_ENABLED", "RESEARCH_ENABLED",
     )
     _base_config = {"providers": dict(config.PROVIDERS), "registry": dict(config.REGISTRY),
                     "values": {name: getattr(config, name) for name in names},
@@ -557,6 +576,13 @@ def _apply_document(doc: dict):
     else:
         config.WEBSITE_BUILDER = _resolve_default(website_base, disabled, strict=True, route=website_key)
     _check_chain(config.WEBSITE_BUILDER, website_key)
+
+    # Team routes are exact role lists, not fallback chains. Old v1 documents may omit them;
+    # in that case retain the bundled labels as-is so build preflight can report missing/disabled defaults.
+    config.WEBSITE_TEAMS = {
+        team: tuple(routes.get(route_key, DEFAULT_WEBSITE_TEAMS[team]))
+        for team, route_key in WEBSITE_TEAM_ROUTES.items()
+    }
 
     quality = doc["quality"]
     config.REMOTE_QUALITY = dict(quality)

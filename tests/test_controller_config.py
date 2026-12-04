@@ -63,7 +63,7 @@ def test_timeout_schema_defaults_for_legacy_v1_and_rejects_invalid_values():
         "modes": {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480},
         "modelDefaultSeconds": 301,
         "models": {},
-        "website": {"callSeconds": 240, "callBudgetSeconds": 420, "generationSeconds": 780},
+        "website": {"callSeconds": 240, "callBudgetSeconds": 420, "generationSeconds": 7200},
     }
     accepted = document(timeouts={
         "modes": {"standard": 600, "math": 720},
@@ -84,8 +84,10 @@ def test_timeout_schema_defaults_for_legacy_v1_and_rejects_invalid_values():
         {"modes": {"standard": 30.5}},
         {"modes": {"standard": True}},
         {"modelDefaultSeconds": 0},
+        {"modelDefaultSeconds": 3601},
         {"models": {"not-a-model": 60}},
         {"models": {"gpt-oss-120b": False}},
+        {"models": {"gpt-oss-120b": 3601}},
     ):
         with pytest.raises(controller.ControllerConfigError):
             controller.validate_document(document(timeouts=timeouts))
@@ -108,29 +110,45 @@ def test_controller_mode_and_model_timeouts_apply_to_runtime():
 
 def test_website_timeout_schema_defaults_boundaries_and_successive_runtime_configs():
     controller.restore_bundled_for_test()
-    assert config.WEBSITE_TIMEOUTS == {}
-    assert config.website_timeout("callSeconds", 17) == 17
+    assert config.WEBSITE_TIMEOUTS == {
+        "callSeconds": 240.0, "callBudgetSeconds": 420.0, "generationSeconds": 7200.0,
+    }
+    assert config.website_timeout("callSeconds", 17) == 240.0
     legacy = controller.validate_document(document())
     assert legacy["timeouts"]["website"] == {
         "callSeconds": 240,
         "callBudgetSeconds": 420,
-        "generationSeconds": 780,
+        "generationSeconds": 7200,
     }
 
     partial = controller.validate_document(document(timeouts={"website": {
         "callSeconds": 5,
-        "generationSeconds": 3600,
+        "generationSeconds": 7200,
     }}))
     assert partial["timeouts"]["website"] == {
         "callSeconds": 5,
         "callBudgetSeconds": 420,
-        "generationSeconds": 3600,
+        "generationSeconds": 7200,
+    }
+    ceiling = controller.validate_document(document(timeouts={
+        "modes": {"standard": 3600},
+        "modelDefaultSeconds": 3600,
+        "models": {"gpt-oss-120b": 3600},
+        "website": {"callSeconds": 3600, "callBudgetSeconds": 3600, "generationSeconds": 7200},
+    }))
+    assert ceiling["timeouts"]["modes"]["standard"] == 3600
+    assert ceiling["timeouts"]["modelDefaultSeconds"] == 3600
+    assert ceiling["timeouts"]["models"]["gpt-oss-120b"] == 3600
+    assert ceiling["timeouts"]["website"] == {
+        "callSeconds": 3600, "callBudgetSeconds": 3600, "generationSeconds": 7200,
     }
 
     for website in (
         {"unknown": 60},
         {"callSeconds": 4},
         {"callSeconds": 3601},
+        {"callBudgetSeconds": 3601},
+        {"generationSeconds": 7201},
         {"callSeconds": 5.0},
         {"callSeconds": True},
         {"callSeconds": None},
@@ -157,13 +175,13 @@ def test_website_timeout_schema_defaults_boundaries_and_successive_runtime_confi
     assert config.WEBSITE_TIMEOUTS == {
         "callSeconds": 111.0,
         "callBudgetSeconds": 420.0,
-        "generationSeconds": 780.0,
+        "generationSeconds": 7200.0,
     }
     _apply(document())
     assert config.WEBSITE_TIMEOUTS == {
         "callSeconds": 240.0,
         "callBudgetSeconds": 420.0,
-        "generationSeconds": 780.0,
+        "generationSeconds": 7200.0,
     }
     assert config.mode_timeout("standard") == 300
     assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-120b",)
@@ -284,6 +302,72 @@ def test_website_route_is_independent_from_coding_route():
     _apply(document(routes={"mode:coding:specialist": ["gpt-oss-20b", "gemini-3.8-flash", "nemotron-ultra"]}))
     assert mode_plans.get("coding").spec("specialist").label == "gpt-oss-20b"
     assert config.WEBSITE_BUILDER.label == "glm-5.3-flash"
+
+
+def test_website_team_routes_are_exact_enabled_rosters_with_legacy_bundled_defaults():
+    assert controller.route_keys() >= {"feature:website", "feature:website2d", "feature:website3d"}
+    legacy = document()
+    legacy["models"] = [row for row in legacy["models"] if row["label"] != "nemotron-nano-omni"]
+    checked = controller.validate_document(legacy)
+    assert "feature:website2d" not in checked["routes"]
+    assert "feature:website3d" not in checked["routes"]
+    _apply(legacy)
+    assert config.WEBSITE_TEAMS["3d"] == (
+        "kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra",
+        "nemotron-super-vl", "nemotron-lightning", "nemotron-nano-omni",
+    )
+    assert "nemotron-nano-omni" not in config.REGISTRY
+
+    # Dedicated rosters need exact cardinality, uniqueness and explicitly enabled registry rows;
+    # unlike the legacy builder fallback they do not need generic provider coverage.
+    same_provider_team = ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nv-nemotron-ultra"]
+    valid = controller.validate_document(document(routes={"feature:website2d": same_provider_team}))
+    assert valid["routes"]["feature:website2d"] == same_provider_team
+    for route, roster in (
+        ("feature:website2d", same_provider_team[:-1]),
+        ("feature:website2d", [*same_provider_team[:3], same_provider_team[0]]),
+        ("feature:website2d", [*same_provider_team[:3], "not-in-registry"]),
+        ("feature:website3d", ["kimi-k3.1-pro"] * 7),
+    ):
+        with pytest.raises(controller.ControllerConfigError):
+            controller.validate_document(document(routes={route: roster}))
+    disabled_models = [dict(row, extra=dict(row["extra"])) for row in BUNDLED_MODELS]
+    next(row for row in disabled_models if row["label"] == "glm-5.3-flash")["enabled"] = False
+    with pytest.raises(controller.ControllerConfigError, match="existing enabled"):
+        controller.validate_document(document(models=disabled_models,
+                                              routes={"feature:website2d": same_provider_team}))
+
+    aliases = [dict(row, extra=dict(row["extra"])) for row in BUNDLED_MODELS]
+    first = next(row for row in aliases if row["label"] == "kimi-k3.1-pro")
+    alias = next(row for row in aliases if row["label"] == "laguna-xs-2.1")
+    alias.update(provider=first["provider"], model=first["model"])
+    with pytest.raises(controller.ControllerConfigError, match="provider/model identities"):
+        controller.validate_document(document(models=aliases,
+                                              routes={"feature:website2d": same_provider_team}))
+
+
+def test_website_team_overrides_apply_exactly_reset_and_fall_back_to_cached_lkg(tmp_path):
+    default_2d = ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra")
+    default_3d = ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra",
+                 "nemotron-super-vl", "nemotron-lightning", "nemotron-nano-omni")
+    assert config.WEBSITE_TEAMS == {"2d": default_2d, "3d": default_3d}
+    custom_2d = ["kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nv-nemotron-ultra"]
+    custom_3d = [*default_3d[:6], "nv-nemotron-super-vl"]
+    custom_routes = {"feature:website2d": custom_2d, "feature:website3d": custom_3d}
+    _apply(document(routes=custom_routes))
+    assert config.WEBSITE_TEAMS == {"2d": tuple(custom_2d), "3d": tuple(custom_3d)}
+
+    cache = tmp_path / "teams-lkg.json"
+    pending = tmp_path / "teams-bad.json"
+    good = document(routes=custom_routes)
+    cache.write_text(json.dumps(good), encoding="utf-8")
+    bad = document(routes={"feature:website2d": [*custom_2d[:3], custom_2d[0]]})
+    pending.write_text(json.dumps(bad), encoding="utf-8")
+    result = controller.apply_files(str(cache), str(pending))
+    assert result["source"] == "cache"
+    assert config.WEBSITE_TEAMS == {"2d": tuple(custom_2d), "3d": tuple(custom_3d)}
+    _apply(document())
+    assert config.WEBSITE_TEAMS == {"2d": default_2d, "3d": default_3d}
 
 
 def _all_chain_labels():
@@ -451,6 +535,8 @@ def _runtime_default_routes():
     for name, spec in utilities.items():
         out[f"utility:{name}"] = [item.label for item in config.chain_of(spec)]
     out["feature:website"] = [item.label for item in config.chain_of(config.WEBSITE_BUILDER)]
+    out["feature:website2d"] = list(config.WEBSITE_TEAMS["2d"])
+    out["feature:website3d"] = list(config.WEBSITE_TEAMS["3d"])
     for mode, plan in mode_plans.PLANS.items():
         for role, spec in plan.chains.items():
             out[f"mode:{mode}:{role}"] = [item.label for item in config.chain_of(spec)]

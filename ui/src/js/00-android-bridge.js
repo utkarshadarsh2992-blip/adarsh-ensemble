@@ -84,7 +84,7 @@
   const openModelsJob = (value) => new Promise((res, rej) => {
     const id = 'm' + (++seq) + '_' + Date.now();
     const op = value && value.op;
-    const timeout = op === 'import' ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : 2 * 60 * 1000;
+    const timeout = op === 'import' ? 30 * 60 * 1000 : op === 'load' ? 10 * 60 * 1000 : op === 'reference_search' ? 20 * 1000 : 2 * 60 * 1000;
     const timeoutError = () => {
       if (!pending[id]) return;
       delete pending[id];
