@@ -155,7 +155,8 @@ def test_history_is_bounded_and_respects_current_chat_local_only_and_private_fla
         philosophy="UNSOLICITED_PHILOSOPHY",
     )))
     assert result["type"] == "text"
-    prompt = seen["prompt"][1]["content"]
+    assert len(seen["prompt"]) == 1 and seen["prompt"][0]["role"] == "user"
+    prompt = seen["prompt"][0]["content"]
     assert "UNSOLICITED_PRIVATE_RECORD" not in prompt
     assert "UNSOLICITED_PHILOSOPHY" not in prompt
     assert "OLD 1" not in prompt and "OLD 2" not in prompt
@@ -164,7 +165,7 @@ def test_history_is_bounded_and_respects_current_chat_local_only_and_private_fla
 
     seen.clear()
     _run(chat_adapter.handle(_api_body(history=history, access={"currentChat": False})))
-    assert "Earlier in this chat" not in seen["prompt"][1]["content"]
+    assert "Earlier in this chat" not in seen["prompt"][0]["content"]
 
 
 @pytest.mark.parametrize("field,value", [

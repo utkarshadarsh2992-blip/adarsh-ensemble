@@ -518,6 +518,12 @@ def test_error_text_has_no_keys(monkeypatch):
 
 
 # ----------------------------------------------------------------------------- plan / questions
+def test_plan_system_prompt_contains_valid_json_boolean_example():
+    assert '"ready": true,' in sb.PLAN_SYSTEM
+    assert '"ready": true|false' not in sb.PLAN_SYSTEM
+    assert "JSON boolean: true or false" in sb.PLAN_SYSTEM
+
+
 def test_plan_asks_bounded_questions(monkeypatch):
     qs = [{"id": f"Q {i}!", "question": f"q{i}", "options": ["a", "b", "c", "d", "e"]} for i in range(6)]
     Script(monkeypatch, [json.dumps({"ready": True, "questions": qs, "proposal": {"pages": ["Home"], "direction": "calm"}})])
@@ -542,6 +548,32 @@ def test_plan_normalizes_ids_options_and_falls_back_without_an_extra_call(monkey
     assert 2 <= len(fallback["questions"]) <= 3
     assert all(q["options"] and 2 <= len(q["options"]) <= 4 for q in fallback["questions"])
     assert len(scripted.calls) == 1
+
+
+def test_plan_retries_malformed_json_once(monkeypatch):
+    malformed = '{"ready":true,"questions":[],"proposal":{"pages":["Home"],"direction":"calm" "unused"}}'
+    valid = json.dumps({"ready": True, "questions": [],
+                        "proposal": {"pages": ["Home", "Work"], "direction": "calm and technical"}})
+    scripted = Script(monkeypatch, [malformed, valid])
+
+    result = run(sb.plan({"brief": "A robotics studio portfolio"}))
+
+    assert result["proposal"] == {"pages": ["Home", "Work"], "direction": "calm and technical"}
+    assert len(scripted.calls) == 2
+    assert scripted.calls[0][0] == "site:plan"
+    assert scripted.calls[1][0] == "site:plan:repair"
+    assert "complete corrected JSON object only" in scripted.calls[1][1][-1]["content"]
+
+
+def test_plan_uses_editable_fallback_after_repair_still_returns_invalid_json(monkeypatch):
+    scripted = Script(monkeypatch, ["not JSON", "still not JSON"])
+
+    result = run(sb.plan({"brief": "A robotics studio portfolio"}))
+
+    assert result["proposal"]["pages"] == ["Home", "About", "Contact"]
+    assert result["questions"] == sb._FALLBACK_PLAN_QUESTIONS
+    assert len(scripted.calls) == 2
+    assert scripted.calls[1][0] == "site:plan:repair"
 
 
 def test_generate_prompt_carries_confirmed_choices(monkeypatch):

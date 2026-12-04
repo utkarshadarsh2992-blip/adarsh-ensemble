@@ -910,9 +910,10 @@ FILE_SYSTEM = (
     "handlers consistent with the full reference set."
 )
 PLAN_SYSTEM = (
-    "You plan a static website before it is built. Reply with ONE JSON object only:\n"
-    '{"ready": true|false, "questions": [{"id": "short_id", "question": "...", "options": ["...", "..."]}], '
+    "You plan a static website before it is built. Reply with ONE valid JSON object only, with no markdown or extra text:\n"
+    '{"ready": true, "questions": [{"id": "short_id", "question": "...", "options": ["...", "..."]}], '
     '"proposal": {"pages": ["Home", "..."], "direction": "visual direction in one sentence"}}\n'
+    'The "ready" value must be a JSON boolean: true or false, never the text "true|false". '
     "Ask 2-3 short, optional questions even when the brief is detailed: use audience, purpose, or core capability only "
     "when it is truly missing, otherwise ask useful design or structure refinements. Do not re-ask anything the brief "
     "already answers. Each question should have 2-4 selectable options when useful; an open-ended question may use an "
@@ -1744,17 +1745,33 @@ async def plan(op: dict) -> dict:
         raise SiteError("bad_request", "Describe the website first (at least a sentence).")
     preferences = _site_preferences(op)
     _emit_progress("Website builder: planning the website…")
-    raw = await _ask_model(_team_messages(PLAN_SYSTEM, _brief_text(brief, None, None,
-                                                                   site_mode=preferences["site_mode"],
-                                                                   language=preferences["language"]),
-                                          preferences["site_mode"], preferences["language"]), "site:plan")
-    data = _extract_json(raw)
-    qs = _normalize_plan_questions(data.get("questions"))
-    prop = data.get("proposal") if isinstance(data.get("proposal"), dict) else {}
+    messages = _team_messages(PLAN_SYSTEM, _brief_text(brief, None, None,
+                                                        site_mode=preferences["site_mode"],
+                                                        language=preferences["language"]),
+                              preferences["site_mode"], preferences["language"])
+
+    def parse_plan(raw: str) -> dict:
+        data = _extract_json(raw)
+        prop = data.get("proposal") if isinstance(data.get("proposal"), dict) else {}
+        raw_pages = prop.get("pages")
+        raw_pages = raw_pages if isinstance(raw_pages, list) else ["Home"]
+        pages = [str(page).strip()[:40] for page in raw_pages[:10] if str(page or "").strip()]
+        direction = str(prop.get("direction") or "")[:200]
+        return {"ready": bool(data.get("ready")), "questions": _normalize_plan_questions(data.get("questions")),
+                "proposal": {"pages": pages or ["Home"], "direction": direction}}
+
+    try:
+        data = await _with_repair(messages, "site:plan", parse_plan)
+    except SiteError as error:
+        if error.code != "bad_output":
+            raise
+        _emit_progress("Website builder: using an editable starter plan after an invalid model response.")
+        data = {"ready": True, "questions": [dict(q) for q in _FALLBACK_PLAN_QUESTIONS],
+                "proposal": {"pages": ["Home", "About", "Contact"],
+                             "direction": "A clean, responsive design guided by your website brief."}}
     return {"ready": bool(data.get("ready")), "site_mode": preferences["site_mode"],
-            "language": preferences["language"], "team_enabled": preferences["team_enabled"], "questions": qs,
-            "proposal": {"pages": [str(p)[:40] for p in (prop.get("pages") or ["Home"])[:10]],
-                         "direction": str(prop.get("direction") or "")[:200]}}
+            "language": preferences["language"], "team_enabled": preferences["team_enabled"], "questions": data["questions"],
+            "proposal": data["proposal"]}
 
 
 async def generate(op: dict) -> dict:
