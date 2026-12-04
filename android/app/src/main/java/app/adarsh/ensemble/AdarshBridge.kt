@@ -48,6 +48,19 @@ class AdarshBridge(
     fun cancel(id: String) { if (ok()) { MainActivity.openModelsCancel(id); Engine.cancel(id) } }
     @JavascriptInterface
     fun openModels(id: String, json: String) { if (ok()) MainActivity.openModels(id, json) else deliver(id, null, "Untrusted page") }
+    /** App-local self-hosted API settings: status reveals only the saved URL and whether a key exists. */
+    @JavascriptInterface
+    fun openModelsServerStatus(): String = if (ok()) Engine.openModelsServerStatus() else denied
+    @JavascriptInterface
+    fun openModelsServerSave(id: String, baseUrl: String, key: String) {
+        if (ok()) Engine.openModelsServerSave(id, baseUrl, key) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+    @JavascriptInterface
+    fun openModelsServerClearKey(id: String) {
+        if (ok()) Engine.openModelsServerClearKey(id) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
     /** Startup animation (07-splash.js): dark system bars while it is on screen, the normal ones after it. */
     @JavascriptInterface
     fun bootBars(dark: Boolean) { if (ok()) MainActivity.bootBars(dark) }

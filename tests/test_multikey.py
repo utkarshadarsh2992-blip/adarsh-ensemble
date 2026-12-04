@@ -82,8 +82,10 @@ def test_fifteen_key_slots_plus_cloudflare_ids_are_known_everywhere():
     for slot in (1, 2, 3):
         name = config.slot_env("OPEN_MODELS_SERVER_API_KEY", slot)
         assert name in config.SECRET_ENVS and name in android_entry.KEY_NAMES
+    local_name = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
+    assert local_name in config.SECRET_ENVS and local_name in android_entry.KEY_NAMES
     assert set(config.SECRET_ENVS) == set(android_entry.KEY_NAMES)
-    assert len(config.SECRET_ENVS) == 22  # 18 provider keys + 3 Cloudflare account ids + Tavily
+    assert len(config.SECRET_ENVS) == 23  # provider slots, Cloudflare account-id slots, local server key, Tavily
 
 
 def test_empty_slot_is_skipped_and_first_configured_key_is_the_default(monkeypatch):

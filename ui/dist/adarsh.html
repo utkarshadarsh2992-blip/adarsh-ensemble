@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-c/+6GdFA9aDjyHgfh+vSeecgx9QxU0fQG+RPbFtXSCo='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-nigDat6HzF4ZLlmc69FsSC8M9f+Wq3mqqOn2BI2N+0Q='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -849,6 +849,12 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .open-model-body{display:flex;flex-direction:column;gap:9px}
 .open-model-buttons{display:flex;gap:8px;flex-wrap:wrap}
 .open-model-buttons .btn{height:36px;padding:0 13px;font-size:13px}
+.open-model-server-config{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--fg) 2%,var(--paper))}
+.open-model-server-config>b{font:500 13px/1.3 var(--sans);color:var(--fg)}
+.open-model-server-field{display:flex;flex-direction:column;gap:4px;color:var(--muted);font:500 11px/1.2 var(--sans)}
+.open-model-server-field input{box-sizing:border-box;width:100%;min-height:38px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--fg);font:12px/1.35 var(--mono);outline:none}
+.open-model-server-field input:focus{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 18%,transparent)}
+.open-model-server-status{margin:0;color:var(--muted);font-size:11.5px;line-height:1.35}
 .open-model-error{margin:0;padding:8px 10px;border-radius:9px;background:color-mix(in srgb,var(--bad) 10%,transparent);color:var(--bad);font-size:12.5px;line-height:1.4}
 .open-model-list{display:flex;flex-direction:column;gap:6px}
 .open-model-row{display:flex;align-items:stretch;gap:6px;min-width:0}
@@ -1747,6 +1753,13 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
       }
       return quiet({ open_models: value }, 30000);
     },
+    /* The secret is sent only to the trusted native bridge and never serialized into app settings or chat requests. */
+    openModelsServerStatus() {
+      try { return N.openModelsServerStatus ? JSON.parse(N.openModelsServerStatus()) : { ok: false, available: false, base_url: '', has_key: false }; }
+      catch (_) { return { ok: false, available: false, base_url: '', has_key: false }; }
+    },
+    openModelsServerSave(baseUrl, key) { return nativeJob('openModelsServerSave', String(baseUrl || ''), String(key || '')); },
+    openModelsServerClearKey() { return nativeJob('openModelsServerClearKey'); },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
       return new Promise((res, rej) => {
@@ -3445,10 +3458,10 @@ const Modes = (() => {
         h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc)),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
-    const website = h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
+    const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
       h('span', { class: 'pi-ic' }, icon('globe')),
       h('span', { class: 'pi-t' }, h('b', {}, 'Website'), h('small', {}, 'Build, preview and export a website.')),
-      h('span', { class: 'pi-ck' }));
+      h('span', { class: 'pi-ck' })) : null;
     const manageModels = now === 'open_models' ? h('button', { class: 'pop-item open-model-manage-item', role: 'menuitem', on: { click: () => {
       OpenModels.setExpanded(!OpenModels.isExpanded()); close();
     } } }, h('span', { class: 'pi-ic' }, icon('sliders')),
@@ -3456,7 +3469,7 @@ const Modes = (() => {
       h('span', { class: 'pi-ck' })) : null;
     const menu = h('div', { class: 'pop', role: 'menu', 'aria-label': 'Choose a mode', style: 'bottom:' + bottom + 'px' },
       h('div', { class: 'pop-h' }, 'Mode'),
-      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), manageModels, website);
+      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), manageModels, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');
@@ -3479,9 +3492,13 @@ const OpenModels = (() => {
   let busy = false;
   let importing = false;
   let error = '';
+  let serverError = '';
   let listed = false;
   let refreshToken = 0;
   let expanded = false;
+  let serverConfig = { available: false, base_url: '', has_key: false };
+  let serverConfigLoaded = false;
+  let serverSaving = false;
 
   const setting = (key, fallback) => {
     const v = S && S.settings ? S.settings[key] : undefined;
@@ -3543,9 +3560,49 @@ const OpenModels = (() => {
     if (S.settings.openModelsBackend === next) return;
     /* A catalog response for the previous backend must never repaint the new one. */
     refreshToken++;
-    models = []; listed = false; error = ''; busy = false; importing = false;
+    models = []; listed = false; error = ''; serverError = ''; busy = false; importing = false;
     S.settings.openModelsBackend = next; save(); render();
+    if (next === 'api') loadServerConfig();
     Bus.emit('open-models:changed', snapshot());
+  }
+  function loadServerConfig() {
+    if (serverConfigLoaded || typeof Backend === 'undefined') return;
+    serverConfigLoaded = true;
+    try {
+      const r = Backend.openModelsServerStatus();
+      Promise.resolve(r).then(value => {
+        if (value && value.ok) serverConfig = { available: value.available === true, base_url: String(value.base_url || '').slice(0, 500), has_key: value.has_key === true };
+        render();
+      }).catch(() => {});
+    } catch (_) { /* Browser preview has no Android secure-key bridge. */ }
+  }
+  async function saveServer(baseUrl, key) {
+    if (serverSaving) return;
+    const url = String(baseUrl || '').trim(), secret = String(key || '');
+    if (!url) { error = 'Enter the server base URL first.'; render(); return; }
+    if (secret.length > 8192 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(secret)) { error = 'API key field invalid hai.'; render(); return; }
+    serverSaving = true; error = ''; render();
+    try {
+      const r = await Backend.openModelsServerSave(url, secret);
+      if (!r || r.ok !== true) throw new Error((r && r.error) || 'Server settings could not be saved.');
+      serverConfig = { available: true, base_url: String(r.base_url || url).slice(0, 500), has_key: typeof r.has_key === 'boolean' ? r.has_key : (secret.trim().length > 0 || serverConfig.has_key) };
+      serverConfigLoaded = true; serverSaving = false; render();
+      await refresh();
+    } catch (e) {
+      serverSaving = false; error = String(e && e.message || 'Server settings could not be saved.').slice(0, 220); render();
+    }
+  }
+  async function clearServerKey() {
+    if (serverSaving || !serverConfig.has_key) return;
+    serverSaving = true; error = ''; render();
+    try {
+      const r = await Backend.openModelsServerClearKey();
+      if (!r || r.ok !== true) throw new Error((r && r.error) || 'Saved server key could not be removed.');
+      serverConfig = { ...serverConfig, has_key: false }; serverSaving = false; render();
+      await refresh();
+    } catch (e) {
+      serverSaving = false; error = String(e && e.message || 'Saved server key could not be removed.').slice(0, 220); render();
+    }
   }
   function setModel(id) {
     const b = backend();
@@ -3555,6 +3612,7 @@ const OpenModels = (() => {
   function normalize(result, b) {
     const r = result && typeof result === 'object' ? result : { ok: false, error: 'Open Models returned no result.' };
     if (Array.isArray(r.models)) models = r.models.filter(x => x && typeof x.id === 'string').map(x => ({ ...x, id: String(x.id) }));
+    if (b === 'api') serverError = typeof r.server_error === 'string' ? r.server_error.slice(0, 220) : '';
     if (b === 'offline') {
       loaded = typeof r.loaded === 'string' ? r.loaded : loaded;
       device = r.device && typeof r.device === 'object' ? r.device : device;
@@ -3632,7 +3690,8 @@ const OpenModels = (() => {
   function modelRow(m, b) {
     const id = String(m.id), on = id === selected(b), ready = b === 'offline' ? true : m.ready === true;
     const label = m.name || (m.model ? m.model : id);
-    const sub = b === 'offline' ? [m.bytes ? fmtBytes(m.bytes) : '', loaded === id ? 'loaded' : ''].filter(Boolean).join(' · ') : [m.provider || 'Controller', m.ready === true ? 'ready' : 'not ready'].join(' · ');
+    const provider = m.provider === 'open_models_server' ? 'Self-hosted server' : (m.provider || 'Controller');
+    const sub = b === 'offline' ? [m.bytes ? fmtBytes(m.bytes) : '', loaded === id ? 'loaded' : ''].filter(Boolean).join(' · ') : [provider, m.ready === true ? 'ready' : 'not ready'].join(' · ');
     const pick = h('button', { class: 'open-model-pick' + (on ? ' selected' : ''), type: 'button', 'aria-pressed': String(on), disabled: !ready, on: { click: () => setModel(id) } }, h('span', { class: 'open-model-radio' }), h('span', { class: 'open-model-copy' }, h('b', {}, label), h('small', {}, sub || 'Model ' + id)));
     if (b === 'offline') {
       const actions = h('span', { class: 'open-model-actions' });
@@ -3668,16 +3727,29 @@ const OpenModels = (() => {
     );
   }
   function apiView(snap) {
+    loadServerConfig();
+    const urlInput = h('input', { type: 'url', maxlength: '500', autocomplete: 'url', placeholder: 'https://your-server.example/v1', value: serverConfig.base_url, 'aria-label': 'Open Models server base URL', disabled: serverSaving });
+    const keyInput = h('input', { type: 'password', maxlength: '8192', autocomplete: 'new-password', placeholder: serverConfig.has_key ? 'Saved key · leave blank only for this server' : 'Paste server API key', 'aria-label': 'Self-hosted model server API key', disabled: serverSaving });
     return h('div', { class: 'open-model-body' },
-      h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn ghost', type: 'button', on: { click: refresh } }, 'Refresh Controller models')),
-      note('Controller se cloud ya laptop server model chunein. Uses only models enabled in Controller; API keys and endpoints stay there.'),
+      h('section', { class: 'open-model-server-config', 'aria-label': 'Self-hosted model server settings' },
+        h('b', {}, 'Your model server'),
+        note('OpenAI-compatible base URL daalein. API key is phone par encrypted save hoti hai, never in chat/settings. Changing the server URL clears the saved key unless you enter a replacement.'),
+        h('label', { class: 'open-model-server-field' }, h('span', {}, 'Server base URL'), urlInput),
+        h('label', { class: 'open-model-server-field' }, h('span', {}, 'API key'), keyInput),
+        h('p', { class: 'open-model-server-status', role: 'status' }, serverConfig.has_key ? 'App key saved securely on this phone.' : 'No app-specific server key saved.'),
+        h('div', { class: 'open-model-buttons' },
+          h('button', { class: 'btn ghost', type: 'button', disabled: serverSaving, on: { click: () => saveServer(urlInput.value, keyInput.value) } }, serverSaving ? 'Saving…' : 'Save server'),
+          serverConfig.has_key ? h('button', { class: 'btn ghost', type: 'button', disabled: serverSaving, on: { click: clearServerKey } }, 'Remove saved key') : null,
+          h('button', { class: 'btn ghost', type: 'button', disabled: serverSaving, on: { click: refresh } }, 'Refresh models'))),
+      note('Refresh reads this server’s /models list. Qwen 3.6 35B appears by the exact model ID your server advertises.'),
       error ? h('p', { class: 'open-model-error', role: 'alert' }, error) : null,
-      !listed ? note('Refresh to inspect the Controller registry.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'api'))) : note('Controller returned no Open Models. Check Controller configuration.')
+      serverError ? h('p', { class: 'open-model-error', role: 'alert' }, serverError) : null,
+      !listed ? note('Refresh to inspect available Controller and server models.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'api'))) : note('No Open Models returned. Check the server connection or Controller model registry.')
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
-    isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel, saveServer, clearServerKey,
+    isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, serverError, serverConfig: { ...serverConfig }, listed }) };
 })();
 
 'use strict';
@@ -6687,6 +6759,10 @@ const News = (() => {
 'use strict';
 /* 04-site.js : standalone Website mode. Generated files are never rendered in this page. */
 const Site = (() => {
+  // Temporarily hidden from Adarsh app entry points; keep builder code and phone-local projects intact.
+  // Re-enable the complete Website Studio by changing this one flag back to true.
+  const APP_ENTRY_ENABLED = false;
+  const isEnabled = () => APP_ENTRY_ENABLED;
   const MODEL_OPS = ['plan', 'generate', 'revise'];
   const BUSY = ['planning', 'generating', 'revising', 'exporting', 'restoring'];
   const SCHEMA = 1;
@@ -7558,7 +7634,7 @@ const Site = (() => {
   }
   const open = () => App.show('site');
   const flows = { plan: doPlan, generate: doGenerate, revise: doRevise, retry: retryLast, cancel: cancelCurrent, preview, restorePrevious, exportZip, deleteProject, openFile, saveFile, openProject, continueDraft, recover: recoverWorkspace, flush: flushWorkspace, clear: clearWorkspace, suspend };
-  return { initial, reduce, stateChips, dirty, busy, view, back, open, flushWorkspace, clearWorkspace, suspend, MODEL_OPS, flows, _set(x) { ST = x; stateVersion += 1; scheduleWorkspaceSave(); }, get state() { return ST; } };
+  return { isEnabled, initial, reduce, stateChips, dirty, busy, view, back, open, flushWorkspace, clearWorkspace, suspend, MODEL_OPS, flows, _set(x) { ST = x; stateVersion += 1; scheduleWorkspaceSave(); }, get state() { return ST; } };
 })();
 if (typeof module !== 'undefined') module.exports = { Site };
 
@@ -7579,7 +7655,7 @@ const enabledAbilities = () => ABILITIES.filter(a => isOn(a.id)).map(a => a.id);
 
 const App = (() => {
   let view = 'chat'; const root = () => $('#phone');
-  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News'], ['site', 'globe', 'Website']];
+  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News'], ...(Site.isEnabled() ? [['site', 'globe', 'Website']] : [])];
   const TITLES = { today: 'Today', goals: 'Goals', usage: 'API usage', news: 'News', site: 'Website', tasks: 'Tasks', work: 'Work', alarms: 'Alarms & timers', notes: 'Notes', library: 'Memory', philosophy: 'Philosophy', settings: 'Settings' };
   const BUILD = {};
   let q = '';
@@ -7605,6 +7681,7 @@ const App = (() => {
     clearTimeout(navTimer); navTimer = setTimeout(() => el.classList.remove('nav-in'), 700);
   }
   function show(name) {
+    if (name === 'site' && !Site.isEnabled()) return;
     const prev = view;
     if (prev === 'site' && name !== 'site') Site.suspend();
     view = name;
@@ -9613,6 +9690,19 @@ const Backend = (() => {
       if (b && b.openModels) return b.openModels(value, o);
       if (value.backend === 'api') return HttpBackend.openModels(value, o);
       return Promise.reject(new Error('Offline Open Models bridge unavailable.'));
+    },
+    /* Server credentials are configured only through the trusted Android bridge and never enter app settings/localStorage. */
+    openModelsServerStatus() {
+      const b = custom();
+      return b && b.openModelsServerStatus ? b.openModelsServerStatus() : { ok: false, available: false, base_url: '', has_key: false };
+    },
+    openModelsServerSave(baseUrl, key) {
+      const b = custom();
+      return b && b.openModelsServerSave ? b.openModelsServerSave(String(baseUrl || ''), String(key || '')) : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
+    },
+    openModelsServerClearKey() {
+      const b = custom();
+      return b && b.openModelsServerClearKey ? b.openModelsServerClearKey() : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
     },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();

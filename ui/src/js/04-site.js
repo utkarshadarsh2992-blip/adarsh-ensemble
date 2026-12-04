@@ -1,6 +1,10 @@
 'use strict';
 /* 04-site.js : standalone Website mode. Generated files are never rendered in this page. */
 const Site = (() => {
+  // Temporarily hidden from Adarsh app entry points; keep builder code and phone-local projects intact.
+  // Re-enable the complete Website Studio by changing this one flag back to true.
+  const APP_ENTRY_ENABLED = false;
+  const isEnabled = () => APP_ENTRY_ENABLED;
   const MODEL_OPS = ['plan', 'generate', 'revise'];
   const BUSY = ['planning', 'generating', 'revising', 'exporting', 'restoring'];
   const SCHEMA = 1;
@@ -872,6 +876,6 @@ const Site = (() => {
   }
   const open = () => App.show('site');
   const flows = { plan: doPlan, generate: doGenerate, revise: doRevise, retry: retryLast, cancel: cancelCurrent, preview, restorePrevious, exportZip, deleteProject, openFile, saveFile, openProject, continueDraft, recover: recoverWorkspace, flush: flushWorkspace, clear: clearWorkspace, suspend };
-  return { initial, reduce, stateChips, dirty, busy, view, back, open, flushWorkspace, clearWorkspace, suspend, MODEL_OPS, flows, _set(x) { ST = x; stateVersion += 1; scheduleWorkspaceSave(); }, get state() { return ST; } };
+  return { isEnabled, initial, reduce, stateChips, dirty, busy, view, back, open, flushWorkspace, clearWorkspace, suspend, MODEL_OPS, flows, _set(x) { ST = x; stateVersion += 1; scheduleWorkspaceSave(); }, get state() { return ST; } };
 })();
 if (typeof module !== 'undefined') module.exports = { Site };

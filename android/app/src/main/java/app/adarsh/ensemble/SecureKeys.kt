@@ -10,14 +10,40 @@ import java.security.GeneralSecurityException
 /** Controller-delivered provider API keys, encrypted with Android Keystore and never exposed to JavaScript. */
 class SecureKeys(private val ctx: Context) {
     private val prefs: SharedPreferences = open()
+    // Deliberately separate from Controller-managed provider slots. The local self-hosted key and
+    // endpoint are app-owned settings, encrypted with the same Android Keystore master key.
+    private val openModelsServerPrefs: SharedPreferences = openOpenModelsServerStore()
 
     private fun create(): SharedPreferences {
+        return create(FILE)
+    }
+
+    private fun create(file: String): SharedPreferences {
         val master = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         return EncryptedSharedPreferences.create(
-            ctx, FILE, master,
+            ctx, file, master,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
+    }
+
+    /** A damaged local store must not reset or overwrite Controller-managed provider credentials. */
+    private fun openOpenModelsServerStore(): SharedPreferences {
+        var last: Exception? = null
+        for (attempt in 0 until OPEN_ATTEMPTS) {
+            try {
+                return create(OPEN_MODELS_SERVER_FILE)
+            } catch (e: Exception) {
+                last = e
+                Log.w(TAG, "local Open Models store open failed (attempt ${attempt + 1}): ${e.javaClass.simpleName}")
+                if (attempt + 1 < OPEN_ATTEMPTS) {
+                    try { Thread.sleep(250L * (attempt + 1)) } catch (_: InterruptedException) { break }
+                }
+            }
+        }
+        Log.w(TAG, "local Open Models encrypted store unreadable (${last?.javaClass?.simpleName}): starting clean")
+        ctx.deleteSharedPreferences(OPEN_MODELS_SERVER_FILE)
+        return create(OPEN_MODELS_SERVER_FILE)
     }
 
     /** Retry a transient Keystore failure first; if encrypted storage is unrecoverable, reset it and let the next
@@ -67,6 +93,35 @@ class SecureKeys(private val ctx: Context) {
 
     fun remove(name: String): Boolean = name in NAMES && prefs.edit().remove(name).commit()
 
+    /** Saved app-local endpoint; an empty value means use the currently active Controller/bundled endpoint. */
+    fun openModelsServerUrl(): String = openModelsServerPrefs.getString(OPEN_MODELS_SERVER_URL, "").orEmpty()
+
+    /** The key is returned only to native code so it can be applied to the embedded Python process. */
+    fun openModelsServerKey(): String? = openModelsServerPrefs.getString(OPEN_MODELS_SERVER_KEY, null)
+        ?.takeIf { it.isNotBlank() }
+
+    /** Atomically store URL and key. Null retains the key unless clearKeyOnNull is requested. */
+    fun saveOpenModelsServer(url: String, key: String?, clearKeyOnNull: Boolean = false): Boolean {
+        if (url.length > 500 || (key != null && !validOpenModelsServerKey(key))) return false
+        val edit = openModelsServerPrefs.edit().putString(OPEN_MODELS_SERVER_URL, url)
+        if (key != null) edit.putString(OPEN_MODELS_SERVER_KEY, key.trim())
+        else if (clearKeyOnNull) edit.remove(OPEN_MODELS_SERVER_KEY)
+        return edit.commit()
+    }
+
+    /** Roll back an unsuccessful native/Python apply without touching any Controller credential. */
+    fun restoreOpenModelsServer(url: String, key: String?): Boolean {
+        val edit = openModelsServerPrefs.edit().putString(OPEN_MODELS_SERVER_URL, url)
+        if (key == null) edit.remove(OPEN_MODELS_SERVER_KEY) else edit.putString(OPEN_MODELS_SERVER_KEY, key)
+        return edit.commit()
+    }
+
+    /** Clear only the app-local API key; preserve the saved endpoint URL. */
+    fun clearOpenModelsServerKey(): Boolean = openModelsServerPrefs.edit().remove(OPEN_MODELS_SERVER_KEY).commit()
+
+    private fun validOpenModelsServerKey(value: String): Boolean =
+        value.length <= MAX_OPEN_MODELS_SERVER_KEY && value.none { it.code < 32 || it.code == 127 }
+
     /** Optional remote-backend bearer token; kept in the same Keystore-backed store as provider keys. */
     fun getBackendToken(): String? = prefs.getString(BACKEND_TOKEN, null)?.takeIf { it.isNotBlank() }
 
@@ -77,10 +132,14 @@ class SecureKeys(private val ctx: Context) {
 
     companion object {
         const val FILE = "adarsh_keys"
+        private const val OPEN_MODELS_SERVER_FILE = "adarsh_open_models_server"
         private const val TAG = "SecureKeys"
         private const val OPEN_ATTEMPTS = 3
         const val KEY_SLOTS = 3
         private const val BACKEND_TOKEN = "BACKEND_BEARER_TOKEN"
+        private const val OPEN_MODELS_SERVER_URL = "LOCAL_OPEN_MODELS_SERVER_URL"
+        private const val OPEN_MODELS_SERVER_KEY = "LOCAL_OPEN_MODELS_SERVER_API_KEY"
+        private const val MAX_OPEN_MODELS_SERVER_KEY = 8192
 
         /** Provider env names that have 3 slots: X, X_2, X_3 (Cloudflare: token + account id per slot). */
         private val SLOTTED = listOf(
@@ -91,7 +150,7 @@ class SecureKeys(private val ctx: Context) {
 
         fun slots(base: String): List<String> = (1..KEY_SLOTS).map { if (it == 1) base else "${base}_$it" }
 
-        /** Keep in sync with android_entry.KEY_NAMES / config.SECRET_ENVS: hosted keys plus optional self-hosted key slots and Tavily. */
+        /** Controller-managed provider slots and Tavily; the ADARSH local Open Models key is separate. */
         val NAMES: List<String> = (1..KEY_SLOTS).flatMap { s -> SLOTTED.map { if (s == 1) it else "${it}_$s" } } +
             listOf("TAVILY_API_KEY")
     }

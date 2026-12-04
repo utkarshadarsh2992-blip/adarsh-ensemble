@@ -47,6 +47,7 @@ def _document(**changes):
 @pytest.fixture(autouse=True)
 def restore_runtime(monkeypatch):
     monkeypatch.delenv("OPEN_MODELS_SERVER_API_KEY", raising=False)
+    monkeypatch.delenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", raising=False)
     controller.restore_bundled_for_test()
     health.reset(clear_usage=True)
     yield
@@ -143,6 +144,33 @@ def test_optional_auth_slot_is_ready_without_fake_key_but_unconfigured_default_i
     assert health.capture_request_context(spec, "", {})[2]
 
 
+def test_local_server_key_is_preferred_slot_one_without_losing_controller_slots(monkeypatch):
+    provider = config.PROVIDERS["open_models_server"]
+    configured = provider.__class__(
+        provider.name,
+        "https://laptop.example.test/v1",
+        provider.api_key_env,
+        optional_auth=True,
+        endpoint_configured=True,
+        preferred_api_key_env="ADARSH_OPEN_MODELS_SERVER_API_KEY",
+    )
+    monkeypatch.setitem(config.PROVIDERS, "open_models_server", configured)
+    monkeypatch.setenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", "local-preferred")
+    monkeypatch.setenv("OPEN_MODELS_SERVER_API_KEY", "legacy-slot-one")
+    monkeypatch.setenv("OPEN_MODELS_SERVER_API_KEY_2", "controller-slot-two")
+    monkeypatch.setenv("OPEN_MODELS_SERVER_API_KEY_3", "controller-slot-three")
+
+    assert configured.slots() == [1, 2, 3]
+    assert configured.key(1) == "local-preferred"
+    assert configured.key(2) == "controller-slot-two"
+    assert configured.key(3) == "controller-slot-three"
+    assert "ADARSH_OPEN_MODELS_SERVER_API_KEY" in config.SECRET_ENVS
+    assert config.PROVIDERS["groq"].key(1) == ""
+
+    monkeypatch.delenv("ADARSH_OPEN_MODELS_SERVER_API_KEY")
+    assert configured.key(1) == "legacy-slot-one"
+
+
 def test_optional_auth_uses_configured_key_slot_and_tracks_no_auth_generation(monkeypatch):
     provider = config.PROVIDERS["open_models_server"]
     configured = provider.__class__(
@@ -173,12 +201,14 @@ def test_other_provider_key_requirements_and_credential_inventory_stay_strict():
     assert not config.PROVIDERS["groq"].optional_auth
     assert health.available(config.ModelSpec("groq", "groq", "openai/model"))[0] is False
     assert "OPEN_MODELS_SERVER_API_KEY" in config.SECRET_ENVS
+    assert "OPEN_MODELS_SERVER_API_KEY_2" in config.SECRET_ENVS
+    assert "OPEN_MODELS_SERVER_API_KEY_3" in config.SECRET_ENVS
+    assert "ADARSH_OPEN_MODELS_SERVER_API_KEY" in config.SECRET_ENVS
     import android_entry
 
-    assert "OPEN_MODELS_SERVER_API_KEY" in android_entry.KEY_NAMES
-    assert "OPEN_MODELS_SERVER_API_KEY_2" in android_entry.KEY_NAMES
+    assert "ADARSH_OPEN_MODELS_SERVER_API_KEY" in android_entry.KEY_NAMES
     secure_keys = (ROOT / "android/app/src/main/java/app/adarsh/ensemble/SecureKeys.kt").read_text()
-    assert "OPEN_MODELS_SERVER_API_KEY" in secure_keys
+    assert "LOCAL_OPEN_MODELS_SERVER_API_KEY" in secure_keys
 
 
 class _ChatResponse:

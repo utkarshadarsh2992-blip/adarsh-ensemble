@@ -233,6 +233,19 @@ const Backend = (() => {
       if (value.backend === 'api') return HttpBackend.openModels(value, o);
       return Promise.reject(new Error('Offline Open Models bridge unavailable.'));
     },
+    /* Server credentials are configured only through the trusted Android bridge and never enter app settings/localStorage. */
+    openModelsServerStatus() {
+      const b = custom();
+      return b && b.openModelsServerStatus ? b.openModelsServerStatus() : { ok: false, available: false, base_url: '', has_key: false };
+    },
+    openModelsServerSave(baseUrl, key) {
+      const b = custom();
+      return b && b.openModelsServerSave ? b.openModelsServerSave(String(baseUrl || ''), String(key || '')) : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
+    },
+    openModelsServerClearKey() {
+      const b = custom();
+      return b && b.openModelsServerClearKey ? b.openModelsServerClearKey() : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
+    },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();
       const b = custom();

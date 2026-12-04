@@ -10,15 +10,20 @@ import os
 import re
 import sys
 import threading
+from dataclasses import replace
 
 # keep in sync with config.SECRET_ENVS (not imported here: config must load after init()).
 # 3 key slots per provider: X, X_2, X_3 (Cloudflare: token + account id per slot), plus Tavily.
+# Legacy Controller Open Models slots stay intact; the ADARSH local key is an additional non-Controller setting.
 _SLOTTED = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
             "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
             "OPEN_MODELS_SERVER_API_KEY")
-KEY_NAMES = tuple(n if s == 1 else f"{n}_{s}" for s in (1, 2, 3) for n in _SLOTTED) + ("TAVILY_API_KEY",)
+LOCAL_OPEN_MODELS_SERVER_KEY = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
+KEY_NAMES = tuple(n if s == 1 else f"{n}_{s}" for s in (1, 2, 3) for n in _SLOTTED) + ("TAVILY_API_KEY", LOCAL_OPEN_MODELS_SERVER_KEY)
 _ready = False
 _controller_state = {"ok": True, "source": "bundled", "active": False}
+_open_models_server_base: tuple[str, bool] | None = None
+_MAX_LOCAL_API_KEY_LENGTH = 8192
 _ERROR_SECRET_PATTERNS = (
     re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
     re.compile(r"(?i)\b(?:sk-|gsk_|nvapi-|AIza)[A-Za-z0-9._~+/=-]+"),
@@ -28,7 +33,7 @@ _ERROR_SECRET_PATTERNS = (
 
 def init(files_dir: str, controller_cache: str = "", controller_pending: str = "") -> str:
     """Set private paths and apply cached data config before routing/health modules are imported."""
-    global _ready, _controller_state
+    global _ready, _controller_state, _open_models_server_base
     os.makedirs(files_dir, exist_ok=True)
     os.environ["USAGE_FILE"] = os.path.join(files_dir, "usage.json")
     if controller_cache:
@@ -42,15 +47,22 @@ def init(files_dir: str, controller_cache: str = "", controller_pending: str = "
     # The adapter validates it, promotes it atomically as last-known-good, then loads config/mode_plans.
     import controller_config
     _controller_state = controller_config.apply_files(controller_cache or None, controller_pending or None)
+    import config
+    server = config.PROVIDERS["open_models_server"]
+    _open_models_server_base = (server.base_url, server.endpoint_configured)
     _ready = True
     return json.dumps(_controller_state)
 
 
 def reload_controller_config(cache_path: str = "", pending_path: str = "") -> str:
     """Apply newly fetched config only when the Android bridge has confirmed no active request."""
-    global _controller_state
+    global _controller_state, _open_models_server_base
     import controller_config
     _controller_state = controller_config.apply_files(cache_path or None, pending_path or None)
+    import config
+    server = config.PROVIDERS["open_models_server"]
+    # Capture the fresh Controller/bundled endpoint before native code reapplies its local override.
+    _open_models_server_base = (server.base_url, server.endpoint_configured)
     return json.dumps(_controller_state)
 
 
@@ -68,6 +80,12 @@ def usage_request_count() -> int:
 def set_key(name: str, value: str) -> bool:
     if name not in KEY_NAMES:
         return False
+    if name == LOCAL_OPEN_MODELS_SERVER_KEY:
+        if not isinstance(value, str) or len(value) > _MAX_LOCAL_API_KEY_LENGTH:
+            return False
+        if any(ord(char) < 32 or ord(char) == 127 for char in value):
+            return False
+        value = value.strip()
     old = os.environ.get(name, "")
     if value:
         os.environ[name] = value.strip()
@@ -78,11 +96,39 @@ def set_key(name: str, value: str) -> bool:
     return True
 
 
+def set_open_models_server_url(url: str) -> str:
+    """Validate and apply the app-local endpoint; empty restores the active Controller/bundled endpoint."""
+    global _open_models_server_base
+    try:
+        if not isinstance(url, str):
+            raise ValueError
+        import config
+
+        current = config.PROVIDERS["open_models_server"]
+        if url == "":
+            base_url, configured = _open_models_server_base or (
+                config.OPEN_MODELS_SERVER_DEFAULT_URL, False
+            )
+            config.PROVIDERS["open_models_server"] = replace(
+                current, base_url=base_url, endpoint_configured=configured
+            )
+            return json.dumps({"ok": True, "base_url": ""})
+
+        validated = config.validate_open_models_server_url(url)
+        config.PROVIDERS["open_models_server"] = replace(
+            current, base_url=validated, endpoint_configured=True
+        )
+        return json.dumps({"ok": True, "base_url": validated})
+    except (ValueError, TypeError):
+        return json.dumps({"ok": False, "error": "Invalid self-hosted server URL."})
+
+
 def _forget_marks(env_name: str) -> None:
     """A changed key gets a fresh start: its provider's saved "daily quota used up" / "model gone" marks are dropped."""
     provider = next((p for p, prefix in (("groq", "GROQ_"), ("gemini", "GEMINI_"), ("openrouter", "OPENROUTER_"),
                                          ("cloudflare", "CLOUDFLARE_"), ("nvidia", "NVIDIA_"),
-                                         ("open_models_server", "OPEN_MODELS_SERVER_")) if env_name.startswith(prefix)), "")
+                                         ("open_models_server", "OPEN_MODELS_SERVER_"),
+                                         ("open_models_server", "ADARSH_OPEN_MODELS_SERVER_")) if env_name.startswith(prefix)), "")
     if not provider or "health" not in sys.modules:
         return  # engine not loaded yet: nothing in memory, and the next load reads the file as it is
     try:
@@ -107,7 +153,7 @@ def lessons(op_json: str) -> str:
 def _scrub(text: str) -> str:
     for n in KEY_NAMES:
         v = os.environ.get(n)
-        if v and len(v) > 6:
+        if v and (n == LOCAL_OPEN_MODELS_SERVER_KEY or len(v) > 6):
             text = text.replace(v, "***")
     for pattern in _ERROR_SECRET_PATTERNS:
         text = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + "***", text)

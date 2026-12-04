@@ -114,10 +114,10 @@ const Modes = (() => {
         h('span', { class: 'pi-t' }, h('b', {}, v ? v.name : m.name), h('small', {}, v ? v.desc : m.desc)),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
-    const website = h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
+    const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
       h('span', { class: 'pi-ic' }, icon('globe')),
       h('span', { class: 'pi-t' }, h('b', {}, 'Website'), h('small', {}, 'Build, preview and export a website.')),
-      h('span', { class: 'pi-ck' }));
+      h('span', { class: 'pi-ck' })) : null;
     const manageModels = now === 'open_models' ? h('button', { class: 'pop-item open-model-manage-item', role: 'menuitem', on: { click: () => {
       OpenModels.setExpanded(!OpenModels.isExpanded()); close();
     } } }, h('span', { class: 'pi-ic' }, icon('sliders')),
@@ -125,7 +125,7 @@ const Modes = (() => {
       h('span', { class: 'pi-ck' })) : null;
     const menu = h('div', { class: 'pop', role: 'menu', 'aria-label': 'Choose a mode', style: 'bottom:' + bottom + 'px' },
       h('div', { class: 'pop-h' }, 'Mode'),
-      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), manageModels, website);
+      MODES.flatMap(m => (m.variants ? m.variants.map(v => item(m, v)) : [item(m, null)])), manageModels, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');

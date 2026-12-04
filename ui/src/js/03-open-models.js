@@ -10,9 +10,13 @@ const OpenModels = (() => {
   let busy = false;
   let importing = false;
   let error = '';
+  let serverError = '';
   let listed = false;
   let refreshToken = 0;
   let expanded = false;
+  let serverConfig = { available: false, base_url: '', has_key: false };
+  let serverConfigLoaded = false;
+  let serverSaving = false;
 
   const setting = (key, fallback) => {
     const v = S && S.settings ? S.settings[key] : undefined;
@@ -74,9 +78,49 @@ const OpenModels = (() => {
     if (S.settings.openModelsBackend === next) return;
     /* A catalog response for the previous backend must never repaint the new one. */
     refreshToken++;
-    models = []; listed = false; error = ''; busy = false; importing = false;
+    models = []; listed = false; error = ''; serverError = ''; busy = false; importing = false;
     S.settings.openModelsBackend = next; save(); render();
+    if (next === 'api') loadServerConfig();
     Bus.emit('open-models:changed', snapshot());
+  }
+  function loadServerConfig() {
+    if (serverConfigLoaded || typeof Backend === 'undefined') return;
+    serverConfigLoaded = true;
+    try {
+      const r = Backend.openModelsServerStatus();
+      Promise.resolve(r).then(value => {
+        if (value && value.ok) serverConfig = { available: value.available === true, base_url: String(value.base_url || '').slice(0, 500), has_key: value.has_key === true };
+        render();
+      }).catch(() => {});
+    } catch (_) { /* Browser preview has no Android secure-key bridge. */ }
+  }
+  async function saveServer(baseUrl, key) {
+    if (serverSaving) return;
+    const url = String(baseUrl || '').trim(), secret = String(key || '');
+    if (!url) { error = 'Enter the server base URL first.'; render(); return; }
+    if (secret.length > 8192 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(secret)) { error = 'API key field invalid hai.'; render(); return; }
+    serverSaving = true; error = ''; render();
+    try {
+      const r = await Backend.openModelsServerSave(url, secret);
+      if (!r || r.ok !== true) throw new Error((r && r.error) || 'Server settings could not be saved.');
+      serverConfig = { available: true, base_url: String(r.base_url || url).slice(0, 500), has_key: typeof r.has_key === 'boolean' ? r.has_key : (secret.trim().length > 0 || serverConfig.has_key) };
+      serverConfigLoaded = true; serverSaving = false; render();
+      await refresh();
+    } catch (e) {
+      serverSaving = false; error = String(e && e.message || 'Server settings could not be saved.').slice(0, 220); render();
+    }
+  }
+  async function clearServerKey() {
+    if (serverSaving || !serverConfig.has_key) return;
+    serverSaving = true; error = ''; render();
+    try {
+      const r = await Backend.openModelsServerClearKey();
+      if (!r || r.ok !== true) throw new Error((r && r.error) || 'Saved server key could not be removed.');
+      serverConfig = { ...serverConfig, has_key: false }; serverSaving = false; render();
+      await refresh();
+    } catch (e) {
+      serverSaving = false; error = String(e && e.message || 'Saved server key could not be removed.').slice(0, 220); render();
+    }
   }
   function setModel(id) {
     const b = backend();
@@ -86,6 +130,7 @@ const OpenModels = (() => {
   function normalize(result, b) {
     const r = result && typeof result === 'object' ? result : { ok: false, error: 'Open Models returned no result.' };
     if (Array.isArray(r.models)) models = r.models.filter(x => x && typeof x.id === 'string').map(x => ({ ...x, id: String(x.id) }));
+    if (b === 'api') serverError = typeof r.server_error === 'string' ? r.server_error.slice(0, 220) : '';
     if (b === 'offline') {
       loaded = typeof r.loaded === 'string' ? r.loaded : loaded;
       device = r.device && typeof r.device === 'object' ? r.device : device;
@@ -163,7 +208,8 @@ const OpenModels = (() => {
   function modelRow(m, b) {
     const id = String(m.id), on = id === selected(b), ready = b === 'offline' ? true : m.ready === true;
     const label = m.name || (m.model ? m.model : id);
-    const sub = b === 'offline' ? [m.bytes ? fmtBytes(m.bytes) : '', loaded === id ? 'loaded' : ''].filter(Boolean).join(' · ') : [m.provider || 'Controller', m.ready === true ? 'ready' : 'not ready'].join(' · ');
+    const provider = m.provider === 'open_models_server' ? 'Self-hosted server' : (m.provider || 'Controller');
+    const sub = b === 'offline' ? [m.bytes ? fmtBytes(m.bytes) : '', loaded === id ? 'loaded' : ''].filter(Boolean).join(' · ') : [provider, m.ready === true ? 'ready' : 'not ready'].join(' · ');
     const pick = h('button', { class: 'open-model-pick' + (on ? ' selected' : ''), type: 'button', 'aria-pressed': String(on), disabled: !ready, on: { click: () => setModel(id) } }, h('span', { class: 'open-model-radio' }), h('span', { class: 'open-model-copy' }, h('b', {}, label), h('small', {}, sub || 'Model ' + id)));
     if (b === 'offline') {
       const actions = h('span', { class: 'open-model-actions' });
@@ -199,14 +245,27 @@ const OpenModels = (() => {
     );
   }
   function apiView(snap) {
+    loadServerConfig();
+    const urlInput = h('input', { type: 'url', maxlength: '500', autocomplete: 'url', placeholder: 'https://your-server.example/v1', value: serverConfig.base_url, 'aria-label': 'Open Models server base URL', disabled: serverSaving });
+    const keyInput = h('input', { type: 'password', maxlength: '8192', autocomplete: 'new-password', placeholder: serverConfig.has_key ? 'Saved key · leave blank only for this server' : 'Paste server API key', 'aria-label': 'Self-hosted model server API key', disabled: serverSaving });
     return h('div', { class: 'open-model-body' },
-      h('div', { class: 'open-model-buttons' }, h('button', { class: 'btn ghost', type: 'button', on: { click: refresh } }, 'Refresh Controller models')),
-      note('Controller se cloud ya laptop server model chunein. Uses only models enabled in Controller; API keys and endpoints stay there.'),
+      h('section', { class: 'open-model-server-config', 'aria-label': 'Self-hosted model server settings' },
+        h('b', {}, 'Your model server'),
+        note('OpenAI-compatible base URL daalein. API key is phone par encrypted save hoti hai, never in chat/settings. Changing the server URL clears the saved key unless you enter a replacement.'),
+        h('label', { class: 'open-model-server-field' }, h('span', {}, 'Server base URL'), urlInput),
+        h('label', { class: 'open-model-server-field' }, h('span', {}, 'API key'), keyInput),
+        h('p', { class: 'open-model-server-status', role: 'status' }, serverConfig.has_key ? 'App key saved securely on this phone.' : 'No app-specific server key saved.'),
+        h('div', { class: 'open-model-buttons' },
+          h('button', { class: 'btn ghost', type: 'button', disabled: serverSaving, on: { click: () => saveServer(urlInput.value, keyInput.value) } }, serverSaving ? 'Saving…' : 'Save server'),
+          serverConfig.has_key ? h('button', { class: 'btn ghost', type: 'button', disabled: serverSaving, on: { click: clearServerKey } }, 'Remove saved key') : null,
+          h('button', { class: 'btn ghost', type: 'button', disabled: serverSaving, on: { click: refresh } }, 'Refresh models'))),
+      note('Refresh reads this server’s /models list. Qwen 3.6 35B appears by the exact model ID your server advertises.'),
       error ? h('p', { class: 'open-model-error', role: 'alert' }, error) : null,
-      !listed ? note('Refresh to inspect the Controller registry.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'api'))) : note('Controller returned no Open Models. Check Controller configuration.')
+      serverError ? h('p', { class: 'open-model-error', role: 'alert' }, serverError) : null,
+      !listed ? note('Refresh to inspect available Controller and server models.') : models.length ? h('div', { class: 'open-model-list' }, models.map(m => modelRow(m, 'api'))) : note('No Open Models returned. Check the server connection or Controller model registry.')
     );
   }
   function mount(el) { host = el; render(); }
-  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel,
-    isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, listed }) };
+  return { mount, render, refresh, snapshot, offlineSnapshot, voiceReady, webSearchEnabled, thinkingEnabled, setThinking, ensureThinkingSearch, setExpanded, isExpanded: () => expanded, valid, setBackend, setModel, importModel, loadModel, unloadModel, deleteModel, saveServer, clearServerKey,
+    isMode, isOffline, getState: () => ({ models: models.slice(), device: { ...device }, loaded, busy, importing, error, serverError, serverConfig: { ...serverConfig }, listed }) };
 })();

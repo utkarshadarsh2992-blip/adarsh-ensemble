@@ -69,6 +69,22 @@ test('Android Back steps back inside the app before leaving it', async (t) => {
   assert.equal(w.__adarshBack(), false);
 });
 
+test('Website is hidden from app navigation and direct stale routes stay closed', async t => {
+  const app = mount({ settings: { bootAnim: false } });
+  t.after(() => app.close());
+  await settle(50);
+  app.App.drawer(true);
+  assert.equal(app.document.querySelector('[data-nav="site"]'), null, 'Website is absent from the drawer');
+  app.App.drawer(false);
+  vm.runInContext('Modes.open(document.querySelector(".modebtn"))', app.dom.getInternalVMContext());
+  const menu = app.document.querySelector('[aria-label="Choose a mode"]');
+  assert.ok(menu, 'mode picker opened');
+  assert.equal([...menu.querySelectorAll('[role="menuitem"]')].some(item => /Website/.test(text(item))), false, 'Website is absent from the mode picker');
+  app.App.show('site');
+  assert.equal(app.App.view, 'chat', 'direct or stale Website routes are rejected');
+  assert.equal(app.document.querySelector('#v-site').classList.contains('on'), false);
+});
+
 test('voice screen has an End call button that closes it', async (t) => {
   const app = mount({ settings: { bootAnim: false } });
   t.after(() => app.close());

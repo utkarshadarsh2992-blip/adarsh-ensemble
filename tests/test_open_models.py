@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 
 import pytest
@@ -232,3 +233,248 @@ def test_strict_transport_rotates_only_same_provider_model_keys(monkeypatch):
     assert _run(open_models.llm.chat_single(client, spec, [{"role": "user", "content": "q"}], retries=0)) == "ok"
     assert [model for _url, model, _key in client.calls] == ["openai/gpt-oss-120b", "openai/gpt-oss-120b"]
     assert [key for _url, _model, key in client.calls] == ["Bearer first", "Bearer second"]
+
+
+class _ListingResponse:
+    def __init__(self, status=200, body=b"", headers=None):
+        self.status_code = status
+        self.body = body
+        self.headers = headers or {}
+        self.read = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def aiter_bytes(self, chunk_size=None):
+        self.read = True
+        width = chunk_size or len(self.body) or 1
+        for start in range(0, len(self.body), width):
+            yield self.body[start:start + width]
+
+
+class _ListingClient:
+    def __init__(self, response, options):
+        self.response = response
+        self.options = options
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    def stream(self, method, url, *, headers, timeout):
+        self.calls.append((method, url, headers, timeout))
+        return self.response
+
+
+def _configured_server(monkeypatch, endpoint="https://selfhost.example.test/openai/v1"):
+    original = config.PROVIDERS["open_models_server"]
+    provider = original.__class__(
+        "open_models_server",
+        endpoint,
+        "OPEN_MODELS_SERVER_API_KEY",
+        optional_auth=True,
+        endpoint_configured=True,
+        preferred_api_key_env="ADARSH_OPEN_MODELS_SERVER_API_KEY",
+    )
+    monkeypatch.setitem(config.PROVIDERS, "open_models_server", provider)
+    return provider
+
+
+def _install_listing_client(monkeypatch, response):
+    clients = []
+
+    def factory(**options):
+        client = _ListingClient(response, options)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(open_models.httpx, "AsyncClient", factory)
+    return clients
+
+
+def test_remote_model_list_is_bounded_parsed_and_merged_without_duplicates_or_secrets(monkeypatch):
+    _configured_server(monkeypatch)
+    monkeypatch.setenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", "local-server-secret")
+    registry = dict(config.REGISTRY)
+    registry["controller-listed-server-model"] = config.ModelSpec(
+        "controller-listed-server-model", "open_models_server", "remote/already-configured"
+    )
+    monkeypatch.setattr(config, "REGISTRY", registry)
+    monkeypatch.setattr(config, "DISABLED_LABELS", frozenset({"controller-listed-server-model"}))
+    payload = json.dumps({"data": [
+        {"id": "qwen3.2:latest"},
+        {"id": "remote/already-configured"},
+        {"id": "llama-3.1/8b"},
+        {"id": "unsafe model id"},
+        {"id": "bad\\id"},
+    ]}).encode()
+    response = _ListingResponse(body=payload)
+    clients = _install_listing_client(monkeypatch, response)
+
+    result = _run(chat_adapter.handle({"open_models": {"op": "models", "backend": "api"}}))
+
+    remote = [row for row in result["models"] if row["id"].startswith("server:")]
+    assert remote == [
+        {"id": "server:qwen3.2:latest", "name": "qwen3.2:latest", "provider": "open_models_server",
+         "model": "qwen3.2:latest", "ready": True},
+        {"id": "server:llama-3.1/8b", "name": "llama-3.1/8b", "provider": "open_models_server",
+         "model": "llama-3.1/8b", "ready": True},
+    ]
+    assert "server_error" not in result
+    assert "local-server-secret" not in repr(result)
+    assert clients[0].options["verify"] is True
+    assert clients[0].options["follow_redirects"] is False
+    assert clients[0].options["trust_env"] is False
+    assert clients[0].options["timeout"].read <= 12
+    assert clients[0].calls[0][0:2] == ("GET", "https://selfhost.example.test/openai/v1/models")
+    assert clients[0].calls[0][2]["Authorization"] == "Bearer local-server-secret"
+    assert clients[0].calls[0][3] <= 12
+    assert response.read
+
+
+def test_server_list_parser_supports_models_shape_and_enforces_strict_limits():
+    assert open_models._parse_server_model_ids(json.dumps({"models": [
+        {"name": "org/model:latest"}, {"id": "fallback-id"}, {"name": "bad id"},
+    ]}).encode()) == ["org/model:latest", "fallback-id"]
+    with pytest.raises(ValueError):
+        open_models._parse_server_model_ids(json.dumps({"data": [{"id": f"m{i}"} for i in range(101)]}).encode())
+    assert open_models._parse_server_model_ids(json.dumps({"data": [{"id": "x" * 201}]}).encode()) == []
+
+
+def test_server_list_response_over_one_mib_is_rejected_without_exposing_body(monkeypatch):
+    _configured_server(monkeypatch)
+    secret = "server-response-secret"
+    body = b"{" + secret.encode() + b" " * open_models.SERVER_LIST_MAX_BYTES
+    response = _ListingResponse(body=body)
+    _install_listing_client(monkeypatch, response)
+
+    result = _run(chat_adapter.handle({"open_models": {"op": "models", "backend": "api"}}))
+
+    assert result["ok"] is True
+    assert result["server_error"] == open_models.SERVER_LIST_ERROR
+    assert secret not in repr(result)
+
+
+def test_server_list_failure_returns_safe_bounded_error_and_preserves_controller_catalog(monkeypatch):
+    _configured_server(monkeypatch)
+    secret = "gsk_secret_server_key"
+    monkeypatch.setenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", secret)
+    response = _ListingResponse(status=503, body=secret.encode())
+    clients = _install_listing_client(monkeypatch, response)
+
+    result = _run(chat_adapter.handle({"open_models": {"op": "models", "backend": "api"}}))
+
+    assert result["ok"] is True
+    assert any(row["id"] == "gpt-oss-120b" for row in result["models"])
+    assert result["server_error"] == open_models.SERVER_LIST_ERROR
+    assert len(result["server_error"]) <= 200
+    assert secret not in repr(result)
+    assert not response.read
+    assert len(clients) == 1
+
+
+def test_server_model_redirect_is_not_followed_and_error_does_not_leak_location_or_body(monkeypatch):
+    _configured_server(monkeypatch)
+    secret = "local-secret-value"
+    monkeypatch.setenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", secret)
+    response = _ListingResponse(
+        status=302,
+        body=secret.encode(),
+        headers={"location": "https://attacker.invalid/steal?key=" + secret},
+    )
+    clients = _install_listing_client(monkeypatch, response)
+
+    result = _run(chat_adapter.handle({"open_models": {"op": "models", "backend": "api"}}))
+
+    assert result["server_error"] == open_models.SERVER_LIST_ERROR
+    assert len(clients[0].calls) == 1
+    assert clients[0].calls[0][1] == "https://selfhost.example.test/openai/v1/models"
+    assert clients[0].options["follow_redirects"] is False
+    assert secret not in repr(result)
+    assert "attacker.invalid" not in repr(result)
+    assert not response.read
+
+
+def test_dynamic_server_selection_routes_exact_fresh_id_with_no_model_fallback(monkeypatch):
+    _configured_server(monkeypatch)
+    monkeypatch.setenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", "local-key")
+    fetches = []
+
+    async def current_ids():
+        fetches.append(True)
+        return ["vendor/qwen:latest"]
+
+    monkeypatch.setattr(open_models, "_fetch_server_model_ids", current_ids)
+    seen_specs = []
+    original_chat_single = open_models.llm.chat_single
+
+    async def capture_spec(client, spec, messages, **kwargs):
+        seen_specs.append(spec)
+        return await original_chat_single(client, spec, messages, **kwargs)
+
+    monkeypatch.setattr(open_models.llm, "chat_single", capture_spec)
+    client = _ServerPostingClient()
+    monkeypatch.setattr(open_models.llm, "make_client", lambda: client)
+    result = _run(chat_adapter.handle(_api_body(open_models={
+        "backend": "api", "model": "server:vendor/qwen:latest", "context": 2048,
+        "max_tokens": 512, "temperature": 0.7,
+    })))
+
+    assert result["type"] == "text"
+    assert result["openModel"] == {
+        "backend": "api", "model": "server:vendor/qwen:latest", "provider": "open_models_server",
+        "remote_model": "vendor/qwen:latest",
+    }
+    assert fetches == [True]
+    assert len(seen_specs) == 1
+    assert seen_specs[0].model == "vendor/qwen:latest"
+    assert seen_specs[0].provider == "open_models_server"
+    assert seen_specs[0].role == "open_models"
+    assert seen_specs[0].fallbacks == ()
+    assert client.calls[0][0].endswith("/chat/completions")
+    assert client.calls[0][1]["model"] == "vendor/qwen:latest"
+    assert client.calls[0][2] == {"Authorization": "Bearer local-key"}
+    assert "server:vendor/qwen:latest" not in config.REGISTRY
+
+
+def test_dynamic_server_selection_rejects_id_not_in_live_allowlist_before_chat(monkeypatch):
+    _configured_server(monkeypatch)
+
+    async def current_ids():
+        return ["allowed/model"]
+
+    monkeypatch.setattr(open_models, "_fetch_server_model_ids", current_ids)
+
+    def no_client():
+        raise AssertionError("unlisted ID must be rejected before provider transport")
+
+    monkeypatch.setattr(open_models.llm, "make_client", no_client)
+    result = _run(chat_adapter.handle(_api_body(open_models={
+        "backend": "api", "model": "server:spoofed/model", "context": 2048,
+        "max_tokens": 512, "temperature": 0.7,
+    })))
+
+    assert result["ok"] is False
+    assert result["code"] == "model_unavailable"
+    assert "server:spoofed/model" not in config.REGISTRY
+
+
+class _ServerPostingClient:
+    def __init__(self):
+        self.calls = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def post(self, url, json=None, headers=None, timeout=None):
+        self.calls.append((url, json, headers, timeout))
+        return _Response()

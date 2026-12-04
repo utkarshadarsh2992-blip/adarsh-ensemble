@@ -122,6 +122,13 @@
       }
       return quiet({ open_models: value }, 30000);
     },
+    /* The secret is sent only to the trusted native bridge and never serialized into app settings or chat requests. */
+    openModelsServerStatus() {
+      try { return N.openModelsServerStatus ? JSON.parse(N.openModelsServerStatus()) : { ok: false, available: false, base_url: '', has_key: false }; }
+      catch (_) { return { ok: false, available: false, base_url: '', has_key: false }; }
+    },
+    openModelsServerSave(baseUrl, key) { return nativeJob('openModelsServerSave', String(baseUrl || ''), String(key || '')); },
+    openModelsServerClearKey() { return nativeJob('openModelsServerClearKey'); },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
       return new Promise((res, rej) => {

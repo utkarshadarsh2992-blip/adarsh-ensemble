@@ -158,6 +158,66 @@ test('native management calls openModels(id,json), ignores late callbacks after 
   assert.deepEqual(cancelled, []);
 });
 
+test('Open Models saves a self-hosted API key only through Android secure storage and selects discovered Qwen IDs', async t => {
+  const calls = [];
+  let app;
+  let savedUrl = '', savedKey = false;
+  const native = {
+    openModelsServerStatus: () => JSON.stringify({ ok: true, available: true, base_url: '', has_key: false }),
+    openModelsServerSave: (id, baseUrl, key) => {
+      calls.push({ op: 'save', baseUrl, key });
+      if (savedUrl && savedUrl !== baseUrl && !key) savedKey = false;
+      if (key) savedKey = true;
+      savedUrl = baseUrl;
+      app.window.__adarshResult(id, JSON.stringify({ ok: true, base_url: savedUrl, has_key: savedKey }), null);
+    },
+    openModelsServerClearKey: id => {
+      calls.push({ op: 'clear' });
+      savedKey = false;
+      app.window.__adarshResult(id, JSON.stringify({ ok: true, base_url: savedUrl, has_key: false }), null);
+    },
+    sendQuiet: (id, json) => {
+      const body = JSON.parse(json); calls.push({ op: 'catalog', body });
+      app.window.__adarshResult(id, JSON.stringify({ ok: true, models: [{ id: 'server:qwen3.6:35b', name: 'qwen3.6:35b', model: 'qwen3.6:35b', provider: 'open_models_server', ready: true }] }), null);
+    },
+    send: () => {}, openModels: () => {}, cancel: () => {}, status: () => JSON.stringify({ ready: true })
+  };
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsBackend: 'api' }, native });
+  app.Modes.set('open_models');
+  app.document.querySelector('.modebtn').click();
+  await wait(0);
+  const host = app.document.querySelector('.open-model-host');
+  const url = host.querySelector('[aria-label="Open Models server base URL"]');
+  const key = host.querySelector('[aria-label="Self-hosted model server API key"]');
+  assert.equal(key.type, 'password');
+  url.value = 'https://qwen.example/v1';
+  key.value = 'server-secret-do-not-persist';
+  [...host.querySelectorAll('button')].find(button => text(button) === 'Save server').click();
+  await wait(10);
+  assert.deepEqual(calls[0], { op: 'save', baseUrl: 'https://qwen.example/v1', key: 'server-secret-do-not-persist' });
+  assert.equal(host.querySelector('[aria-label="Self-hosted model server API key"]').value, '', 'the password field is cleared after a successful save');
+  assert.match(text(host), /App key saved securely on this phone/);
+  const stored = app.window.localStorage.getItem('adarsh.ui.v3') || '';
+  assert.equal(stored.includes('server-secret-do-not-persist'), false, 'secret is never serialized into local app settings');
+  assert.equal(calls.some(call => call.op === 'catalog' && JSON.stringify(call.body).includes('server-secret')), false, 'catalog requests never carry the key');
+  const qwen = [...host.querySelectorAll('.open-model-pick')].find(button => text(button).includes('qwen3.6:35b'));
+  assert.ok(qwen, 'server-discovered Qwen model appears in the selector');
+  qwen.click();
+  assert.equal(app.OpenModels.snapshot().model, 'server:qwen3.6:35b');
+  host.querySelector('[aria-label="Open Models server base URL"]').value = 'https://different.example/v1';
+  [...host.querySelectorAll('button')].find(button => text(button) === 'Save server').click();
+  await wait(10);
+  assert.match(text(host), /No app-specific server key saved/, 'changing the endpoint clears the prior key');
+  assert.equal(app.OpenModels.getState().serverConfig.has_key, false, 'the UI trusts native key presence, not stale local state');
+  host.querySelector('[aria-label="Self-hosted model server API key"]').value = 'replacement-secret';
+  [...host.querySelectorAll('button')].find(button => text(button) === 'Save server').click();
+  await wait(10);
+  [...host.querySelectorAll('button')].find(button => text(button) === 'Remove saved key').click();
+  await wait(10);
+  assert.equal(calls.some(call => call.op === 'clear'), true, 'key removal uses native secure storage');
+  assert.match(text(host), /No app-specific server key saved/);
+});
+
 test('native Open Models load and delete management payloads use the native model field exactly', async () => {
   const calls = [];
   const N = {

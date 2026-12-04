@@ -51,6 +51,7 @@ object Engine {
                 controller.noteConfigApply(initState)
                 for (n in SecureKeys.NAMES) keys.get(n)?.let { mod.callAttr("set_key", n, it) }
                 entry = mod
+                applyOpenModelsServerLocalConfigLocked()
                 ready = true
                 synchronized(controllerGate) {
                     val pending = controllerApplyPending
@@ -83,6 +84,145 @@ object Engine {
     fun setKey(name: String, value: String) {
         started.await()
         entry?.callAttr("set_key", name, value)
+    }
+
+    /** JS sees only the saved URL and a presence bit; the key itself never leaves native storage. */
+    fun openModelsServerStatus(): String {
+        if (!::secureKeys.isInitialized) return """{"ok":true,"base_url":"","has_key":false}"""
+        return JSONObject()
+            .put("ok", true)
+            .put("base_url", secureKeys.openModelsServerUrl())
+            .put("has_key", secureKeys.openModelsServerKey() != null)
+            .toString()
+    }
+
+    /** Validate the URL in Python before atomically saving local preferences or applying the key env. */
+    fun openModelsServerSave(id: String, baseUrl: String, key: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                if (!validLocalServerKeyInput(key)) {
+                    serverResult(false, "API key must be at most 8192 characters and contain no control characters.")
+                } else {
+                    withControllerIdle {
+                        saveOpenModelsServerLocked(baseUrl, key)
+                    }
+                }
+            } catch (_: Throwable) {
+                serverResult(false, "Self-hosted server settings could not be saved.")
+            }
+            onDone(result, null)
+        }
+    }
+
+    /** Remove only the app-local key, leaving both Controller-managed credentials and the URL untouched. */
+    fun openModelsServerClearKey(id: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                withControllerIdle {
+                    val oldKey = secureKeys.openModelsServerKey()
+                    if (!secureKeys.clearOpenModelsServerKey()) {
+                        secureKeys.restoreOpenModelsServer(secureKeys.openModelsServerUrl(), oldKey)
+                        serverResult(false, "The local API key could not be cleared.")
+                    } else {
+                        val applied = try {
+                            entry?.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, "")?.toString() == "True"
+                        } catch (_: Throwable) { false }
+                        if (applied) serverResult(true, "")
+                        else {
+                            secureKeys.restoreOpenModelsServer(secureKeys.openModelsServerUrl(), oldKey)
+                            try { entry?.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, oldKey.orEmpty()) } catch (_: Throwable) {}
+                            serverResult(false, "The local API key could not be cleared.")
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                serverResult(false, "The local API key could not be cleared.")
+            }
+            onDone(result, null)
+        }
+    }
+
+    private fun saveOpenModelsServerLocked(baseUrl: String, key: String): String {
+        val e = entry ?: return serverResult(false, "Engine is not ready.")
+        val oldUrl = secureKeys.openModelsServerUrl()
+        val oldKey = secureKeys.openModelsServerKey()
+        var pythonUrlApplied = false
+        try {
+            val validation = JSONObject(e.callAttr("set_open_models_server_url", baseUrl).toString())
+            if (!validation.optBoolean("ok")) return serverResult(false, "Invalid self-hosted server URL.")
+            pythonUrlApplied = true
+            val normalizedUrl = validation.optString("base_url", "")
+            val replacementKey = key.takeUnless { it.isBlank() }?.trim()
+            val clearOldKey = normalizedUrl != oldUrl && replacementKey == null
+            if (!secureKeys.saveOpenModelsServer(normalizedUrl, replacementKey, clearKeyOnNull = clearOldKey)) {
+                secureKeys.restoreOpenModelsServer(oldUrl, oldKey)
+                restoreLocalPythonSettings(e, oldUrl, oldKey)
+                return serverResult(false, "Self-hosted server settings could not be saved.")
+            }
+            val savedKey = secureKeys.openModelsServerKey().orEmpty()
+            val applied = e.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, savedKey).toString() == "True"
+            if (!applied) {
+                secureKeys.restoreOpenModelsServer(oldUrl, oldKey)
+                restoreLocalPythonSettings(e, oldUrl, oldKey)
+                return serverResult(false, "Self-hosted server settings could not be applied.")
+            }
+            return serverResult(true, "")
+        } catch (_: Throwable) {
+            secureKeys.restoreOpenModelsServer(oldUrl, oldKey)
+            if (pythonUrlApplied) restoreLocalPythonSettings(e, oldUrl, oldKey)
+            return serverResult(false, "Self-hosted server settings could not be saved.")
+        }
+    }
+
+    private fun restoreLocalPythonSettings(e: PyObject, url: String, key: String?) {
+        try { e.callAttr("set_open_models_server_url", url) } catch (_: Throwable) {}
+        try { e.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, key.orEmpty()) } catch (_: Throwable) {}
+    }
+
+    private fun validLocalServerKeyInput(value: String): Boolean =
+        value.length <= MAX_LOCAL_SERVER_KEY_LENGTH && value.none { it.code < 32 || it.code == 127 }
+
+    /** Run a short config transaction only when no model call is using the mutable provider configuration. */
+    private fun withControllerIdle(action: () -> String): String {
+        while (true) {
+            var result: String? = null
+            synchronized(controllerGate) {
+                if (activeRequests.get() == 0) {
+                    if (controllerApplyPending) {
+                        reloadControllerConfigLocked()
+                        applyControllerBundleLocked()
+                    }
+                    result = action()
+                }
+            }
+            if (result != null) return result!!
+            Thread.sleep(25L)
+        }
+    }
+
+    private fun serverResult(ok: Boolean, error: String): String = JSONObject()
+        .put("ok", ok)
+        .apply {
+            if (!ok) put("error", error)
+            else {
+                put("base_url", if (::secureKeys.isInitialized) secureKeys.openModelsServerUrl() else "")
+                put("has_key", ::secureKeys.isInitialized && secureKeys.openModelsServerKey() != null)
+            }
+        }
+        .toString()
+
+    private fun applyOpenModelsServerLocalConfigLocked() {
+        val e = entry ?: return
+        try {
+            val urlResult = JSONObject(e.callAttr("set_open_models_server_url", secureKeys.openModelsServerUrl()).toString())
+            if (!urlResult.optBoolean("ok")) return
+            val key = secureKeys.openModelsServerKey().orEmpty()
+            e.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, key)
+        } catch (_: Throwable) {
+            // Keep the active Controller/bundled endpoint and avoid exposing local secrets in diagnostics.
+        }
     }
 
     /** Pair-code exchange remains native; the raw token is never passed to Python or JavaScript. */
@@ -164,7 +304,10 @@ object Engine {
         try {
             val result = entry?.callAttr("reload_controller_config", controller.configCache.absolutePath,
                 controller.configPending.absolutePath)?.toString()
-            if (result != null) controller.noteConfigApply(result)
+            if (result != null) {
+                controller.noteConfigApply(result)
+                applyOpenModelsServerLocalConfigLocked()
+            }
             controllerApplyPending = false
         } catch (_: Exception) {
             // Keep the prior active config and last-known-good file if the adapter cannot reload.
@@ -311,6 +454,9 @@ object Engine {
             }
         }
     }
+
+    private const val LOCAL_OPEN_MODELS_SERVER_KEY = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
+    private const val MAX_LOCAL_SERVER_KEY_LENGTH = 8192
 
     // A foreground service keeps the process alive while a long multi-model request runs in the background.
     private fun setForeground(on: Boolean) {

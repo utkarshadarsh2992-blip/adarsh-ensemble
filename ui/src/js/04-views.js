@@ -15,7 +15,7 @@ const enabledAbilities = () => ABILITIES.filter(a => isOn(a.id)).map(a => a.id);
 
 const App = (() => {
   let view = 'chat'; const root = () => $('#phone');
-  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News'], ['site', 'globe', 'Website']];
+  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News'], ...(Site.isEnabled() ? [['site', 'globe', 'Website']] : [])];
   const TITLES = { today: 'Today', goals: 'Goals', usage: 'API usage', news: 'News', site: 'Website', tasks: 'Tasks', work: 'Work', alarms: 'Alarms & timers', notes: 'Notes', library: 'Memory', philosophy: 'Philosophy', settings: 'Settings' };
   const BUILD = {};
   let q = '';
@@ -41,6 +41,7 @@ const App = (() => {
     clearTimeout(navTimer); navTimer = setTimeout(() => el.classList.remove('nav-in'), 700);
   }
   function show(name) {
+    if (name === 'site' && !Site.isEnabled()) return;
     const prev = view;
     if (prev === 'site' && name !== 'site') Site.suspend();
     view = name;

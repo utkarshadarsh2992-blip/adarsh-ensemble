@@ -28,6 +28,7 @@ load_dotenv()
 KEY_SLOTS = 3
 
 OPEN_MODELS_SERVER_DEFAULT_URL = "http://127.0.0.1:11434/v1"
+OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
@@ -95,6 +96,7 @@ class Provider:
     needs: tuple = ()  # extra env values the endpoint needs besides the key (Cloudflare: account id)
     optional_auth: bool = False  # self-hosted Ollama-style servers may intentionally have no key
     endpoint_configured: bool = True  # false only for the disabled bundled self-hosted default
+    preferred_api_key_env: str = ""  # owner-local key used before the legacy slot-1 env
 
     def _need(self, env: str, slot: int) -> str:
         """An extra value (Cloudflare account id) for a slot. Slots 2/3 fall back to slot 1's value when their own
@@ -108,6 +110,10 @@ class Provider:
             return ""
         if not self.api_key_env:
             return ""
+        if slot == 1 and self.preferred_api_key_env:
+            preferred = os.getenv(self.preferred_api_key_env, "").strip()
+            if preferred:
+                return preferred
         return os.getenv(slot_env(self.api_key_env, slot), "").strip()
 
     def slots(self) -> list[int]:
@@ -167,6 +173,7 @@ PROVIDERS["open_models_server"] = Provider(
     "OPEN_MODELS_SERVER_API_KEY",
     optional_auth=True,
     endpoint_configured=_open_models_server_configured,
+    preferred_api_key_env=OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV,
 )
 # The fallback plan must always be answerable from these three; the other providers are optional extras.
 CORE_PROVIDERS = ("groq", "openrouter", "gemini")
@@ -183,7 +190,10 @@ PERSONAL_CONTEXT_PROVIDERS = frozenset(
 _SLOTTED_ENVS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
                  "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
                  "OPEN_MODELS_SERVER_API_KEY")
-SECRET_ENVS = tuple(slot_env(n, s) for s in range(1, KEY_SLOTS + 1) for n in _SLOTTED_ENVS) + ("TAVILY_API_KEY",)
+SECRET_ENVS = tuple(slot_env(n, s) for s in range(1, KEY_SLOTS + 1) for n in _SLOTTED_ENVS) + (
+    OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV,
+    "TAVILY_API_KEY",
+)
 
 
 def provider_keys(provider: str) -> list[tuple[int, str]]:

@@ -323,18 +323,20 @@ test('source safety: app CSP still forbids frames; builder files are in the page
   const idx = read('src/index.html'); const build = read('build.py');
   assert.match(idx, /frame-src 'none'/); assert.match(build, /frame-src \\'none\\'/);
   assert.match(idx, /js\/04-site\.js/); assert.match(idx, /css\/site\.css/); assert.match(idx, /id="v-site"/);
-  assert.match(read('src/js/03-modes.js'), /'Website'/);
+  assert.match(SITE_SRC, /const APP_ENTRY_ENABLED = false/);
+  assert.match(SITE_SRC, /const isEnabled = \(\) => APP_ENTRY_ENABLED/);
 });
 
-test('shell: Website is a standalone mode launcher and drawer entry, independent of Coding', () => {
+test('shell: Website code is preserved but mode and drawer entry points are disabled', () => {
   const modes = read('src/js/03-modes.js');
-  assert.match(modes, /role: 'menuitem'.*?App\.show\('site'\)/s);
-  assert.match(modes, /Build, preview and export a website\./);
+  assert.match(modes, /Site\.isEnabled\(\) \? h\('button'.*?App\.show\('site'\)/s);
+  assert.match(modes, /\.\.\.\(website \? \[website\] : \[\]\)/);
   assert.doesNotMatch(modes, /class: 'pi-how'/, 'internal routing details stay out of the mode menu');
   assert.doesNotMatch(modes, /site: true|Build website/);
   const views = read('src/js/04-views.js');
-  assert.match(views, /\['site', 'globe', 'Website'\]/);
-  assert.doesNotMatch(views, /S\.settings\.mode === 'coding'/);
+  assert.match(views, /Site\.isEnabled\(\) \? \[\['site', 'globe', 'Website'\]\] : \[\]\)/);
+  assert.match(views, /if \(name === 'site' && !Site\.isEnabled\(\)\) return;/);
+  assert.match(SITE_SRC, /function view\(/, 'full Website Studio implementation remains available in source');
 });
 
 
