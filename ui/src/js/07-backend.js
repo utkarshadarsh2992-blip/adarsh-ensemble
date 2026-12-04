@@ -236,11 +236,11 @@ const Backend = (() => {
     /* Server credentials are configured only through the trusted Android bridge and never enter app settings/localStorage. */
     openModelsServerStatus() {
       const b = custom();
-      return b && b.openModelsServerStatus ? b.openModelsServerStatus() : { ok: false, available: false, base_url: '', has_key: false };
+      return b && b.openModelsServerStatus ? b.openModelsServerStatus() : { ok: false, available: false, base_url: '', has_key: false, protocol: 'openai', send_model: false };
     },
-    openModelsServerSave(baseUrl, key) {
+    openModelsServerSave(endpoint, key, protocol, sendModel) {
       const b = custom();
-      return b && b.openModelsServerSave ? b.openModelsServerSave(String(baseUrl || ''), String(key || '')) : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
+      return b && b.openModelsServerSave ? b.openModelsServerSave(String(endpoint || ''), String(key || ''), String(protocol || 'openai'), sendModel === true) : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
     },
     openModelsServerClearKey() {
       const b = custom();

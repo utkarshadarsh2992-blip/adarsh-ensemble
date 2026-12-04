@@ -52,8 +52,8 @@ class AdarshBridge(
     @JavascriptInterface
     fun openModelsServerStatus(): String = if (ok()) Engine.openModelsServerStatus() else denied
     @JavascriptInterface
-    fun openModelsServerSave(id: String, baseUrl: String, key: String) {
-        if (ok()) Engine.openModelsServerSave(id, baseUrl, key) { result, error -> deliver(id, result, error) }
+    fun openModelsServerSave(id: String, endpoint: String, key: String, protocol: String, sendModel: Boolean) {
+        if (ok()) Engine.openModelsServerSave(id, endpoint, key, protocol, sendModel) { result, error -> deliver(id, result, error) }
         else deliver(id, null, "Untrusted page")
     }
     @JavascriptInterface

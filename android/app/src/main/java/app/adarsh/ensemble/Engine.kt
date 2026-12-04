@@ -86,18 +86,20 @@ object Engine {
         entry?.callAttr("set_key", name, value)
     }
 
-    /** JS sees only the saved URL and a presence bit; the key itself never leaves native storage. */
+    /** JS sees app-local request settings and a key-presence bit; the key itself never leaves native storage. */
     fun openModelsServerStatus(): String {
-        if (!::secureKeys.isInitialized) return """{"ok":true,"base_url":"","has_key":false}"""
+        if (!::secureKeys.isInitialized) return """{"ok":true,"base_url":"","has_key":false,"protocol":"openai","send_model":false}"""
         return JSONObject()
             .put("ok", true)
             .put("base_url", secureKeys.openModelsServerUrl())
             .put("has_key", secureKeys.openModelsServerKey() != null)
+            .put("protocol", secureKeys.openModelsServerProtocol())
+            .put("send_model", secureKeys.openModelsServerSendModel())
             .toString()
     }
 
     /** Validate the URL in Python before atomically saving local preferences or applying the key env. */
-    fun openModelsServerSave(id: String, baseUrl: String, key: String, onDone: (String?, String?) -> Unit) {
+    fun openModelsServerSave(id: String, endpoint: String, key: String, protocol: String, sendModel: Boolean, onDone: (String?, String?) -> Unit) {
         pool.execute {
             val result = try {
                 started.await()
@@ -105,7 +107,7 @@ object Engine {
                     serverResult(false, "API key must be at most 8192 characters and contain no control characters.")
                 } else {
                     withControllerIdle {
-                        saveOpenModelsServerLocked(baseUrl, key)
+                        saveOpenModelsServerLocked(endpoint, key, protocol, sendModel)
                     }
                 }
             } catch (_: Throwable) {
@@ -121,9 +123,10 @@ object Engine {
             val result = try {
                 started.await()
                 withControllerIdle {
+                    val oldUrl = secureKeys.openModelsServerUrl()
                     val oldKey = secureKeys.openModelsServerKey()
                     if (!secureKeys.clearOpenModelsServerKey()) {
-                        secureKeys.restoreOpenModelsServer(secureKeys.openModelsServerUrl(), oldKey)
+                        secureKeys.restoreOpenModelsServer(oldUrl, oldKey, secureKeys.openModelsServerProtocol(), secureKeys.openModelsServerSendModel())
                         serverResult(false, "The local API key could not be cleared.")
                     } else {
                         val applied = try {
@@ -131,7 +134,7 @@ object Engine {
                         } catch (_: Throwable) { false }
                         if (applied) serverResult(true, "")
                         else {
-                            secureKeys.restoreOpenModelsServer(secureKeys.openModelsServerUrl(), oldKey)
+                            secureKeys.restoreOpenModelsServer(oldUrl, oldKey, secureKeys.openModelsServerProtocol(), secureKeys.openModelsServerSendModel())
                             try { entry?.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, oldKey.orEmpty()) } catch (_: Throwable) {}
                             serverResult(false, "The local API key could not be cleared.")
                         }
@@ -144,42 +147,60 @@ object Engine {
         }
     }
 
-    private fun saveOpenModelsServerLocked(baseUrl: String, key: String): String {
+    private fun saveOpenModelsServerLocked(endpoint: String, key: String, protocol: String, sendModel: Boolean): String {
         val e = entry ?: return serverResult(false, "Engine is not ready.")
         val oldUrl = secureKeys.openModelsServerUrl()
         val oldKey = secureKeys.openModelsServerKey()
+        val oldProtocol = secureKeys.openModelsServerProtocol()
+        val oldSendModel = secureKeys.openModelsServerSendModel()
+        if (protocol !in setOf("openai", "ollama_chat")) return serverResult(false, "Unsupported self-hosted server protocol.")
         var pythonUrlApplied = false
         try {
-            val validation = JSONObject(e.callAttr("set_open_models_server_url", baseUrl).toString())
-            if (!validation.optBoolean("ok")) return serverResult(false, "Invalid self-hosted server URL.")
+            val validation = JSONObject(e.callAttr("set_open_models_server_url", endpoint).toString())
+            if (!validation.optBoolean("ok")) {
+                restoreLocalPythonSettings(e, oldUrl, oldKey, oldProtocol, oldSendModel)
+                return serverResult(false, "Invalid self-hosted server URL.")
+            }
             pythonUrlApplied = true
             val normalizedUrl = validation.optString("base_url", "")
+            if (!applyLocalServerProtocol(e, protocol, sendModel)) {
+                restoreLocalPythonSettings(e, oldUrl, oldKey, oldProtocol, oldSendModel)
+                return serverResult(false, "Invalid self-hosted server protocol settings.")
+            }
             val replacementKey = key.takeUnless { it.isBlank() }?.trim()
             val clearOldKey = normalizedUrl != oldUrl && replacementKey == null
-            if (!secureKeys.saveOpenModelsServer(normalizedUrl, replacementKey, clearKeyOnNull = clearOldKey)) {
-                secureKeys.restoreOpenModelsServer(oldUrl, oldKey)
-                restoreLocalPythonSettings(e, oldUrl, oldKey)
+            if (!secureKeys.saveOpenModelsServer(normalizedUrl, replacementKey, protocol, sendModel, clearKeyOnNull = clearOldKey)) {
+                secureKeys.restoreOpenModelsServer(oldUrl, oldKey, oldProtocol, oldSendModel)
+                restoreLocalPythonSettings(e, oldUrl, oldKey, oldProtocol, oldSendModel)
                 return serverResult(false, "Self-hosted server settings could not be saved.")
             }
             val savedKey = secureKeys.openModelsServerKey().orEmpty()
             val applied = e.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, savedKey).toString() == "True"
             if (!applied) {
-                secureKeys.restoreOpenModelsServer(oldUrl, oldKey)
-                restoreLocalPythonSettings(e, oldUrl, oldKey)
+                secureKeys.restoreOpenModelsServer(oldUrl, oldKey, oldProtocol, oldSendModel)
+                restoreLocalPythonSettings(e, oldUrl, oldKey, oldProtocol, oldSendModel)
                 return serverResult(false, "Self-hosted server settings could not be applied.")
             }
             return serverResult(true, "")
         } catch (_: Throwable) {
-            secureKeys.restoreOpenModelsServer(oldUrl, oldKey)
-            if (pythonUrlApplied) restoreLocalPythonSettings(e, oldUrl, oldKey)
+            secureKeys.restoreOpenModelsServer(oldUrl, oldKey, oldProtocol, oldSendModel)
+            if (pythonUrlApplied) restoreLocalPythonSettings(e, oldUrl, oldKey, oldProtocol, oldSendModel)
             return serverResult(false, "Self-hosted server settings could not be saved.")
         }
     }
 
-    private fun restoreLocalPythonSettings(e: PyObject, url: String, key: String?) {
+    private fun restoreLocalPythonSettings(e: PyObject, url: String, key: String?, protocol: String, sendModel: Boolean) {
         try { e.callAttr("set_open_models_server_url", url) } catch (_: Throwable) {}
+        applyLocalServerProtocol(e, protocol, sendModel)
         try { e.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, key.orEmpty()) } catch (_: Throwable) {}
     }
+
+    /** Accept the JSON result contract and the current embedded setter's boolean until both sides converge. */
+    private fun applyLocalServerProtocol(e: PyObject, protocol: String, sendModel: Boolean): Boolean = try {
+        val result = e.callAttr("set_open_models_server_protocol", protocol, sendModel).toString()
+        if (result.startsWith("{")) JSONObject(result).optBoolean("ok")
+        else result.equals("True", ignoreCase = true)
+    } catch (_: Throwable) { false }
 
     private fun validLocalServerKeyInput(value: String): Boolean =
         value.length <= MAX_LOCAL_SERVER_KEY_LENGTH && value.none { it.code < 32 || it.code == 127 }
@@ -209,6 +230,8 @@ object Engine {
             else {
                 put("base_url", if (::secureKeys.isInitialized) secureKeys.openModelsServerUrl() else "")
                 put("has_key", ::secureKeys.isInitialized && secureKeys.openModelsServerKey() != null)
+                put("protocol", if (::secureKeys.isInitialized) secureKeys.openModelsServerProtocol() else "openai")
+                put("send_model", ::secureKeys.isInitialized && secureKeys.openModelsServerSendModel())
             }
         }
         .toString()
@@ -218,6 +241,7 @@ object Engine {
         try {
             val urlResult = JSONObject(e.callAttr("set_open_models_server_url", secureKeys.openModelsServerUrl()).toString())
             if (!urlResult.optBoolean("ok")) return
+            if (!applyLocalServerProtocol(e, secureKeys.openModelsServerProtocol(), secureKeys.openModelsServerSendModel())) return
             val key = secureKeys.openModelsServerKey().orEmpty()
             e.callAttr("set_key", LOCAL_OPEN_MODELS_SERVER_KEY, key)
         } catch (_: Throwable) {

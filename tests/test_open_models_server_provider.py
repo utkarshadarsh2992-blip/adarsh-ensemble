@@ -232,8 +232,32 @@ class _ChatClient:
         return _ChatResponse()
 
 
+class _OllamaResponse:
+    status_code = 200
+    headers = {}
+    text = ""
+
+    def json(self):
+        return {
+            "message": {"content": "Ollama answer", "thinking": "Ollama reasoning"},
+            "done_reason": "stop",
+            "prompt_eval_count": 4,
+            "eval_count": 7,
+        }
+
+
+class _OllamaClient:
+    def __init__(self):
+        self.calls = []
+
+    async def post(self, url, *, json, headers, timeout):
+        self.calls.append((url, json, headers, timeout))
+        return _OllamaResponse()
+
+
 @pytest.mark.parametrize("key, expected_headers", [(None, {}), ("server-secret", {"Authorization": "Bearer server-secret"})])
 def test_chat_single_uses_configured_server_exactly_and_only_sends_optional_key(monkeypatch, key, expected_headers):
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "openai")
     alias = "laptop-qwen-transport"
     remote_model = "qwen3.2:latest"
     endpoint = "https://laptop.example.test:8443/openai/v1"
@@ -267,6 +291,66 @@ def test_chat_single_uses_configured_server_exactly_and_only_sends_optional_key(
     assert url == f"{endpoint}/chat/completions"
     assert payload["model"] == remote_model
     assert headers == expected_headers
+
+
+@pytest.mark.parametrize("send_model", [False, True])
+def test_ollama_chat_uses_exact_api_chat_request_and_maps_reasoning_and_usage(monkeypatch, send_model):
+    alias = "manual-server:qwen3.2:latest"
+    model_id = "qwen3.2:latest"
+    endpoint = "https://tunnel.example.test:8443/api/chat"
+    provider = config.PROVIDERS["open_models_server"].__class__(
+        "open_models_server", endpoint, "OPEN_MODELS_SERVER_API_KEY", optional_auth=True,
+        endpoint_configured=True, preferred_api_key_env="ADARSH_OPEN_MODELS_SERVER_API_KEY",
+    )
+    monkeypatch.setitem(config.PROVIDERS, "open_models_server", provider)
+    monkeypatch.setitem(config.REGISTRY, alias, config.ModelSpec(
+        alias, "open_models_server", model_id, role="open_models", fallbacks=(),
+    ))
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "ollama_chat")
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_SEND_MODEL", send_model)
+    monkeypatch.setenv("ADARSH_OPEN_MODELS_SERVER_API_KEY", "ollama-test-key")
+    client = _OllamaClient()
+
+    result = asyncio.run(llm.chat_single(
+        client, config.ModelSpec(alias, "open_models_server", model_id, role="open_models"),
+        [{"role": "user", "content": "Hi"}], temperature=0.35, max_tokens=128,
+        retries=0, include_reasoning=True,
+    ))
+
+    assert result == {"text": "Ollama answer", "reasoning": "Ollama reasoning"}
+    assert len(client.calls) == 1
+    url, payload, headers, _timeout = client.calls[0]
+    assert url == endpoint
+    expected_payload = {
+        "messages": [{"role": "user", "content": "Hi"}],
+        "stream": False,
+        "options": {"num_predict": 128, "temperature": 0.35},
+    }
+    if send_model:
+        expected_payload["model"] = model_id
+    assert payload == expected_payload
+    assert headers == {
+        "Authorization": "Bearer ollama-test-key",
+        "Bypass-Tunnel-Reminder": "1",
+        "User-Agent": "curl/8.0",
+    }
+    provider_report = next(row for row in health.report()["providers"] if row["id"] == "open_models_server")
+    assert provider_report["tok"] == 11
+
+
+def test_android_entry_protocol_settings_are_local_and_strict(monkeypatch):
+    import android_entry
+
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "openai")
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_SEND_MODEL", False)
+    assert android_entry.set_open_models_server_protocol("ollama_chat", True) is True
+    assert config.OPEN_MODELS_SERVER_PROTOCOL == "ollama_chat"
+    assert config.OPEN_MODELS_SERVER_SEND_MODEL is True
+
+    assert android_entry.set_open_models_server_protocol("custom", False) is False
+    assert android_entry.set_open_models_server_protocol("openai", 1) is False
+    assert config.OPEN_MODELS_SERVER_PROTOCOL == "ollama_chat"
+    assert config.OPEN_MODELS_SERVER_SEND_MODEL is True
 
 
 def test_chat_single_rejects_arbitrary_model_override_without_transport(monkeypatch):

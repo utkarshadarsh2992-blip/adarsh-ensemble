@@ -100,18 +100,30 @@ class SecureKeys(private val ctx: Context) {
     fun openModelsServerKey(): String? = openModelsServerPrefs.getString(OPEN_MODELS_SERVER_KEY, null)
         ?.takeIf { it.isNotBlank() }
 
-    /** Atomically store URL and key. Null retains the key unless clearKeyOnNull is requested. */
-    fun saveOpenModelsServer(url: String, key: String?, clearKeyOnNull: Boolean = false): Boolean {
-        if (url.length > 500 || (key != null && !validOpenModelsServerKey(key))) return false
-        val edit = openModelsServerPrefs.edit().putString(OPEN_MODELS_SERVER_URL, url)
+    /** Protocol and request-shape options are app-owned; no value is written to Controller configuration. */
+    fun openModelsServerProtocol(): String = openModelsServerPrefs.getString(OPEN_MODELS_SERVER_PROTOCOL, "openai")
+        ?.takeIf { it == "openai" || it == "ollama_chat" } ?: "openai"
+
+    fun openModelsServerSendModel(): Boolean = openModelsServerPrefs.getBoolean(OPEN_MODELS_SERVER_SEND_MODEL, false)
+
+    /** Atomically store local endpoint, key and protocol. Null retains the key unless clearKeyOnNull is requested. */
+    fun saveOpenModelsServer(url: String, key: String?, protocol: String, sendModel: Boolean, clearKeyOnNull: Boolean = false): Boolean {
+        if (url.length > 500 || protocol !in setOf("openai", "ollama_chat") || (key != null && !validOpenModelsServerKey(key))) return false
+        val edit = openModelsServerPrefs.edit()
+            .putString(OPEN_MODELS_SERVER_URL, url)
+            .putString(OPEN_MODELS_SERVER_PROTOCOL, protocol)
+            .putBoolean(OPEN_MODELS_SERVER_SEND_MODEL, sendModel)
         if (key != null) edit.putString(OPEN_MODELS_SERVER_KEY, key.trim())
         else if (clearKeyOnNull) edit.remove(OPEN_MODELS_SERVER_KEY)
         return edit.commit()
     }
 
     /** Roll back an unsuccessful native/Python apply without touching any Controller credential. */
-    fun restoreOpenModelsServer(url: String, key: String?): Boolean {
-        val edit = openModelsServerPrefs.edit().putString(OPEN_MODELS_SERVER_URL, url)
+    fun restoreOpenModelsServer(url: String, key: String?, protocol: String, sendModel: Boolean): Boolean {
+        val edit = openModelsServerPrefs.edit()
+            .putString(OPEN_MODELS_SERVER_URL, url)
+            .putString(OPEN_MODELS_SERVER_PROTOCOL, if (protocol == "ollama_chat") protocol else "openai")
+            .putBoolean(OPEN_MODELS_SERVER_SEND_MODEL, sendModel)
         if (key == null) edit.remove(OPEN_MODELS_SERVER_KEY) else edit.putString(OPEN_MODELS_SERVER_KEY, key)
         return edit.commit()
     }
@@ -139,6 +151,8 @@ class SecureKeys(private val ctx: Context) {
         private const val BACKEND_TOKEN = "BACKEND_BEARER_TOKEN"
         private const val OPEN_MODELS_SERVER_URL = "LOCAL_OPEN_MODELS_SERVER_URL"
         private const val OPEN_MODELS_SERVER_KEY = "LOCAL_OPEN_MODELS_SERVER_API_KEY"
+        private const val OPEN_MODELS_SERVER_PROTOCOL = "LOCAL_OPEN_MODELS_SERVER_PROTOCOL"
+        private const val OPEN_MODELS_SERVER_SEND_MODEL = "LOCAL_OPEN_MODELS_SERVER_SEND_MODEL"
         private const val MAX_OPEN_MODELS_SERVER_KEY = 8192
 
         /** Provider env names that have 3 slots: X, X_2, X_3 (Cloudflare: token + account id per slot). */

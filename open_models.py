@@ -65,8 +65,8 @@ def catalog() -> dict:
     disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
     rows = []
     for alias, spec in config.REGISTRY.items():
-        # Dynamic server aliases exist only while a strict chat call is being bound.
-        if alias.startswith("server:"):
+        # Temporary self-hosted aliases exist only while a strict chat call is bound.
+        if alias.startswith(("server:", "manual-server:")):
             continue
         enabled = config.base_label(alias) not in disabled
         rows.append({
@@ -174,7 +174,8 @@ async def _fetch_server_model_ids() -> list[str]:
 def _server_model_is_registered(model_id: str) -> bool:
     return any(
         spec.provider == "open_models_server" and spec.model == model_id
-        for alias, spec in config.REGISTRY.items() if not alias.startswith("server:")
+        for alias, spec in config.REGISTRY.items()
+        if not alias.startswith(("server:", "manual-server:"))
     )
 
 
@@ -189,6 +190,8 @@ def _server_binding_lock(alias: str) -> asyncio.Lock:
 
 async def _catalog_with_server() -> dict:
     result = catalog()
+    if getattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "openai") == "ollama_chat":
+        return result
     provider = config.PROVIDERS.get("open_models_server")
     if not provider or not provider.endpoint_configured:
         return result
@@ -199,8 +202,8 @@ async def _catalog_with_server() -> dict:
         result["server_error"] = SERVER_LIST_ERROR
         return result
     represented = {
-        spec.model for spec in config.REGISTRY.values()
-        if spec.provider == "open_models_server"
+        spec.model for alias, spec in config.REGISTRY.items()
+        if spec.provider == "open_models_server" and not alias.startswith(("server:", "manual-server:"))
     }
     result["models"].extend({
         "id": f"server:{model_id}",
@@ -232,6 +235,30 @@ async def _resolve_server_model(alias: str) -> config.ModelSpec:
     )):
         raise OpenModelsError("Self-hosted model is unavailable.")
     if not provider.endpoint_configured:
+        raise OpenModelsError("Self-hosted model is unavailable.")
+    return config.ModelSpec(
+        label=alias,
+        provider="open_models_server",
+        model=model_id,
+        role="open_models",
+        fallbacks=(),
+    )
+
+
+def _resolve_manual_server_model(alias: str) -> config.ModelSpec:
+    """Resolve an owner-entered model ID without probing the self-hosted server."""
+    prefix = "manual-server:"
+    model_id = alias[len(prefix):] if isinstance(alias, str) and alias.startswith(prefix) else ""
+    if not _safe_server_model_id(model_id):
+        raise OpenModelsError("Self-hosted model selection is invalid.")
+    try:
+        _server_provider()
+    except OpenModelsError:
+        raise OpenModelsError("Self-hosted server is not configured.") from None
+    if alias in config.REGISTRY:
+        raise OpenModelsError("Self-hosted model is unavailable.")
+    disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
+    if alias in disabled:
         raise OpenModelsError("Self-hosted model is unavailable.")
     return config.ModelSpec(
         label=alias,
@@ -387,11 +414,19 @@ async def _chat(body: dict) -> dict:
         return _error(str(exc))
     try:
         alias = options["model"]
-        spec = await _resolve_server_model(alias) if alias.startswith("server:") else _resolve(alias)
+        if alias.startswith("server:"):
+            spec = await _resolve_server_model(alias)
+        elif alias.startswith("manual-server:"):
+            spec = _resolve_manual_server_model(alias)
+        else:
+            spec = _resolve(alias)
     except OpenModelsError as exc:
         return _error(str(exc), code="model_unavailable")
 
     dynamic_server = spec.provider == "open_models_server" and spec.label.startswith("server:")
+    temporary_server = spec.provider == "open_models_server" and spec.label.startswith(
+        ("server:", "manual-server:")
+    )
     messages = user_messages
     started = time.perf_counter()
     previous_stage = health.stage()
@@ -411,12 +446,12 @@ async def _chat(body: dict) -> dict:
             )
 
     try:
-        if dynamic_server:
+        if temporary_server:
             # chat_single strictly checks REGISTRY immediately before transport.
             # Serialize this temporary binding per remote ID so concurrent requests
             # cannot observe or remove each other's ephemeral alias.
             async with _server_binding_lock(spec.label):
-                if _server_model_is_registered(spec.model):
+                if dynamic_server and _server_model_is_registered(spec.model):
                     return _error("Self-hosted model is unavailable.", code="model_unavailable")
                 if spec.label in config.REGISTRY:
                     return _error("Self-hosted model is unavailable.", code="model_unavailable")
@@ -429,7 +464,7 @@ async def _chat(body: dict) -> dict:
         else:
             generated = await invoke_selected()
     except llm.LLMError as exc:
-        if spec.provider == "open_models_server" and spec.label.startswith("server:"):
+        if spec.provider == "open_models_server":
             return _error("Open Models could not answer with the selected self-hosted model.", code="model_error")
         return _error(f"Open Models could not answer with '{spec.label}': {str(exc)}", code="model_error")
     except Exception:

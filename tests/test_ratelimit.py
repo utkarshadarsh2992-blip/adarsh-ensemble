@@ -181,7 +181,9 @@ def test_daily_quota_429_is_not_retried_for_an_hour():
     c = Client({"gemini-3.5-flash-lite": Resp(429, GEMINI_DAILY_429)})
     assert run(llm.chat(c, config.AUDITOR, BIG, retries=0)) == "ok"
     assert c.calls == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
-    assert health.snapshot()["cooling_down"]["gemini-3.5-flash-lite"] >= 3500
+    spec = config.REGISTRY["gemini-3.5-flash-lite"]
+    expected = health.daily_skip_seconds(spec, None)
+    assert health.snapshot()["cooling_down"][spec.label] >= expected - 2
 
 
 def test_openrouter_daily_cap_takes_the_whole_provider_out():

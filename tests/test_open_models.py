@@ -338,6 +338,140 @@ def test_remote_model_list_is_bounded_parsed_and_merged_without_duplicates_or_se
     assert response.read
 
 
+def test_temporary_manual_alias_does_not_interfere_with_catalog_discovery(monkeypatch):
+    _configured_server(monkeypatch)
+    model_id = "vendor/qwen:latest"
+    temporary_alias = "manual-server:" + model_id
+    registry = dict(config.REGISTRY)
+    registry[temporary_alias] = config.ModelSpec(
+        temporary_alias, "open_models_server", model_id, role="open_models", fallbacks=()
+    )
+    monkeypatch.setattr(config, "REGISTRY", registry)
+    response = _ListingResponse(body=json.dumps({"data": [{"id": model_id}]}).encode())
+    _install_listing_client(monkeypatch, response)
+
+    result = _run(open_models._catalog_with_server())
+
+    assert open_models._server_model_is_registered(model_id) is False
+    assert not any(row["id"] == temporary_alias for row in result["models"])
+    assert any(row["id"] == "server:" + model_id for row in result["models"])
+
+
+def test_ollama_catalog_skips_models_probe(monkeypatch):
+    _configured_server(monkeypatch)
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "ollama_chat")
+
+    async def no_probe():
+        raise AssertionError("ollama_chat catalog must not request /models")
+
+    monkeypatch.setattr(open_models, "_fetch_server_model_ids", no_probe)
+    result = _run(chat_adapter.handle({"open_models": {"op": "models", "backend": "api"}}))
+
+    assert result["ok"] is True
+    assert "server_error" not in result
+    assert not any(row["id"].startswith(("server:", "manual-server:")) for row in result["models"])
+
+
+def test_manual_server_model_routes_without_models_probe_and_binds_only_during_chat(monkeypatch):
+    endpoint = "https://tunnel.example.test/api/chat"
+    _configured_server(monkeypatch, endpoint)
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "ollama_chat")
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_SEND_MODEL", False)
+
+    async def no_probe():
+        raise AssertionError("manual model selection must not request /models")
+
+    monkeypatch.setattr(open_models, "_fetch_server_model_ids", no_probe)
+    client = _ServerPostingClient()
+    monkeypatch.setattr(open_models.llm, "make_client", lambda: client)
+    alias = "manual-server:vendor/qwen:latest"
+    result = _run(chat_adapter.handle(_api_body(open_models={
+        "backend": "api", "model": alias, "context": 2048,
+        "max_tokens": 128, "temperature": 0.4,
+    })))
+
+    assert result["type"] == "text"
+    assert result["openModel"] == {
+        "backend": "api", "model": alias, "provider": "open_models_server",
+        "remote_model": "vendor/qwen:latest",
+    }
+    url, payload, headers, _timeout = client.calls[0]
+    assert url == endpoint
+    assert payload == {
+        "messages": [{"role": "user", "content": "Explain one honest fact."}],
+        "stream": False,
+        "options": {"num_predict": 128, "temperature": 0.4},
+    }
+    assert "model" not in payload
+    assert headers["Bypass-Tunnel-Reminder"] == "1"
+    assert headers["User-Agent"] == "curl/8.0"
+    assert alias not in config.REGISTRY
+
+
+@pytest.mark.parametrize("model_id", ["", "bad id", "bad?query", "x" * 201, "bad\\id"])
+def test_manual_server_alias_rejects_invalid_model_ids_without_network(monkeypatch, model_id):
+    _configured_server(monkeypatch)
+
+    async def no_probe():
+        raise AssertionError("invalid manual model ID must be rejected before a probe")
+
+    monkeypatch.setattr(open_models, "_fetch_server_model_ids", no_probe)
+    monkeypatch.setattr(open_models.llm, "make_client", lambda: pytest.fail("invalid ID reached chat transport"))
+    alias = "manual-server:" + model_id
+    result = _run(chat_adapter.handle(_api_body(open_models={
+        "backend": "api", "model": alias, "context": 2048,
+        "max_tokens": 128, "temperature": 0.4,
+    })))
+
+    assert result["ok"] is False
+    assert result["code"] == "model_unavailable"
+    assert alias not in config.REGISTRY
+
+
+def test_manual_server_model_has_no_cross_model_fallback_and_hides_server_errors(monkeypatch):
+    _configured_server(monkeypatch, "https://tunnel.example.test/api/chat")
+    monkeypatch.setattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "ollama_chat")
+    alias = "manual-server:private/model"
+    seen_specs = []
+
+    class _Unauthorized:
+        status_code = 401
+        headers = {}
+        text = "server rejected secret-server-key"
+
+        def json(self):
+            return {"error": "server rejected secret-server-key"}
+
+    class _FailingClient(_ServerPostingClient):
+        async def post(self, url, json=None, headers=None, timeout=None):
+            self.calls.append((url, json, headers, timeout))
+            return _Unauthorized()
+
+    client = _FailingClient()
+    original_chat_single = open_models.llm.chat_single
+
+    async def capture_spec(client_arg, spec, messages, **kwargs):
+        seen_specs.append(spec)
+        return await original_chat_single(client_arg, spec, messages, **kwargs)
+
+    monkeypatch.setattr(open_models.llm, "chat_single", capture_spec)
+    monkeypatch.setattr(open_models.llm, "make_client", lambda: client)
+    result = _run(chat_adapter.handle(_api_body(open_models={
+        "backend": "api", "model": alias, "context": 2048,
+        "max_tokens": 128, "temperature": 0.4,
+    })))
+
+    assert result["ok"] is False and result["code"] == "model_error"
+    assert "secret-server-key" not in repr(result)
+    assert len(client.calls) == 1
+    assert len(seen_specs) == 1
+    assert seen_specs[0].provider == "open_models_server"
+    assert seen_specs[0].model == "private/model"
+    assert seen_specs[0].role == "open_models"
+    assert seen_specs[0].fallbacks == ()
+    assert alias not in config.REGISTRY
+
+
 def test_server_list_parser_supports_models_shape_and_enforces_strict_limits():
     assert open_models._parse_server_model_ids(json.dumps({"models": [
         {"name": "org/model:latest"}, {"id": "fallback-id"}, {"name": "bad id"},

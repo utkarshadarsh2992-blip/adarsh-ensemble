@@ -163,13 +163,13 @@ test('Open Models saves a self-hosted API key only through Android secure storag
   let app;
   let savedUrl = '', savedKey = false;
   const native = {
-    openModelsServerStatus: () => JSON.stringify({ ok: true, available: true, base_url: '', has_key: false }),
-    openModelsServerSave: (id, baseUrl, key) => {
-      calls.push({ op: 'save', baseUrl, key });
-      if (savedUrl && savedUrl !== baseUrl && !key) savedKey = false;
+    openModelsServerStatus: () => JSON.stringify({ ok: true, available: true, base_url: '', has_key: false, protocol: 'openai', send_model: false }),
+    openModelsServerSave: (id, endpoint, key, protocol, sendModel) => {
+      calls.push({ op: 'save', endpoint, key, protocol, sendModel });
+      if (savedUrl && savedUrl !== endpoint && !key) savedKey = false;
       if (key) savedKey = true;
-      savedUrl = baseUrl;
-      app.window.__adarshResult(id, JSON.stringify({ ok: true, base_url: savedUrl, has_key: savedKey }), null);
+      savedUrl = endpoint;
+      app.window.__adarshResult(id, JSON.stringify({ ok: true, base_url: savedUrl, has_key: savedKey, protocol, send_model: sendModel }), null);
     },
     openModelsServerClearKey: id => {
       calls.push({ op: 'clear' });
@@ -187,14 +187,14 @@ test('Open Models saves a self-hosted API key only through Android secure storag
   app.document.querySelector('.modebtn').click();
   await wait(0);
   const host = app.document.querySelector('.open-model-host');
-  const url = host.querySelector('[aria-label="Open Models server base URL"]');
+  const url = host.querySelector('[aria-label="Open Models server endpoint"]');
   const key = host.querySelector('[aria-label="Self-hosted model server API key"]');
   assert.equal(key.type, 'password');
   url.value = 'https://qwen.example/v1';
   key.value = 'server-secret-do-not-persist';
   [...host.querySelectorAll('button')].find(button => text(button) === 'Save server').click();
   await wait(10);
-  assert.deepEqual(calls[0], { op: 'save', baseUrl: 'https://qwen.example/v1', key: 'server-secret-do-not-persist' });
+  assert.deepEqual(calls[0], { op: 'save', endpoint: 'https://qwen.example/v1', key: 'server-secret-do-not-persist', protocol: 'openai', sendModel: false });
   assert.equal(host.querySelector('[aria-label="Self-hosted model server API key"]').value, '', 'the password field is cleared after a successful save');
   assert.match(text(host), /App key saved securely on this phone/);
   const stored = app.window.localStorage.getItem('adarsh.ui.v3') || '';
@@ -204,7 +204,7 @@ test('Open Models saves a self-hosted API key only through Android secure storag
   assert.ok(qwen, 'server-discovered Qwen model appears in the selector');
   qwen.click();
   assert.equal(app.OpenModels.snapshot().model, 'server:qwen3.6:35b');
-  host.querySelector('[aria-label="Open Models server base URL"]').value = 'https://different.example/v1';
+  host.querySelector('[aria-label="Open Models server endpoint"]').value = 'https://different.example/v1';
   [...host.querySelectorAll('button')].find(button => text(button) === 'Save server').click();
   await wait(10);
   assert.match(text(host), /No app-specific server key saved/, 'changing the endpoint clears the prior key');
@@ -216,6 +216,102 @@ test('Open Models saves a self-hosted API key only through Android secure storag
   await wait(10);
   assert.equal(calls.some(call => call.op === 'clear'), true, 'key removal uses native secure storage');
   assert.match(text(host), /No app-specific server key saved/);
+});
+
+test('manual Ollama model setup survives catalog failure and reload, keeps secrets native-only, and supports selection/removal', async t => {
+  const calls = [];
+  let app;
+  let secure = { ok: true, base_url: '', has_key: false, protocol: 'openai', send_model: false };
+  const secret = 'manual-key-never-local-or-chat';
+  const native = {
+    openModelsServerStatus: () => JSON.stringify(secure),
+    openModelsServerSave: (id, endpoint, key, protocol, sendModel) => {
+      calls.push({ kind: 'save', endpoint, key, protocol, sendModel });
+      secure = { ok: true, base_url: endpoint, has_key: !!(key || secure.has_key), protocol, send_model: sendModel };
+      app.window.__adarshResult(id, JSON.stringify(secure), null);
+    },
+    sendQuiet: (id, json) => {
+      const body = JSON.parse(json); calls.push({ kind: 'catalog', body });
+      app.window.__adarshResult(id, null, 'The /models route is unavailable.');
+    },
+    send: (id, json) => calls.push({ kind: 'chat', id, body: JSON.parse(json) }),
+    controllerAssistantUpdate: (...args) => calls.push({ kind: 'controller-write', args }),
+    openModels: () => {}, cancel: () => {}, status: () => JSON.stringify({ ready: true })
+  };
+  const openControls = async target => {
+    target.Modes.set('open_models');
+    await wait(0);
+    const mode = target.document.querySelector('.modebtn');
+    if (target.document.querySelector('.open-model-host').hidden) mode.click();
+    await wait(0);
+    return target.document.querySelector('.open-model-host');
+  };
+  app = mountApp(t, { settings: { mode: 'open_models', openModelsBackend: 'api' }, native });
+  let host = await openControls(app);
+  const protocol = host.querySelector('[aria-label="Server protocol"]');
+  protocol.value = 'ollama_chat';
+  protocol.dispatchEvent(new app.window.Event('change', { bubbles: true }));
+  const endpoint = host.querySelector('[aria-label="Open Models server endpoint"]');
+  assert.ok([...host.querySelectorAll('.open-model-server-field')].some(field => /Full HTTPS endpoint ending \/api\/chat/.test(text(field))));
+  assert.equal(endpoint.placeholder, 'https://your-tunnel.example/api/chat');
+  endpoint.value = 'https://host.example/api/chat';
+  const key = host.querySelector('[aria-label="Self-hosted model server API key"]');
+  assert.equal(key.type, 'password');
+  key.value = secret;
+  host.querySelector('[aria-label="Send model ID in request body"]').checked = true;
+  host.querySelector('[aria-label="Manual model ID"]').value = 'qwen3.6:35b';
+  host.querySelector('[aria-label="Optional model display name"]').value = 'Qwen hosted';
+  [...host.querySelectorAll('button')].find(button => text(button) === 'Add model locally').click();
+  await wait(20);
+
+  assert.deepEqual(calls.find(x => x.kind === 'save'), {
+    kind: 'save', endpoint: 'https://host.example/api/chat', key: secret, protocol: 'ollama_chat', sendModel: true
+  });
+  assert.equal(secure.protocol, 'ollama_chat');
+  assert.equal(secure.send_model, true);
+  assert.ok(calls.some(x => x.kind === 'catalog'), 'saving may attempt catalog discovery, but it remains a read-only request');
+  assert.equal(calls.some(x => x.kind === 'catalog' && JSON.stringify(x.body).includes(secret)), false);
+  host = app.document.querySelector('.open-model-host');
+  assert.equal(host.querySelector('.open-model-error'), null, '/models failures are not shown as red errors for Ollama chat endpoints');
+  assert.match(text(host), /manually added model list is still usable/i);
+  assert.match(text(host), /Qwen hosted/);
+  assert.deepEqual(JSON.parse(JSON.stringify(app.S.settings.openModelsServerManualModels)), [{ id: 'qwen3.6:35b', name: 'Qwen hosted' }]);
+  const pick = [...host.querySelectorAll('.open-model-pick')].find(button => text(button).includes('Qwen hosted'));
+  assert.ok(pick);
+  pick.click();
+  assert.equal(app.OpenModels.snapshot().model, 'manual-server:qwen3.6:35b');
+  assert.equal(app.OpenModels.valid().ok, true, 'a saved manual row remains valid after catalog discovery failed');
+
+  app.Chat.setDraft('Hello this hosted model');
+  const running = app.Chat.submit();
+  await wait(0);
+  const chat = calls.find(x => x.kind === 'chat');
+  assert.ok(chat);
+  assert.equal(chat.body.open_models.model, 'manual-server:qwen3.6:35b');
+  assert.doesNotMatch(JSON.stringify(chat.body), /manual-key-never-local-or-chat/);
+  app.window.__adarshResult(chat.id, JSON.stringify({ type: 'text', text: 'Hosted answer.', openModel: { backend: 'api', model: 'manual-server:qwen3.6:35b' } }), null);
+  await running;
+  assert.equal(calls.some(x => x.kind === 'controller-write'), false, 'settings never use a Controller write path');
+
+  app.window.dispatchEvent(new app.window.Event('pagehide'));
+  const saved = JSON.parse(app.window.localStorage.getItem('adarsh.ui.v3'));
+  const serialized = JSON.stringify(saved);
+  assert.equal(serialized.includes(secret), false, 'the key is absent from localStorage');
+  assert.equal(serialized.includes('https://host.example/api/chat'), false, 'the endpoint stays in encrypted native preferences');
+  assert.equal(serialized.includes('ollama_chat'), false, 'the protocol preference stays in encrypted native preferences');
+  assert.deepEqual(saved.settings.openModelsServerManualModels, [{ id: 'qwen3.6:35b', name: 'Qwen hosted' }]);
+
+  const restarted = mountApp(t, { storage: saved, native });
+  host = await openControls(restarted);
+  assert.equal(restarted.OpenModels.snapshot().model, 'manual-server:qwen3.6:35b', 'the selected alias survives an app restart');
+  assert.match(text(host), /Qwen hosted/);
+  assert.match(host.querySelector('[aria-label="Open Models server endpoint"]').value, /https:\/\/host\.example\/api\/chat/, 'endpoint is restored from secure native status');
+  const remove = host.querySelector('[aria-label="Remove model qwen3.6:35b"]');
+  assert.ok(remove);
+  remove.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(restarted.S.settings.openModelsServerManualModels)), []);
+  assert.equal(restarted.OpenModels.snapshot().model, '', 'removing the selected model clears its alias');
+  assert.equal(host.querySelector('.open-model-manual-row'), null);
 });
 
 test('native Open Models load and delete management payloads use the native model field exactly', async () => {
@@ -263,7 +359,7 @@ test('Open Models management import uses a long cancellable timeout while Contro
   assert.equal(cancelled.length, 1, 'Controller timeout behavior must not start using OpenModels cancellation');
 });
 
-function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
+function mountApp(t, { settings = {}, native = {}, custom = null, storage = null } = {}) {
   const dom = new JSDOM(INDEX, { url: 'https://appassets.androidplatform.net/assets/index.html', runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} });
@@ -272,7 +368,7 @@ function mountApp(t, { settings = {}, native = {}, custom = null } = {}) {
   if (!w.crypto?.subtle) Object.defineProperty(w, 'crypto', { configurable: true, value: webcrypto });
   w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.fetch = async () => { throw new Error('network disabled'); };
   w.Notification = undefined; w.console = console;
-  w.localStorage.setItem('adarsh.ui.v3', JSON.stringify({ settings: { ui4: 1, ...settings } }));
+  w.localStorage.setItem('adarsh.ui.v3', JSON.stringify(storage || { settings: { ui4: 1, ...settings } }));
   if (custom) { w.AdarshNative = undefined; w.ADARSH_BACKEND = custom; }
   else w.AdarshNative = native;
   const ctx = dom.getInternalVMContext();

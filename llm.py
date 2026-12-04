@@ -278,6 +278,38 @@ def _full_error(data, r) -> str:
     return _redact_sensitive(getattr(r, "text", "") or "")
 
 
+def _ollama_chat_response(response):
+    """Adapt Ollama's /api/chat JSON to the strict OpenAI-shaped response consumed below."""
+    try:
+        data = response.json()
+    except (ValueError, AttributeError):
+        return response
+    if not isinstance(data, dict) or data.get("error"):
+        return response
+    message = data.get("message")
+    if not isinstance(message, dict):
+        return response
+    content = message.get("content")
+    mapped_message = {"content": content if isinstance(content, str) else ""}
+    thinking_text = message.get("thinking")
+    if isinstance(thinking_text, str):
+        mapped_message["reasoning_content"] = thinking_text
+    usage = {}
+    counts = []
+    for source, target in (("prompt_eval_count", "prompt_tokens"), ("eval_count", "completion_tokens")):
+        value = data.get(source)
+        if type(value) is int and value >= 0:
+            usage[target] = value
+            counts.append(value)
+    if counts:
+        usage["total_tokens"] = sum(counts)
+    finish = data.get("done_reason")
+    mapped = {"choices": [{"message": mapped_message,
+                            "finish_reason": finish if isinstance(finish, str) else None}],
+              "usage": usage}
+    return httpx.Response(200, json=mapped)
+
+
 def _parse_wait(text: str) -> float | None:
     """"Please try again in 7.2s" / "retry in 34.019s" / "try again in 2m4.8s" / "in 650ms" -> seconds."""
     m = re.search(r"(?:retry|try again)\s+(?:after|in)\s+((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\s*)+)", text or "", re.I)
@@ -406,15 +438,27 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
 
     msgs = messages
     attempts, recovered, think_retried = 0, False, bool(boost)
-    url = f"{base_url}/chat/completions"
-    stream = spec.provider in config.STREAM_PROVIDERS and hasattr(client, "stream")
+    ollama_chat = (spec.provider == "open_models_server"
+                   and getattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "openai") == "ollama_chat")
+    if ollama_chat:
+        url = base_url
+        headers = {**headers, "Bypass-Tunnel-Reminder": "1", "User-Agent": "curl/8.0"}
+    else:
+        url = f"{base_url}/chat/completions"
+    stream = not ollama_chat and spec.provider in config.STREAM_PROVIDERS and hasattr(client, "stream")
     while True:
         attempts += 1
-        payload = {"model": spec.model, "messages": msgs, **extra}
-        if temperature is not None:
-            payload["temperature"] = temperature
-        if max_tokens is not None:
-            payload["max_tokens"] = max_tokens
+        if ollama_chat:
+            payload = {"messages": msgs, "stream": False,
+                       "options": {"num_predict": max_tokens, "temperature": temperature}}
+            if getattr(config, "OPEN_MODELS_SERVER_SEND_MODEL", False):
+                payload["model"] = spec.model
+        else:
+            payload = {"model": spec.model, "messages": msgs, **extra}
+            if temperature is not None:
+                payload["temperature"] = temperature
+            if max_tokens is not None:
+                payload["max_tokens"] = max_tokens
 
         reservation_id = uuid.uuid4().hex if (rpm or tpm) else None
         reservation_key = health.request_window_key(spec, accounting_context) if reservation_id else None
@@ -459,6 +503,8 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                     r = await _post_stream(client, url, payload, headers, timeout, include_reasoning=include_reasoning)
                 else:
                     r = await client.post(url, json=payload, headers=headers, timeout=timeout)
+                    if ollama_chat and r.status_code == 200:
+                        r = _ollama_chat_response(r)
         except httpx.HTTPError as e:
             close_reservation()
             health.provider_error(spec.provider, slot)

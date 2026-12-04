@@ -123,6 +123,17 @@ def set_open_models_server_url(url: str) -> str:
         return json.dumps({"ok": False, "error": "Invalid self-hosted server URL."})
 
 
+def set_open_models_server_protocol(protocol: str, send_model: bool) -> bool:
+    """Apply app-local wire-protocol choices without writing them to Controller state."""
+    if type(protocol) is not str or protocol not in {"openai", "ollama_chat"} or type(send_model) is not bool:
+        return False
+    import config
+
+    config.OPEN_MODELS_SERVER_PROTOCOL = protocol
+    config.OPEN_MODELS_SERVER_SEND_MODEL = send_model
+    return True
+
+
 def _forget_marks(env_name: str) -> None:
     """A changed key gets a fresh start: its provider's saved "daily quota used up" / "model gone" marks are dropped."""
     provider = next((p for p, prefix in (("groq", "GROQ_"), ("gemini", "GEMINI_"), ("openrouter", "OPENROUTER_"),
