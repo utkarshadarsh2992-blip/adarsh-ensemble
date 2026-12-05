@@ -185,21 +185,32 @@ val syncUi = tasks.register<Copy>("syncUi") {
 }
 
 val referenceAsset = File(referenceDir.get().asFile, "offline-app-reference.json")
+val reviewReferenceAsset = File(referenceDir.get().asFile, "app-source-review-reference.json")
 val syncAppReference = tasks.register<Exec>("syncAppReference") {
     val builder = File(repoRoot, "scripts/build_offline_reference.py")
     inputs.file(builder)
     inputs.files(fileTree(repoRoot) {
-        include("ui/src/**/*.js", "ui/src/**/*.css", "ui/src/**/*.html")
-        include("android/app/src/main/java/**/*.kt", "android/app/src/main/cpp/**")
-        include("actions/**/*.py", "voice_v6/**/*.py", "*.py")
-        include("docs/OPEN_MODELS.md", "docs/OFFLINE_SOURCE_ACCESS.md")
-        include("android/app/build.gradle.kts", "android/app/src/main/AndroidManifest.xml")
-        exclude("**/SecureKeys.kt", "config.py", "controller_config.py", "**/main.py")
-        exclude("**/.env*", "**/tests/**", "**/build/**", "**/assets/**")
+        // Match the review builder's source suffixes, including Controller, tests,
+        // config and SecureKeys implementations. The builder remains the policy
+        // authority: actual stores/secrets/runtime/vendor are never packaged.
+        include("**/*.py", "**/*.kt", "**/*.java", "**/*.js", "**/*.jsx")
+        include("**/*.ts", "**/*.tsx", "**/*.css", "**/*.html", "**/*.xml")
+        include("**/*.cpp", "**/*.cc", "**/*.c", "**/*.h", "**/*.hpp")
+        include("**/*.kts", "**/*.gradle", "**/*.sql", "**/*.sh")
+        include("docs/OPEN_MODELS.md", "docs/OFFLINE_SOURCE_ACCESS.md", "docs/QWEN_PRIMARY.md")
+        exclude("**/.env*", "**/.git/**", "**/build/**", "**/generated/**", "**/assets/**")
+        exclude("**/node_modules/**", "**/vendor/**", "**/dist/**", "**/.gradle/**", "**/.cxx/**")
+        exclude("**/libs/**", "**/third_party/**", "**/third-party/**", "**/coverage/**")
     })
     outputs.file(referenceAsset)
+    outputs.file(reviewReferenceAsset)
     doFirst { referenceAsset.parentFile.mkdirs() }
-    commandLine("python3", builder.absolutePath, "--root", repoRoot.absolutePath, "--output", referenceAsset.absolutePath)
+    commandLine(
+        "python3", builder.absolutePath,
+        "--root", repoRoot.absolutePath,
+        "--output", referenceAsset.absolutePath,
+        "--review-output", reviewReferenceAsset.absolutePath,
+    )
 }
 
 tasks.named("preBuild") {

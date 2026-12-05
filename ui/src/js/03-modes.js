@@ -79,7 +79,7 @@ const Modes = (() => {
   const get = (id) => MODES.find(m => m.id === id) || MODES[0];
   const current = () => get(S.settings.mode);
   const variant = (m = current()) => (m.variants ? m.variants.find(v => v.std === (S.settings.stdStyle || '2.9')) || m.variants[0] : null);
-  const label = (m = current()) => m.id === 'standard' ? (S.settings.mainModelName || S.settings.mainModel || 'gpt-oss-120b') : m.name;
+  const label = (m = current()) => m.id === 'standard' ? (S.settings.mainModelName || S.settings.mainModel || 'Qwen 3.8 27B') : m.name;
   function set(id) {
     const m = get(id); if (S.settings.mode === m.id) return;
     S.settings.mode = m.id; save(); vibe(); Bus.emit('mode:changed', m);
@@ -107,7 +107,7 @@ const Modes = (() => {
     anchorBtn = btn;
     const phone = $('#phone'), box = btn.closest('.box') || btn;
     const bottom = Math.max(8, Math.round(phone.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 8));
-    const now = current().id, selected = S.settings.mainModel || 'gpt-oss-120b';
+    const now = current().id, selected = S.settings.mainModel || 'own-qwen27';
     const list = h('div', { class: 'main-model-list' }, h('p', { class: 'muted main-model-loading' }, 'Loading available models…'));
     const modelItem = (m) => {
       const on = m.id === selected, ready = m.ready === true;
@@ -121,15 +121,17 @@ const Modes = (() => {
         h('span', { class: 'pi-t' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (ready ? '' : (m.reason === 'disabled' ? ' · Disabled in Controller' : ' · Provider key missing')))),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
-    const fillModels = (models) => {
+    const primaryMeta = typeof PRIMARY_QWEN_MODELS !== 'undefined' ? PRIMARY_QWEN_MODELS : [{ id: 'own-qwen27', name: 'Qwen 3.8 27B' }, { id: 'own-qwen35', name: 'Qwen 3.6 35B' }];
+    const primaryIds = new Set(primaryMeta.map(x => x.id));
+    const fillModels = (allModels) => {
       list.replaceChildren();
+      /* The compact composer is intentionally policy-scoped. Other registered providers,
+         including a saved legacy choice, remain available from Settings > Other models. */
+      const models = allModels.filter(m => m && m.primary === true && primaryIds.has(String(m.id || '')))
+        .map(m => ({ ...m, name: m.name || (primaryMeta.find(x => x.id === m.id) || {}).name || m.id }));
       if (!models.length) list.append(h('p', { class: 'muted main-model-loading' }, 'No registry models were returned. Connect the Controller backend and try again.'));
-      let provider = '';
-      for (const m of models) {
-        const p = String(m.provider || 'Other');
-        if (p !== provider) { provider = p; list.append(h('div', { class: 'main-model-group' }, provider.replace(/_/g, ' '))); }
-        list.append(modelItem(m));
-      }
+      if (models.length) list.append(h('div', { class: 'main-model-group' }, 'Qwen'));
+      models.forEach(m => list.append(modelItem(m)));
       if (models.length && !models.some(m => m.ready === true)) list.append(h('p', { class: 'muted main-model-loading' }, 'No models are ready. Add or enable a provider key in Controller.'));
     };
     const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
@@ -146,7 +148,7 @@ const Modes = (() => {
       h('span', { class: 'pi-t' }, h('b', {}, OpenModels.isExpanded() ? 'Hide model controls' : 'Manage Open Models'), h('small', {}, 'Import or switch models.')),
       h('span', { class: 'pi-ck' })) : null;
     const menu = h('div', { class: 'pop main-model-pop', role: 'menu', 'aria-label': 'Choose a provider and model', style: 'bottom:' + bottom + 'px' },
-      h('div', { class: 'pop-h' }, 'Provider & model'), list, openModels, manageModels, ...(website ? [website] : []));
+      h('div', { class: 'pop-h' }, 'Primary models'), list, openModels, manageModels, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');

@@ -63,11 +63,17 @@ def test_all_fifteen_configured_slots_have_zero_usage_rows(monkeypatch):
 
     report = health.report()
     providers = {p["id"]: p for p in report["providers"]}
-    assert set(providers) == set(KEY_ENV) | {"open_models_server"}
+    assert set(providers) == set(KEY_ENV) | {"open_models_server", "qwen27", "qwen35"}
     assert providers["open_models_server"]["set"] == 0
     assert len(providers["open_models_server"]["keys"]) == config.KEY_SLOTS
     assert all(row["set"] is False and row["req"] == row["tok"] == 0
                for row in providers["open_models_server"]["keys"])
+    for provider in ("qwen27", "qwen35"):
+        assert providers[provider]["set"] == 1
+        assert len(providers[provider]["keys"]) == config.KEY_SLOTS
+        assert providers[provider]["keys"][0]["set"] is True
+        assert all(row["req"] == row["tok"] == 0 for row in providers[provider]["keys"])
+        assert all(row["set"] is False for row in providers[provider]["keys"][1:])
     all_ids = []
     for provider in KEY_ENV:
         rows = providers[provider]["keys"]

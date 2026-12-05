@@ -146,14 +146,14 @@ const HttpBackend = {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const payload = req.main_models ? { main_models: req.main_models } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
+    const payload = req.main_models ? { main_models: req.main_models } : req.source_review ? { source_review: req.source_review } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
     if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
     const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
     const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
-    const errorLabel = req.main_models ? 'Provider catalog' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
+    const errorLabel = req.main_models ? 'Provider catalog' : req.source_review ? 'Source review' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
     throwApiError(result, errorLabel);
     return result;
   },
@@ -247,6 +247,18 @@ const Backend = (() => {
       const b = custom();
       return b && b.openModelsServerClearKey ? b.openModelsServerClearKey() : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
     },
+    qwenKeyStatus() {
+      const b = custom();
+      return b && b.qwenKeyStatus ? b.qwenKeyStatus() : { ok: false, models: {} };
+    },
+    qwenKeySave(model, key) {
+      const b = custom();
+      return b && b.qwenKeySave ? b.qwenKeySave(String(model || ''), String(key || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
+    qwenKeyClear(model) {
+      const b = custom();
+      return b && b.qwenKeyClear ? b.qwenKeyClear(String(model || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();
       const b = custom();
@@ -274,4 +286,61 @@ const Backend = (() => {
     /* a reply that came back from the engine proves it is up, whatever the last ping said */
     markUp() { Bus.emit('backend:status', { label: 'Connected', ok: true }); }
   };
+})();
+
+/* Source review is deliberately text-only and never includes chat/history/private context. The
+   backend owns revision idempotence; this client performs at most one status check and one run
+   attempt per foreground session. */
+const SourceReview = (() => {
+  let checked = false, attempted = false, cached = null, timer = null, active = null;
+  const send = (op, automatic = false, signal) => Backend.send({ source_review: { op, automatic: automatic === true } }, { onProgress: () => {}, signal });
+  const idle = () => !document.hidden && App.view === 'chat' && !Chat.isBusy() &&
+    !Voice.isOpen && !($('#lock') && !$('#lock').hidden);
+  const cancelAutomatic = () => { if (active && active.automatic) active.controller.abort(); };
+  const status = async (force = false) => {
+    if (checked && !force) return cached;
+    checked = true;
+    try { cached = await send('status', false); }
+    catch (e) { cached = { ok: false, status: 'unavailable', error: 'Source review unavailable.' }; }
+    Bus.emit('source-review:changed', cached);
+    return cached;
+  };
+  const run = async (manual = false) => {
+    if (attempted && !manual) return cached;
+    if (active) return { ...(cached || {}), ok: false, status: 'busy',
+      error: 'A review is already running. Wait for it to finish before starting another chunk.' };
+    attempted = true;
+    const request = { controller: new AbortController(), automatic: !manual };
+    active = request;
+    try { cached = await send('run', !manual, request.controller.signal); }
+    catch (e) { cached = { ok: false, status: e && e.name === 'AbortError' ? 'cancelled' : 'unavailable',
+      error: e && e.name === 'AbortError' ? 'Review paused for app activity; progress is resumable.' : 'Source review could not run.' }; }
+    finally { if (active === request) active = null; }
+    Bus.emit('source-review:changed', cached);
+    return cached;
+  };
+  const shouldRun = (r) => {
+    if (!r || r.ok === false || r.needs_run === false) return false;
+    if (r.needs_run === true) return true;
+    const status = String(r.status || '').toLowerCase();
+    return ['ready', 'queued', 'pending', 'stale', 'not_run', 'never', 'partial'].includes(status) ||
+      (Number.isFinite(Number(r.revision)) && Number(r.revision) > Number(r.last_run_revision || 0));
+  };
+  const startup = () => {
+    if (!Backend.isNative() || S.settings.autoCodeReview === false || !idle() || attempted || timer !== null) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      if (!idle() || attempted || S.settings.autoCodeReview === false) return;
+      const r = await status();
+      if (idle() && S.settings.autoCodeReview !== false && shouldRun(r)) await run(false);
+    }, 2200);
+  };
+  if (typeof Bus !== 'undefined') {
+    Bus.on('busy', busy => { if (busy) cancelAutomatic(); else startup(); });
+    Bus.on('lock:unlocked', startup);
+    Bus.on('view:changed', event => { if (event && event.view === 'chat') startup(); else cancelAutomatic(); });
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) cancelAutomatic(); else startup(); });
+  return { status, run, startup, cancelAutomatic, cached: () => cached,
+    resetForTests: () => { cancelAutomatic(); clearTimeout(timer); timer = null; checked = false; attempted = false; cached = null; } };
 })();

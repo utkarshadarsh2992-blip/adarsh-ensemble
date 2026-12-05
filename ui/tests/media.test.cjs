@@ -274,15 +274,50 @@ test('Stop during a long answer keeps the parts that already arrived', async t =
   assert.equal(app.Chat.isBusy(), false);
 });
 
-test('provider keys are not editable or exposed through the Android UI bridge', async t => {
+test('Controller provider keys stay hidden while dedicated Qwen-only secure setup is offered', async t => {
   const app = mount();
   t.after(() => app.close());
   app.App.show('settings');
   await settle(0);
   const settings = text(app.document.querySelector('#v-settings'));
-  assert.doesNotMatch(settings, /API keys/);
+  assert.match(settings, /Qwen API keys/);
+  assert.doesNotMatch(settings, /Groq API keys|Gemini API keys|NVIDIA API keys|Tavily API keys/);
   assert.equal(app.window.AdarshKeys, undefined);
   assert.equal(typeof app.window.AdarshNative.keyStatus, 'undefined');
   assert.equal(typeof app.window.AdarshNative.saveKey, 'undefined');
   assert.equal(typeof app.window.AdarshNative.deleteKey, 'undefined');
+});
+
+test('Qwen-only native setup reports connected and key entry stays out of UI state and chat transport', async t => {
+  const calls = [], saved = {};
+  let app;
+  app = mount({ nativeMethods: {
+    status: () => JSON.stringify({ ready: true, providers: { qwen27: true, qwen35: true } }),
+    qwenKeyStatus: () => JSON.stringify({ ok: true, models: saved }),
+    qwenKeySave: (id, model, key) => {
+      calls.push({ model, key }); saved[model] = true;
+      setTimeout(() => app.window.__adarshResult(id, JSON.stringify({ ok: true, models: saved })), 0);
+    },
+    qwenKeyClear: (id, model) => {
+      calls.push({ model, clear: true }); saved[model] = false;
+      setTimeout(() => app.window.__adarshResult(id, JSON.stringify({ ok: true, models: saved })), 0);
+    }
+  } });
+  t.after(() => app.close());
+  assert.equal((await app.Backend.ping()).ok, true);
+  app.App.show('settings'); await click(app.document, 'Qwen API keys');
+  const input = app.document.querySelector('input[aria-label="Qwen 3.6 35B API key"]');
+  const secret = 'Bearer synthetic-qwen-destination-key';
+  input.value = secret;
+  input.closest('.fld').querySelector('button').click();
+  await settle(25);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, 'own-qwen35');
+  assert.equal(calls[0].key, secret);
+  assert.equal(input.value, '');
+  assert.doesNotMatch(JSON.stringify(app.S), /synthetic-qwen-destination-key/);
+  assert.doesNotMatch(JSON.stringify(app.requests), /synthetic-qwen-destination-key/);
+  assert.doesNotMatch(app.window.localStorage.getItem('adarsh.ui.v3') || '', /synthetic-qwen-destination-key/);
+  await assert.rejects(app.Backend.qwenKeySave('own-qwen27', 'bad\nheader'), /control characters/);
+  assert.equal(calls.length, 1);
 });

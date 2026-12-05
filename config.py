@@ -27,6 +27,30 @@ load_dotenv()
 # An empty slot is simply skipped (key 1 empty + key 2 set = key 2 is used first).
 KEY_SLOTS = 3
 
+# App-owned local-tunnel providers. These are deliberately outside the legacy
+# Controller provider/model document: the app owns their endpoint, model ID,
+# key name, and Standard default. Keep the aliases stable for native/UI callers.
+OWN_QWEN_LABELS = ("own-qwen27", "own-qwen35")
+OWN_QWEN_PROVIDERS = ("qwen27", "qwen35")
+OWN_QWEN_PROVIDER_BY_LABEL = {"own-qwen27": "qwen27", "own-qwen35": "qwen35"}
+OWN_QWEN_LABEL_BY_PROVIDER = {provider: label for label, provider in OWN_QWEN_PROVIDER_BY_LABEL.items()}
+OWN_QWEN_ENDPOINTS = {
+    "qwen27": "https://adarsh-qwen38-ram37.loca.lt/v1",
+    "qwen35": "https://blue-walls-think.loca.lt/v1",
+}
+OWN_QWEN_MODELS = {
+    "qwen27": "qwen3.8:27b-ud-q5-xl",
+    "qwen35": "qwen3.6:35b-a3b",
+}
+OWN_QWEN_API_KEY_ENVS = {
+    "qwen27": "ADARSH_QWEN27_API_KEY",
+    "qwen35": "ADARSH_QWEN35_API_KEY",
+}
+OWN_QWEN_CATALOG_NAMES = {
+    "own-qwen27": "Qwen 3.8 27B",
+    "own-qwen35": "Qwen 3.6 35B",
+}
+
 OPEN_MODELS_SERVER_DEFAULT_URL = "http://127.0.0.1:11434/v1"
 OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
 OPEN_MODELS_SERVER_PROTOCOL = "openai"
@@ -177,24 +201,35 @@ PROVIDERS["open_models_server"] = Provider(
     endpoint_configured=_open_models_server_configured,
     preferred_api_key_env=OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV,
 )
+for _provider in OWN_QWEN_PROVIDERS:
+    # These endpoints are HTTPS localtunnels owned by the app user. Auth is
+    # optional so a blank key omits Authorization, while the fixed endpoint is
+    # still discoverable/ready without claiming a live health check succeeded.
+    PROVIDERS[_provider] = Provider(
+        _provider,
+        OWN_QWEN_ENDPOINTS[_provider],
+        OWN_QWEN_API_KEY_ENVS[_provider],
+        optional_auth=True,
+        endpoint_configured=True,
+    )
 # The fallback plan must always be answerable from these three; the other providers are optional extras.
 CORE_PROVIDERS = ("groq", "openrouter", "gemini")
 # Personal profile, goals, episodic memory and prior-turn context are only sent to providers
 # whose retention/training policy the app treats as core. This is local configuration only:
 # controller documents cannot change it. Cloudflare remains owner-approved by default;
 # OpenRouter and NVIDIA are intentionally excluded.
-_personal_context_raw = os.getenv("PERSONAL_CONTEXT_PROVIDERS", "groq,cloudflare,gemini")
+_personal_context_raw = os.getenv("PERSONAL_CONTEXT_PROVIDERS", "groq,cloudflare,gemini,qwen27,qwen35")
 PERSONAL_CONTEXT_PROVIDERS = frozenset(
     p.strip().lower() for p in _personal_context_raw.split(",")
-    if p.strip() in {"groq", "cloudflare", "gemini", "openrouter", "nvidia"}
+    if p.strip() in {"groq", "cloudflare", "gemini", "openrouter", "nvidia", *OWN_QWEN_PROVIDERS}
 )
-# Every env name a key screen / android_entry may set: 3 slots x (5 provider keys + the Cloudflare account id) + Tavily.
+# Every env name a key screen / android_entry may set: 3 slots x legacy provider keys + two app-owned Qwen keys + Tavily.
 _SLOTTED_ENVS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
                  "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
                  "OPEN_MODELS_SERVER_API_KEY")
 SECRET_ENVS = tuple(slot_env(n, s) for s in range(1, KEY_SLOTS + 1) for n in _SLOTTED_ENVS) + (
     OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV,
-    "TAVILY_API_KEY",
+    "TAVILY_API_KEY", "ADARSH_QWEN27_API_KEY", "ADARSH_QWEN35_API_KEY",
 )
 
 
@@ -290,6 +325,14 @@ _reg("minimax-m3.1-flash", "nvidia", "minimaxai/minimax-m3.1-flash")
 _reg("laguna-xs-2.1", "nvidia", "poolside/laguna-xs-2.1")
 _reg("glm-5.3-flash", "nvidia", "z-ai/glm-5.3-flash")
 
+# Fixed app-owned Qwen routes. They have no fallback chain: a failed selected
+# endpoint must be reported rather than silently moving to another provider.
+_reg("own-qwen27", "qwen27", OWN_QWEN_MODELS["qwen27"],
+     {"primary": True, "catalog_name": OWN_QWEN_CATALOG_NAMES["own-qwen27"]})
+_reg("own-qwen35", "qwen35", OWN_QWEN_MODELS["qwen35"],
+     {"primary": True, "catalog_name": OWN_QWEN_CATALOG_NAMES["own-qwen35"]})
+OWN_QWEN_SPECS = {label: REGISTRY[label] for label in OWN_QWEN_LABELS}
+
 # one more OpenRouter free model (ID unverified, same note as above)
 _reg("inkling-2-small", "openrouter", "thinkingmachines/inkling-2-small:free")
 
@@ -371,13 +414,16 @@ VERIFIER = use("qwen3.8-27b", "coder_edge", ["gemini-3.8-flash", "particle-1", "
 # final judge / synthesizer: big context (claims + reports + proofs) -> Gemini first, not Groq (8K TPM).
 JUDGE = use("gemini-3.8-flash", "judge", ["nemotron-ultra", "gpt-oss-120b", HEAVY_FALLBACK, "or-free-router"])
 SYNTHESIZER = use("gemini-3.8-flash", "synthesizer", ["nemotron-ultra", "gpt-oss-120b", HEAVY_FALLBACK, "or-free-router"])
-# Standard mode: ONE fast call, no council. Groq first (fastest), then Gemini, then OpenRouter.
+# Standard mode: ONE fixed app-owned Qwen call by default, no council and no
+# model fallback. Explicit main-chat selections may still choose old registry
+# entries; other engines keep their legacy routes below.
 QUICK = use("gpt-oss-120b", "synthesizer", ["gemini-3.1-flash-lite", "nemotron-lightning", "gpt-oss-20b", "gemini-3.8-flash"],
             {"reasoning_effort": "low"})
-# Remote-compatible Standard route. The controller adapter replaces this only with validated Groq labels.
-STANDARD_CHAIN_LABELS = ("gpt-oss-120b",)
-# Controller quality.standardOtherProviders: Standard may use the non-Groq models of utility:quick, in owner order.
-STANDARD_OTHER_PROVIDERS = False
+# The controller adapter preserves this app-owned primary even when a legacy
+# document omits it from its authoritative model array.
+STANDARD_CHAIN_LABELS = ("own-qwen27",)
+# Standard's fixed primary is intentionally a non-Groq app-owned provider.
+STANDARD_OTHER_PROVIDERS = True
 # Controller quality.standardNoFallback: only the Standard primary is called (no chain), full time budget.
 STANDARD_NO_FALLBACK = True  # always: Standard never falls back to another model
 # Without that switch a non-Groq Standard model that stays silent this long hands over to the next chain model.

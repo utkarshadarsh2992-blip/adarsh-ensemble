@@ -130,9 +130,14 @@ const Bus = (() => {
 
 /* ---------- state ---------- */
 const KEY = 'adarsh.ui.v3';
+const MODEL_POLICY_VERSION = 1;
+const PRIMARY_QWEN_MODELS = Object.freeze([
+  { id: 'own-qwen27', name: 'Qwen 3.8 27B' },
+  { id: 'own-qwen35', name: 'Qwen 3.6 35B' }
+]);
 const DEFAULTS = () => ({
   chats: [], cur: null, memories: [], tasks: [], work: [], reminders: [], alarms: [], timers: [], notes: [], missions: [], philosophy: '', vocab: [], learnLog: [], goals: [], projects: [], mission: '', briefings: [],
-  settings: { source: 'auto', replyLang: 'auto', depth: 'normal', theme: 'system', font: 'serif', ui4: 1, mode: 'standard', name: 'Adarsh', speak: false, voiceReplies: true, voiceEngine: 'auto', voiceName: 'Orus', deviceVoice: '', think: 'fast', lang: 'hi-IN', rate: 1, bnr: false, bnrFunctionId: '', haptics: true, notif: false, lockOnHide: true, lockAfter: 30, calls: 1, adarshActions: true, webSearch: true, research: true, bootAnim: true, adarshLive: false, wakeWordEnabled: false, liveModel: 'auto', stdStyle: '2.9', checks: true, briefingOn: true, briefingTime: '21:30', truthLevel: 'balanced', factCheck: 'auto', newsBriefing: true, defaultMitGoalSeeded: false },
+  settings: { source: 'auto', replyLang: 'auto', depth: 'normal', theme: 'system', font: 'serif', ui4: 1, mode: 'standard', name: 'Adarsh', speak: false, voiceReplies: true, voiceEngine: 'auto', voiceName: 'Orus', deviceVoice: '', think: 'fast', lang: 'hi-IN', rate: 1, bnr: false, bnrFunctionId: '', haptics: true, notif: false, lockOnHide: true, lockAfter: 30, calls: 1, adarshActions: true, webSearch: true, research: true, bootAnim: true, adarshLive: false, wakeWordEnabled: false, liveModel: 'auto', stdStyle: '2.9', checks: true, briefingOn: true, briefingTime: '21:30', truthLevel: 'balanced', factCheck: 'auto', newsBriefing: true, defaultMitGoalSeeded: false, mainModel: 'own-qwen27', mainModelName: 'Qwen 3.8 27B', mainModelPolicyVersion: MODEL_POLICY_VERSION, autoCodeReview: true },
   lock: null, abilities: {}, conn: { url: '', token: '' }
 });
 const S = DEFAULTS();
@@ -155,7 +160,18 @@ function load() {
       if (d.conn) delete d.conn.token;
     }
     /* v4 redesign: replies are serif by default. Data saved by an older build has no `ui4`, so its old default 'sans' is moved to 'serif' once. */
-    Object.assign(S, base, d, { settings: { ...base.settings, ...ds, ...(ds.ui4 ? {} : { font: 'serif' }), ui4: 1 }, conn: { ...base.conn, ...(d.conn || {}), ...(nativeConnection ? { token: secureToken } : {}) } });
+    const mergedSettings = { ...base.settings, ...ds, ...(ds.ui4 ? {} : { font: 'serif' }), ui4: 1 };
+    /* Policy v1 changes only the old implicit Standard default. An explicitly chosen legacy
+       provider remains intact and can still be selected from Settings > Other models. */
+    if (Number(ds.mainModelPolicyVersion || 0) < MODEL_POLICY_VERSION) {
+      const old = typeof ds.mainModel === 'string' ? ds.mainModel : '';
+      if (!old || old === 'gpt-oss-120b') {
+        mergedSettings.mainModel = 'own-qwen27';
+        mergedSettings.mainModelName = 'Qwen 3.8 27B';
+      }
+      mergedSettings.mainModelPolicyVersion = MODEL_POLICY_VERSION;
+    }
+    Object.assign(S, base, d, { settings: mergedSettings, conn: { ...base.conn, ...(d.conn || {}), ...(nativeConnection ? { token: secureToken } : {}) } });
   } catch (e) { console.warn('load failed', e); }
 }
 let _st = 0;

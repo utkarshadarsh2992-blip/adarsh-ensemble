@@ -50,7 +50,7 @@ def test_provider_config_valid():
     assert config.PLAN_PROBLEMS == []
     legacy = {"groq", "gemini", "openrouter", "cloudflare", "nvidia"}
     assert legacy <= set(config.PROVIDERS)
-    assert set(config.PROVIDERS) == legacy | {"open_models_server"}
+    assert set(config.PROVIDERS) == legacy | {"open_models_server", "qwen27", "qwen35"}
 
 
 def test_every_role_has_fallbacks():
@@ -92,7 +92,7 @@ def test_sandbox_blocks_bad_code_and_unsupported(monkeypatch):
 def test_handle_without_keys(monkeypatch):
     for k in android_entry.KEY_NAMES:
         monkeypatch.delenv(k, raising=False)
-    out = json.loads(android_entry.handle(json.dumps({"text": "hi there"})))
+    out = json.loads(android_entry.handle(json.dumps({"text": "hi there", "main_model": "gpt-oss-120b"})))
     assert "API key" in out["text"]
 
 

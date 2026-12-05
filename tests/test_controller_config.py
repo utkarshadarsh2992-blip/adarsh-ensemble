@@ -184,7 +184,7 @@ def test_website_timeout_schema_defaults_boundaries_and_successive_runtime_confi
         "generationSeconds": 7200.0,
     }
     assert config.mode_timeout("standard") == 300
-    assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-120b",)
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)
 
 
 def test_endpoint_host_and_url_components_are_fixed():
@@ -265,7 +265,7 @@ def test_invalid_incoming_route_falls_back_to_cached_last_good(tmp_path):
     result = controller.apply_files(str(cache), str(pending))
     assert result["source"] == "cache"
     assert config.REMOTE_QUALITY == {"audit": False}
-    assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-120b",)
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)
     assert config.PLAN_PROBLEMS == [] and mode_plans.PLAN_PROBLEMS == []
 
 
@@ -279,7 +279,7 @@ def test_remote_route_and_quality_overrides_win_but_missing_fields_keep_phone_va
                  "audit": False, "ground": True, "research": False, "review": False, "debate": False},
     )
     _apply(doc)
-    assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-20b", "gpt-oss-120b")
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)
     assert mode_plans.get("standard").spec("architect").label == "gemini-3.1-flash-lite"
     assert config.AUDIT_ENABLED is False and config.GROUND_ENABLED is True
     assert config.RESEARCH_ENABLED is False and config.REVIEW_ENABLED is False and config.DEBATE_ENABLED is False
@@ -398,8 +398,8 @@ def test_disabled_default_model_is_never_called_and_config_still_applies(tmp_pat
     # Disabling must take effect (old behaviour rejected the doc and silently kept calling the model).
     assert result["source"] == "remote"
     assert "gpt-oss-120b" not in _all_chain_labels()
-    assert config.STANDARD_CHAIN_LABELS and all(config.REGISTRY[label].provider == "groq"
-                                                for label in config.STANDARD_CHAIN_LABELS)
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)
+    assert config.REGISTRY[config.STANDARD_CHAIN_LABELS[0]].provider == "qwen27"
     assert "gpt-oss-120b" in config.DISABLED_LABELS
     assert config.PLAN_PROBLEMS == [] and mode_plans.PLAN_PROBLEMS == []
 
@@ -419,7 +419,7 @@ def test_rev8_shape_disabling_gemini_models_with_routes_applies(tmp_path):
     result = controller.apply_files(str(tmp_path / "cache.json"), str(path))
     assert result["source"] == "remote" and result["active"]
     assert not (off & _all_chain_labels())
-    assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-120b", "gpt-oss-20b")
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)
     assert config.PLAN_PROBLEMS == [] and mode_plans.PLAN_PROBLEMS == []
 
 
@@ -493,10 +493,11 @@ def test_shared_controller_fixture_parity():
 def test_standard_other_providers_flag_uses_whole_owner_ordered_quick_chain():
     routes = {"utility:quick": ["gemini-3.1-flash-lite", "gpt-oss-20b", "nemotron-lightning", "gpt-oss-120b"]}
     _apply(document(routes=routes))
-    assert config.STANDARD_CHAIN_LABELS == ("gpt-oss-20b", "gpt-oss-120b") and config.STANDARD_OTHER_PROVIDERS is False
+    assert [item.label for item in config.chain_of(config.QUICK)] == routes["utility:quick"]
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",) and config.STANDARD_OTHER_PROVIDERS is True
     _apply(document(routes=routes, quality={"standardOtherProviders": True}))
     assert config.STANDARD_OTHER_PROVIDERS is True
-    assert config.STANDARD_CHAIN_LABELS == ("gemini-3.1-flash-lite",)  # primary only, never a fallback
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)  # fixed app-owned primary, never a fallback
     with pytest.raises(controller.ControllerConfigError):
         controller.validate_document(document(quality={"standardOtherProviders": "yes"}))
 
@@ -555,7 +556,7 @@ def test_generated_controller_defaults_match_python_registry_and_runtime_routes(
     expected_models = [
         {"label": spec.label, "provider": spec.provider, "model": spec.model,
          "enabled": True, "extra": dict(spec.extra)}
-        for spec in config.REGISTRY.values()
+        for label, spec in config.REGISTRY.items() if label not in config.OWN_QWEN_LABELS
     ]
     assert bundled["models"] == expected_models
     expected_routes = _runtime_default_routes()
@@ -609,7 +610,7 @@ def test_remote_alias_route_and_open_models_projection_are_exact_and_standard_ha
     assert config.REGISTRY[alias].provider == "open_models_server"
     assert config.REGISTRY[alias].model == "qwen3.8:27b"
     assert [item.label for item in config.chain_of(config.WEBSITE_BUILDER)] == quick
-    assert config.STANDARD_CHAIN_LABELS == (alias,)
+    assert config.STANDARD_CHAIN_LABELS == ("own-qwen27",)
     assert config.STANDARD_NO_FALLBACK is True
     catalog_row = next(row for row in open_models.catalog()["models"] if row["id"] == alias)
     assert catalog_row["provider"] == "open_models_server"

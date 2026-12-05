@@ -35,6 +35,7 @@ import main_models
 import verified
 import standard_agent
 import thinking
+import source_review
 
 # Greetings, thanks and other small talk do not need panel + falsifiers + judge.
 _CASUAL = re.compile(
@@ -250,7 +251,7 @@ async def _casual_reply(text: str, reply_lang: str = "auto", depth: str = "norma
         )
     except standard_agent.StandardError:
         return None
-    return {"type": "text", "text": out["text"], "steps": [f"Quick reply · Groq {out['used']}"]}
+    return {"type": "text", "text": out["text"], "steps": [f"Quick reply · {out['used']}"]}
 
 
 QUICK_SYSTEM = (
@@ -363,12 +364,11 @@ async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice
     Not voice: the answer carries a hidden check block (questions + new words), split off here.
     truth_opts (truth.py): level -> rules + temperature; one small Groq fact-check call after the answer."""
     if live_delegate:
-        labels = getattr(config, "STANDARD_CHAIN_LABELS", ()) or ()
-        disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
-        has_gpt = any(config.base_label(str(label)) == "gpt-oss-120b" for label in labels)
-        gpt_disabled = any(config.base_label(str(label)) == "gpt-oss-120b" for label in disabled)
-        if not has_gpt or gpt_disabled:
-            return {"type": "text", "text": "GPT-120B Controller mein disabled hai ya Standard route mein configured nahi hai, isliye helper call skip ki."}
+        if not standard_agent._groq_helper_enabled():
+            return {"type": "text", "text": "GPT-120B Controller mein disabled hai ya exact helper model configured nahi hai, isliye helper call skip ki."}
+        # Google Live explicitly asks this helper; it is not the main chat default
+        # and must not disappear when the owner switches Standard to Qwen.
+        model_label = standard_agent.MODEL_LABEL
     learn = learn or {"checks": True, "block": True, "known": []}
     truth_opts = truth_opts or {"level": "balanced", "check": "off"}
     if voice:
@@ -601,6 +601,10 @@ async def handle(body: dict) -> dict | list[dict]:
         if body["main_models"].get("op") == "catalog":
             return main_models.catalog()
         return {"ok": False, "code": "invalid_operation", "error": "Unknown main-chat model catalog operation."}
+    if isinstance(body.get("source_review"), dict):
+        # This route is read-only and deliberately independent of Standard/council,
+        # web research, personal context, and all non-owner model pipelines.
+        return await source_review.handle(body["source_review"])
     # Open Models is an explicit, text-only route.  Keep it ahead of tts,
     # local actions, Standard, council, research, and source handling: this
     # mode must never inherit those paths or their model fallbacks.
@@ -680,6 +684,22 @@ async def handle(body: dict) -> dict | list[dict]:
         if pdf_names:
             vision["text"] = vision.get("text", "") + "\n\n*PDF padha: " + ", ".join(pdf_names) + "*"
         return [vision]
+    source_model = selected_model
+    if source_model is None and ui_mode == "standard" and source_review.is_code_question(text):
+        # An older client may omit main_model. Its configured owner-Qwen default
+        # still gets the same source-only boundary without changing legacy routes.
+        default_label = next(iter(getattr(config, "STANDARD_CHAIN_LABELS", ()) or ()), "")
+        if default_label in getattr(config, "OWN_QWEN_LABELS", ()):
+            try:
+                source_model = main_models.resolve(default_label)
+            except main_models.ModelSelectionError as exc:
+                return {"ok": False, "code": "model_unavailable", "error": str(exc)}
+    if (source_model and source_review.is_own_model(source_model) and source_review.is_code_question(text)
+            and app_context.access(body)["architecture"]):
+        # A code question on an explicitly selected owner Qwen gets only fixed,
+        # bounded source excerpts.  Do this before history/records/context assembly
+        # and before sources.gather so no hidden context or web provider is involved.
+        return [await source_review.answer_question(text[:source_review.MAX_QUERY_CHARS], source_model, reply_lang)]
     if source == "auto" and ui_mode == "standard" and selected_model is None and _is_casual(text):
         quick = await _casual_reply(text, reply_lang, depth, body)
         if quick:
@@ -715,8 +735,12 @@ async def handle(body: dict) -> dict | list[dict]:
     # Only the question text goes to these APIs (never history or app records), so history is not a reason to skip.
     has_records = "[Permitted relevant app records;" in extra
     src_block, src_rows = ("", [])
-    if research_enabled and not has_records and len(str(text or "").split()) >= 3:
-        src_block, src_rows = await sources.gather(text)
+    source_label = selected_model.label if selected_model else next(iter(config.STANDARD_CHAIN_LABELS), "")
+    owner_turn = ui_mode == "standard" and source_label in config.OWN_QWEN_LABELS
+    public_lookup = standard_agent._safe_public_query(text, "") if owner_turn else text
+    if (research_enabled and not has_records and (not owner_turn or web_search)
+            and len(str(public_lookup or "").split()) >= 3):
+        src_block, src_rows = await sources.gather(public_lookup)
     quick_standard = selected_model is not None or (QUICK_STANDARD and source == "auto" and ui_mode == "standard")
     if quick_standard:
         # Standard merges candidates and fetched/tool sources in ONE ID pool after context fitting. Never

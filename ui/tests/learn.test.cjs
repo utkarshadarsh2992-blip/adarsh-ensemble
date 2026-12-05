@@ -46,7 +46,7 @@ function mount({ settings, store, reply } = {}) {
   };
   const ctx = dom.getInternalVMContext();
   for (const file of ORDER) new vm.Script(fs.readFileSync(path.join(UI, 'src', file), 'utf8'), { filename: path.join(UI, 'src', file) }).runInContext(ctx);
-  new vm.Script('globalThis.TEST = { S, Chat, Learn, Modes, App };').runInContext(ctx);
+  new vm.Script('globalThis.TEST = { S, Chat, Learn, Modes, App, SourceReview, Backend, Bus };').runInContext(ctx);
   return { dom, window: w, document: w.document, sent, ...w.TEST, close: () => dom.window.close() };
 }
 const stdReply = () => ({ type: 'text', text: 'Inertia (jadatva) matlab...', std: '2.9', learn: JSON.parse(JSON.stringify(LEARN)), deeper: { q: 'Inertia kya hai?' } });
@@ -142,31 +142,40 @@ test('no "Gehrai mein jao" / "Samajh gaya" buttons under a Standard 2.9 answer',
   } finally { app.close(); }
 });
 
-test('main chat picker shows provider models, hides old mode combos, and keeps Open Models separate', async () => {
+test('main chat picker shows both primary Qwens, keeps legacy models in Settings and Open Models separate', async () => {
   const app = mount({ reply: req => req.main_models
     ? { ok: true, models: [
+      { id: 'own-qwen27', name: 'Qwen 3.8 27B', provider: 'qwen27', ready: true, primary: true },
+      { id: 'own-qwen35', name: 'Qwen 3.6 35B', provider: 'qwen35', ready: true, primary: true },
       { id: 'gpt-oss-120b', name: 'gpt-oss-120b', provider: 'groq', ready: true },
       { id: 'gemini-3.8-flash', name: 'gemini-3.8-flash', provider: 'gemini', ready: true }
     ] }
     : { type: 'text', text: 'Pinned response.' } });
   try {
     const btn = app.document.querySelector('.modebtn');
-    assert.match(text(btn), /gpt-oss-120b/);
+    assert.match(text(btn), /Qwen 3.8 27B/);
     app.Modes.open(btn);
     await until(() => app.document.querySelector('.main-model-item'));
     const popup = app.document.querySelector('.main-model-pop');
-    assert.match(text(popup), /Provider & model/);
+    assert.match(text(popup), /Primary models/);
     assert.match(text(popup), /Open Models.*Separate local GGUF or manual server setup/);
-    assert.doesNotMatch(text(popup), /Physics|Business|Standard 9\.2|Standard 2\.9/);
+    assert.doesNotMatch(text(popup), /Physics|Business|Standard 9\.2|Standard 2\.9|gemini-3.8-flash|gpt-oss-120b/);
     assert.equal(app.Modes.list().map(m => m.id).join(','), 'standard,open_models');
-    const gemini = [...popup.querySelectorAll('.main-model-item')].find(el => text(el).includes('gemini-3.8-flash'));
-    gemini.click();
-    assert.equal(app.S.settings.mainModel, 'gemini-3.8-flash');
+    const qwen35 = [...popup.querySelectorAll('.main-model-item')].find(el => text(el).includes('Qwen 3.6 35B'));
+    qwen35.click();
+    assert.equal(app.S.settings.mainModel, 'own-qwen35');
     assert.equal(app.Modes.current().id, 'standard');
     await app.Chat.submit('Explain this simply.');
     await until(() => app.sent.some(req => req.text === 'Explain this simply.') && !app.Chat.isBusy());
-    assert.equal(app.sent.find(req => req.text === 'Explain this simply.').main_model, 'gemini-3.8-flash');
+    assert.equal(app.sent.find(req => req.text === 'Explain this simply.').main_model, 'own-qwen35');
     assert.ok(app.sent.some(req => req.main_models && req.main_models.op === 'catalog'));
+    app.Modes.set('open_models');
+    app.App.show('settings');
+    [...app.document.querySelectorAll('#v-settings button')].find(b => text(b).includes('Other models')).click();
+    await until(() => [...app.document.querySelectorAll('.sheet button')].some(b => text(b).includes('gemini-3.8-flash')));
+    [...app.document.querySelectorAll('.sheet button')].find(b => text(b).includes('gemini-3.8-flash')).click();
+    assert.equal(app.S.settings.mainModel, 'gemini-3.8-flash');
+    assert.equal(app.Modes.current().id, 'standard', 'Settings selection leaves separate Open Models mode');
   } finally { app.close(); }
 });
 
@@ -218,5 +227,64 @@ test('backup import keeps learned words typed and capped', () => {
     const out = app.Learn.cleanImport({ vocab: [{ w: 'Force', m: 'push' }, { w: 'force', m: 'dup' }, { w: '', m: 'x' }, 'bad', { w: 'x'.repeat(90), m: 7 }], learnLog: [{ ts: 1, ok: 'yes', q: 'q' }] });
     assert.equal(out.vocab.map(x => x.w.length).join(','), '5,40');
     assert.equal(out.learnLog[0].ok, false);
+  } finally { app.close(); }
+});
+
+test('source review shows real chunk coverage and grounded untested proposals', async () => {
+  const result = { ok: true, status: 'partial', snapshot: 'abcdef123456', reviewedChunks: 2, totalChunks: 7,
+    findings: 1, failures: 1, auditComplete: false, reports: [{ file: 'chat_adapter.py', line: 42,
+      severity: 'high', model: 'own-qwen35', evidence: 'return value', proposal: 'Validate the value first.' }] };
+  const app = mount({ reply: req => req.source_review ? result : { type: 'text', text: 'ok' } });
+  try {
+    app.App.show('settings');
+    [...app.document.querySelectorAll('#v-settings button')].find(b => text(b).includes('App source review')).click();
+    await until(() => text(app.document.querySelector('.sheet')).includes('Validate the value first.'));
+    const report = text(app.document.querySelector('.sheet'));
+    assert.match(report, /partial · 2\/7 chunks · abcdef12/);
+    assert.match(report, /chat_adapter.py:42.*own-qwen35.*return value.*Validate the value first/);
+    assert.match(report, /untested.*Partial scan; not a complete audit/);
+    [...app.document.querySelectorAll('.sheet button')].find(b => text(b) === 'Run review now').click();
+    await until(() => app.sent.some(req => req.source_review?.op === 'run'));
+    assert.equal(app.sent.find(req => req.source_review?.op === 'run').source_review.automatic, false);
+    assert.ok(app.sent.filter(req => req.source_review).every(req => !req.text && !req.history && !req.app_context && !req.philosophy));
+  } finally { app.close(); }
+});
+
+test('automatic source review starts on backend ready schema and stops for chat activity', async () => {
+  let runSignal;
+  const app = mount();
+  try {
+    app.window.ADARSH_BACKEND.native = true;
+    app.window.ADARSH_BACKEND.send = (req, options) => {
+      app.sent.push(req);
+      if (req.source_review?.op === 'status') return Promise.resolve({ ok: true, status: 'ready', reviewed: 0, total: 4, snapshot: 'revision1' });
+      if (req.source_review?.op === 'run') {
+        runSignal = options.signal;
+        return new Promise((resolve, reject) => options.signal.addEventListener('abort', () => reject(new app.window.DOMException('Aborted', 'AbortError')), { once: true }));
+      }
+      return Promise.resolve({ type: 'text', text: 'ok' });
+    };
+    app.SourceReview.startup();
+    await until(() => runSignal, 3500);
+    assert.equal(app.sent.find(req => req.source_review?.op === 'run').source_review.automatic, true);
+    app.Bus.emit('busy', true);
+    await until(() => app.SourceReview.cached()?.status === 'cancelled');
+    assert.equal(runSignal.aborted, true);
+    app.SourceReview.startup();
+    await settle(20);
+    assert.equal(app.sent.filter(req => req.source_review?.op === 'run').length, 1, 'one automatic attempt per session');
+  } finally { app.close(); }
+});
+
+test('automatic source review is never started while disabled or app-locked', async () => {
+  const app = mount({ settings: { autoCodeReview: false } });
+  try {
+    app.window.ADARSH_BACKEND.native = true;
+    app.SourceReview.startup();
+    app.S.settings.autoCodeReview = true;
+    app.document.querySelector('#lock').hidden = false;
+    app.SourceReview.startup();
+    await settle(2300);
+    assert.equal(app.sent.filter(req => req.source_review).length, 0);
   } finally { app.close(); }
 });

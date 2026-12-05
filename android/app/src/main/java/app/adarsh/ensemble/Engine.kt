@@ -41,6 +41,10 @@ object Engine {
         secureKeys = keys
         pool.execute {
             try {
+                val engineDir = application.filesDir.resolve("engine").apply { mkdirs() }
+                // The reviewer reads this fixed app-private path from android_entry.init. Copy it before
+                // init (and never expose it through WebView or external storage).
+                copyPackagedReference(engineDir)
                 // Stage secret-free config before Python imports config.py or any routing module.
                 controller.refreshBeforePython()
                 synchronized(controllerGate) { applyControllerBundleLocked() }
@@ -50,6 +54,7 @@ object Engine {
                     controller.configCache.absolutePath, controller.configPending.absolutePath).toString()
                 controller.noteConfigApply(initState)
                 for (n in SecureKeys.NAMES) keys.get(n)?.let { mod.callAttr("set_key", n, it) }
+                applyQwenKeysLocked(mod)
                 entry = mod
                 applyOpenModelsServerLocalConfigLocked()
                 ready = true
@@ -85,6 +90,73 @@ object Engine {
         started.await()
         entry?.callAttr("set_key", name, value)
     }
+
+    /** JS receives only presence bits; Qwen secrets remain in the separate native encrypted store. */
+    fun qwenKeyStatus(): String {
+        if (!::secureKeys.isInitialized) return JSONObject().put("ok", true).put("models", JSONObject()).toString()
+        val models = JSONObject()
+            .put(SecureKeys.QWEN27_ID, secureKeys.qwenKeyStatus(SecureKeys.QWEN27_ID, SecureKeys.QWEN27_MODEL))
+            .put(SecureKeys.QWEN35_ID, secureKeys.qwenKeyStatus(SecureKeys.QWEN35_ID, SecureKeys.QWEN35_MODEL))
+        return JSONObject().put("ok", true).put("models", models).toString()
+    }
+
+    fun qwenKeySave(id: String, model: String, key: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                if (!validQwenKeyInput(key)) qwenResult(false, "Qwen API key must be at most 4096 characters and contain no control characters.")
+                else withControllerIdle { saveQwenKeyLocked(model, model, key) }
+            } catch (_: Throwable) { qwenResult(false, "Qwen API key could not be saved.") }
+            onDone(result, null)
+        }
+    }
+
+    fun qwenKeyClear(id: String, model: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                withControllerIdle { clearQwenKeyLocked(model, model) }
+            } catch (_: Throwable) { qwenResult(false, "Qwen API key could not be cleared.") }
+            onDone(result, null)
+        }
+    }
+
+    private fun saveQwenKeyLocked(id: String, model: String, value: String): String {
+        val e = entry ?: return qwenResult(false, "Engine is not ready.")
+        val old = secureKeys.qwenKey(id, model)
+        if (!secureKeys.saveQwenKey(id, model, value)) return qwenResult(false, "Invalid Qwen API key.")
+        val env = qwenEnv(id, model) ?: return qwenResult(false, "Unsupported Qwen model.")
+        val saved = secureKeys.qwenKey(id, model).orEmpty()
+        val applied = try { e.callAttr("set_key", env, saved).toString() == "True" } catch (_: Throwable) { false }
+        if (!applied) {
+            if (old == null) secureKeys.clearQwenKey(id, model) else secureKeys.saveQwenKey(id, model, old)
+            try { e.callAttr("set_key", env, old.orEmpty()) } catch (_: Throwable) {}
+            return qwenResult(false, "Qwen API key could not be applied.")
+        }
+        return qwenResult(true, "")
+    }
+
+    private fun clearQwenKeyLocked(id: String, model: String): String {
+        val e = entry ?: return qwenResult(false, "Engine is not ready.")
+        val env = qwenEnv(id, model) ?: return qwenResult(false, "Unsupported Qwen model.")
+        val old = secureKeys.qwenKey(id, model)
+        if (!secureKeys.clearQwenKey(id, model)) return qwenResult(false, "Qwen API key could not be cleared.")
+        val applied = try { e.callAttr("set_key", env, "").toString() == "True" } catch (_: Throwable) { false }
+        if (!applied) {
+            if (old != null) secureKeys.saveQwenKey(id, model, old)
+            try { e.callAttr("set_key", env, old.orEmpty()) } catch (_: Throwable) {}
+            return qwenResult(false, "Qwen API key could not be cleared.")
+        }
+        return qwenResult(true, "")
+    }
+
+    private fun qwenResult(ok: Boolean, error: String): String = JSONObject()
+        .put("ok", ok)
+        .apply { if (!ok) put("error", error) }
+        .put("models", JSONObject()
+            .put(SecureKeys.QWEN27_ID, ::secureKeys.isInitialized && secureKeys.qwenKeyStatus(SecureKeys.QWEN27_ID, SecureKeys.QWEN27_MODEL))
+            .put(SecureKeys.QWEN35_ID, ::secureKeys.isInitialized && secureKeys.qwenKeyStatus(SecureKeys.QWEN35_ID, SecureKeys.QWEN35_MODEL)))
+        .toString()
 
     /** JS sees app-local request settings and a key-presence bit; the key itself never leaves native storage. */
     fun openModelsServerStatus(): String {
@@ -249,6 +321,61 @@ object Engine {
         }
     }
 
+    private fun applyQwenKeysLocked(e: PyObject? = entry) {
+        try {
+            val python = e ?: return
+            python.callAttr("set_key", SecureKeys.QWEN27_ENV,
+                secureKeys.qwenKey(SecureKeys.QWEN27_ID, SecureKeys.QWEN27_MODEL).orEmpty())
+            python.callAttr("set_key", SecureKeys.QWEN35_ENV,
+                secureKeys.qwenKey(SecureKeys.QWEN35_ID, SecureKeys.QWEN35_MODEL).orEmpty())
+        } catch (_: Throwable) {
+            // Keep native encrypted values intact; a later config apply or request can retry the env update.
+        }
+    }
+
+    private fun qwenEnv(id: String, model: String): String? = when {
+        id == SecureKeys.QWEN27_ID && model == SecureKeys.QWEN27_MODEL -> SecureKeys.QWEN27_ENV
+        id == SecureKeys.QWEN35_ID && model == SecureKeys.QWEN35_MODEL -> SecureKeys.QWEN35_ENV
+        else -> null
+    }
+
+    private fun validQwenKeyInput(value: String): Boolean {
+        val trimmed = value.trim()
+        val raw = if (trimmed.startsWith("Bearer ", ignoreCase = true)) trimmed.substring(7).trim() else trimmed
+        return raw.isNotBlank() && raw.length <= MAX_QWEN_KEY_LENGTH && raw.none { it.code < 32 || it.code == 127 }
+    }
+
+    private fun copyPackagedReference(engineDir: java.io.File) {
+        val target = engineDir.resolve(REFERENCE_FILENAME)
+        val temp = engineDir.resolve("$REFERENCE_FILENAME.tmp")
+        try {
+            app.assets.open(REFERENCE_ASSET).use { input ->
+                java.io.FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        total += count
+                        if (total > MAX_REFERENCE_BYTES) {
+                            temp.delete()
+                            return
+                        }
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                }
+            }
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                // A failed refresh must not remove a previously valid app-private snapshot.
+            }
+        } catch (_: Throwable) {
+            temp.delete()
+            // Older/dev APKs may not package the generated reference; Python can still start normally.
+        }
+    }
+
     /** Pair-code exchange remains native; the raw token is never passed to Python or JavaScript. */
     fun controllerPair(id: String, code: String, onDone: (String?, String?) -> Unit) {
         pool.execute {
@@ -331,6 +458,7 @@ object Engine {
             if (result != null) {
                 controller.noteConfigApply(result)
                 applyOpenModelsServerLocalConfigLocked()
+                applyQwenKeysLocked()
             }
             controllerApplyPending = false
         } catch (_: Exception) {
@@ -481,6 +609,10 @@ object Engine {
 
     private const val LOCAL_OPEN_MODELS_SERVER_KEY = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
     private const val MAX_LOCAL_SERVER_KEY_LENGTH = 8192
+    private const val MAX_QWEN_KEY_LENGTH = 4096
+    private const val MAX_REFERENCE_BYTES = 4_500_000L
+    private const val REFERENCE_ASSET = "app-source-review-reference.json"
+    private const val REFERENCE_FILENAME = "app-source-reference.json"
 
     // A foreground service keeps the process alive while a long multi-model request runs in the background.
     private fun setForeground(on: Boolean) {

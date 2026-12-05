@@ -85,7 +85,7 @@ def test_fifteen_key_slots_plus_cloudflare_ids_are_known_everywhere():
     local_name = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
     assert local_name in config.SECRET_ENVS and local_name in android_entry.KEY_NAMES
     assert set(config.SECRET_ENVS) == set(android_entry.KEY_NAMES)
-    assert len(config.SECRET_ENVS) == 23  # provider slots, Cloudflare account-id slots, local server key, Tavily
+    assert len(config.SECRET_ENVS) == 25  # legacy provider slots, local server key, Tavily, two app-owned Qwen keys
 
 
 def test_empty_slot_is_skipped_and_first_configured_key_is_the_default(monkeypatch):

@@ -51,6 +51,7 @@ const App = (() => {
     if (name === 'settings' && BackgroundVoice.active()) BackgroundVoice.stop('Settings opened. Restart background voice after changes.');
     drawer(false); if (name !== 'chat') build(name); else Chat.renderThread();
     drawerList();
+    if (prev !== name) Bus.emit('view:changed', { view: name, previous: prev });
   }
   /* keep: a redraw of the screen already open keeps its scroll position (no jump to the top and back) */
   function build(name, keep = false) {
@@ -202,6 +203,14 @@ const App = (() => {
         toast(state.message || (v ? 'Hey Adarsh on' : 'Hey Adarsh off'));
         redraw();
       })));
+    st.append(label('Qwen'), h('div', { class: 'grp' },
+      navItem('shield', 'Qwen API keys', 'Optional · encrypted app-local', qwenKeySheet),
+      navItem('server', 'Other models', 'Full registered provider list', otherModelsSheet),
+      swItem('code', 'Automatic code review', 'Foreground idle · one chunk per app session', () => S.settings.autoCodeReview !== false, v => {
+        S.settings.autoCodeReview = v; toast(v ? 'Automatic code review on' : 'Automatic code review off');
+        if (!v) SourceReview.cancelAutomatic();
+      }),
+      navItem('search2', 'App source review', sourceReviewSummary(), sourceReviewSheet)));
     /* permission dialogs and the native service report state later; keep the switch text current without a redraw */
     const wakeEl = [...st.querySelectorAll('[role=switch]')].find(n => /Hey Adarsh/.test(n.textContent));
     if (wakeEl) {
@@ -322,6 +331,99 @@ const App = (() => {
         ? 'Paired · revision ' + (state.revision || 0) + (state.config_cached ? ' · cached config ready' : '')
         : 'Not paired.';
       b.append(status, code, h('div', { class: 'frow' }, pairButton, syncButton));
+    } });
+  }
+  function qwenKeyStatus() {
+    try { return Backend.qwenKeyStatus ? Backend.qwenKeyStatus() : { ok: false, models: {} }; }
+    catch (_) { return { ok: false, models: {} }; }
+  }
+  function qwenKeySheet() {
+    sheet({ title: 'Qwen API keys', tall: true, build(b) {
+      const note = h('p', { class: 'muted' }, 'Keys encrypted app-local hain. Raw key ya Bearer key accepted hai; key chat, export, localStorage ya AI prompts mein nahi jaati.');
+      const state = h('p', { class: 'muted', role: 'status' }, 'Status check ho raha hai…');
+      const rows = [];
+      const paint = (outcome = '') => {
+        const models = (qwenKeyStatus() || {}).models || {};
+        state.textContent = (outcome ? outcome + ' ' : '') + 'Qwen 3.8 27B: ' + (models['own-qwen27'] ? 'key saved' : 'not configured') + ' · Qwen 3.6 35B: ' + (models['own-qwen35'] ? 'key saved' : 'not configured');
+        rows.forEach(row => { row.input.value = ''; row.input.placeholder = models[row.model] ? 'Saved · enter a replacement key' : 'Paste API key (raw or Bearer …)'; row.clear.disabled = !models[row.model]; });
+      };
+      const add = (model, name) => {
+        const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '4096', 'aria-label': name + ' API key' });
+        const saveBtn = h('button', { class: 'btn pri', on: { click: async () => {
+          const value = input.value;
+          if (!value.trim()) { state.textContent = 'Key paste karo ya Clear dabao.'; input.focus(); return; }
+          saveBtn.disabled = true; state.textContent = name + ' key save ho rahi hai…';
+          let outcome = '';
+          try { const r = await Backend.qwenKeySave(model, value); outcome = r && r.ok ? name + ' key saved securely.' : ((r && r.error) || 'Key save nahi hui.'); }
+          catch (e) { outcome = 'Key save nahi hui.'; }
+          finally { saveBtn.disabled = false; paint(outcome); }
+        } } }, 'Save');
+        const clear = h('button', { class: 'btn ghost', disabled: true, on: { click: async () => {
+          clear.disabled = true; state.textContent = name + ' key clear ho rahi hai…';
+          let outcome = '';
+          try { const r = await Backend.qwenKeyClear(model); outcome = r && r.ok ? name + ' key cleared.' : ((r && r.error) || 'Key clear nahi hui.'); }
+          catch (e) { outcome = 'Key clear nahi hui.'; }
+          finally { paint(outcome); }
+        } } }, 'Clear');
+        const row = { model, input, clear };
+        rows.push(row);
+        b.append(h('div', { class: 'fld' }, h('label', { class: 'l' }, name), input, h('div', { class: 'frow' }, saveBtn, clear)));
+      };
+      b.append(note, state);
+      add('own-qwen27', 'Qwen 3.8 27B'); add('own-qwen35', 'Qwen 3.6 35B');
+      paint();
+    } });
+  }
+  function otherModelsSheet() {
+    sheet({ title: 'Other models', tall: true, build(b, close) {
+      const status = h('p', { class: 'muted', role: 'status' }, 'Loading registered models…');
+      const list = h('div', { class: 'grp' }); b.append(status, list);
+      Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} }).then(result => {
+        const models = Array.isArray(result && result.models) ? result.models : [];
+        if (!models.length) { status.textContent = 'No registered models returned.'; return; }
+        status.textContent = 'Legacy and additional registry choices remain available here.';
+        models.forEach(m => {
+          const selected = String(S.settings.mainModel || '') === String(m.id || '');
+          list.append(h('button', { class: 'item', disabled: m.ready !== true, 'aria-pressed': String(selected), on: { click: () => {
+            S.settings.mainModel = String(m.id || ''); S.settings.mainModelName = String(m.name || m.id || '');
+            if (Modes.current().id !== 'standard') Modes.set('standard');
+            save(); Bus.emit('main-model:changed', m); close(); toast('Model selected: ' + S.settings.mainModelName);
+          } } }, icon('server'), h('span', { class: 't' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (m.ready === false ? ' · unavailable' : ''))), selected ? icon('check', 's') : null));
+        });
+      }).catch(e => { status.textContent = e && e.message ? e.message : 'Provider catalog unavailable.'; });
+    } });
+  }
+  function sourceReviewSummary(r = SourceReview.cached()) {
+    if (!r) return 'Not checked';
+    if (r.ok === false) return r.error || 'Unavailable';
+    const status = String(r.status || 'ready').replace(/_/g, ' ');
+    return status + ' · ' + Number(r.reviewedChunks || r.reviewed || 0) + '/' + Number(r.totalChunks || r.total || 0) + ' chunks' +
+      (r.snapshot ? ' · ' + String(r.snapshot).slice(0, 8) : '');
+  }
+  function sourceReviewSheet() {
+    sheet({ title: 'App source review', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' }, 'Status check ho raha hai…');
+      const report = h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.45;max-height:360px;overflow:auto' });
+      const run = h('button', { class: 'btn pri', on: { click: async () => {
+        run.disabled = true; status.textContent = 'Review running · dono Qwen models, bounded source snapshot…';
+        const r = await SourceReview.run(true); render(r); run.disabled = false;
+      } } }, 'Run review now');
+      const render = (r) => {
+        r = r || {};
+        status.textContent = sourceReviewSummary(r) + (Number(r.failures || 0) ? ' · ' + Number(r.failures) + ' failed attempts' : '');
+        const lines = ['Model proposals · untested. ' + (r.auditComplete === true ? 'Packaged source coverage complete; not a bug-free guarantee.' : 'Partial scan; not a complete audit.')];
+        if (r.coverage && typeof r.coverage === 'object') lines.push('Coverage: ' + Object.entries(r.coverage).map(([k, v]) => k + '=' + String(v)).join(' · '));
+        if (Array.isArray(r.findings)) r.findings.forEach((f, i) => lines.push('Finding ' + (i + 1) + ': ' + (typeof f === 'string' ? f : (f && (f.text || f.summary || f.title)) || JSON.stringify(f))));
+        if (Array.isArray(r.reports)) r.reports.forEach((row, i) => lines.push('Proposal ' + (i + 1) + ': ' +
+          (typeof row === 'string' ? row : row && row.file ?
+            '[' + (row.severity || 'medium') + '] ' + row.file + ':' + row.line + ' · ' + row.model + '\nEvidence: ' + row.evidence + '\nProposal: ' + row.proposal :
+            (row && (row.text || row.summary || row.report)) || JSON.stringify(row))));
+        if (r.note) lines.push(String(r.note));
+        if (r.error) lines.push(String(r.error));
+        report.textContent = lines.join('\n\n') || 'No findings or reports yet. A partial scan is not marked complete.';
+      };
+      b.append(h('p', { class: 'muted' }, 'App code is sent to your Qwen servers; keys and private data excluded.'), status, report, run);
+      SourceReview.status().then(render);
     } });
   }
   function architectureSheet() {

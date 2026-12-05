@@ -298,7 +298,8 @@ test('mobile Settings has no key, News setup, budget, or briefing control; legac
   m.App.show('settings'); await settle(10);
   const settings = text(m.document.querySelector('#v-settings'));
   assert.match(settings, /Briefing privacy/); assert.match(settings, /News dashboard/);
-  for (const label of ['API keys', 'News setup', 'News AI budget', 'Briefing mein news', 'Briefing ki copy Telegram par', 'Raat ki briefing', 'Briefing ka time']) assert.doesNotMatch(settings, new RegExp(label));
+  assert.match(settings, /Qwen API keys/);
+  for (const label of ['Groq API keys', 'Tavily API keys', 'News setup', 'News AI budget', 'Briefing mein news', 'Briefing ki copy Telegram par', 'Raat ki briefing', 'Briefing ka time']) assert.doesNotMatch(settings, new RegExp(label));
   assert.equal(m.document.querySelector('#v-settings input[type=time]'), null);
   m.close();
 });

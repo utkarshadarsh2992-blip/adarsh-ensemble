@@ -1771,6 +1771,16 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
     },
     openModelsServerSave(endpoint, key, protocol, sendModel) { return nativeJob('openModelsServerSave', String(endpoint || ''), String(key || ''), String(protocol || 'openai'), sendModel === true); },
     openModelsServerClearKey() { return nativeJob('openModelsServerClearKey'); },
+    qwenKeyStatus() {
+      try { return N.qwenKeyStatus ? JSON.parse(N.qwenKeyStatus()) : { ok: false, models: {} }; }
+      catch (_) { return { ok: false, models: {} }; }
+    },
+    qwenKeySave(model, key) {
+      const value = String(key || '');
+      if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) return Promise.reject(new Error('Qwen API key must be at most 4096 characters and contain no control characters.'));
+      return nativeJob('qwenKeySave', String(model || ''), value);
+    },
+    qwenKeyClear(model) { return nativeJob('qwenKeyClear', String(model || '')); },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
       return new Promise((res, rej) => {
@@ -1809,7 +1819,7 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
       try {
         const s = JSON.parse(N.status());
         if (!s.ready) return s.error ? { ok: false, label: 'Engine error', error: s.error } : { ok: false, starting: true, label: 'Engine starting…' };
-        const p = s.providers || {}, core = ['groq', 'gemini', 'openrouter'].filter(k => p[k]).length;
+        const p = s.providers || {}, core = Object.values(p).some(Boolean);
         if (!core) return { ok: false, label: 'No API keys', hint: 'ADARSH Controller ke Keys & settings mein provider key set karo.' };
         return { ok: true, label: 'On-device engine', providers: p };
       } catch (e) { return { ok: false, starting: true, label: 'Engine starting…' }; }
@@ -1950,9 +1960,14 @@ const Bus = (() => {
 
 /* ---------- state ---------- */
 const KEY = 'adarsh.ui.v3';
+const MODEL_POLICY_VERSION = 1;
+const PRIMARY_QWEN_MODELS = Object.freeze([
+  { id: 'own-qwen27', name: 'Qwen 3.8 27B' },
+  { id: 'own-qwen35', name: 'Qwen 3.6 35B' }
+]);
 const DEFAULTS = () => ({
   chats: [], cur: null, memories: [], tasks: [], work: [], reminders: [], alarms: [], timers: [], notes: [], missions: [], philosophy: '', vocab: [], learnLog: [], goals: [], projects: [], mission: '', briefings: [],
-  settings: { source: 'auto', replyLang: 'auto', depth: 'normal', theme: 'system', font: 'serif', ui4: 1, mode: 'standard', name: 'Adarsh', speak: false, voiceReplies: true, voiceEngine: 'auto', voiceName: 'Orus', deviceVoice: '', think: 'fast', lang: 'hi-IN', rate: 1, bnr: false, bnrFunctionId: '', haptics: true, notif: false, lockOnHide: true, lockAfter: 30, calls: 1, adarshActions: true, webSearch: true, research: true, bootAnim: true, adarshLive: false, wakeWordEnabled: false, liveModel: 'auto', stdStyle: '2.9', checks: true, briefingOn: true, briefingTime: '21:30', truthLevel: 'balanced', factCheck: 'auto', newsBriefing: true, defaultMitGoalSeeded: false },
+  settings: { source: 'auto', replyLang: 'auto', depth: 'normal', theme: 'system', font: 'serif', ui4: 1, mode: 'standard', name: 'Adarsh', speak: false, voiceReplies: true, voiceEngine: 'auto', voiceName: 'Orus', deviceVoice: '', think: 'fast', lang: 'hi-IN', rate: 1, bnr: false, bnrFunctionId: '', haptics: true, notif: false, lockOnHide: true, lockAfter: 30, calls: 1, adarshActions: true, webSearch: true, research: true, bootAnim: true, adarshLive: false, wakeWordEnabled: false, liveModel: 'auto', stdStyle: '2.9', checks: true, briefingOn: true, briefingTime: '21:30', truthLevel: 'balanced', factCheck: 'auto', newsBriefing: true, defaultMitGoalSeeded: false, mainModel: 'own-qwen27', mainModelName: 'Qwen 3.8 27B', mainModelPolicyVersion: MODEL_POLICY_VERSION, autoCodeReview: true },
   lock: null, abilities: {}, conn: { url: '', token: '' }
 });
 const S = DEFAULTS();
@@ -1975,7 +1990,18 @@ function load() {
       if (d.conn) delete d.conn.token;
     }
     /* v4 redesign: replies are serif by default. Data saved by an older build has no `ui4`, so its old default 'sans' is moved to 'serif' once. */
-    Object.assign(S, base, d, { settings: { ...base.settings, ...ds, ...(ds.ui4 ? {} : { font: 'serif' }), ui4: 1 }, conn: { ...base.conn, ...(d.conn || {}), ...(nativeConnection ? { token: secureToken } : {}) } });
+    const mergedSettings = { ...base.settings, ...ds, ...(ds.ui4 ? {} : { font: 'serif' }), ui4: 1 };
+    /* Policy v1 changes only the old implicit Standard default. An explicitly chosen legacy
+       provider remains intact and can still be selected from Settings > Other models. */
+    if (Number(ds.mainModelPolicyVersion || 0) < MODEL_POLICY_VERSION) {
+      const old = typeof ds.mainModel === 'string' ? ds.mainModel : '';
+      if (!old || old === 'gpt-oss-120b') {
+        mergedSettings.mainModel = 'own-qwen27';
+        mergedSettings.mainModelName = 'Qwen 3.8 27B';
+      }
+      mergedSettings.mainModelPolicyVersion = MODEL_POLICY_VERSION;
+    }
+    Object.assign(S, base, d, { settings: mergedSettings, conn: { ...base.conn, ...(d.conn || {}), ...(nativeConnection ? { token: secureToken } : {}) } });
   } catch (e) { console.warn('load failed', e); }
 }
 let _st = 0;
@@ -3434,7 +3460,7 @@ const Modes = (() => {
   const get = (id) => MODES.find(m => m.id === id) || MODES[0];
   const current = () => get(S.settings.mode);
   const variant = (m = current()) => (m.variants ? m.variants.find(v => v.std === (S.settings.stdStyle || '2.9')) || m.variants[0] : null);
-  const label = (m = current()) => m.id === 'standard' ? (S.settings.mainModelName || S.settings.mainModel || 'gpt-oss-120b') : m.name;
+  const label = (m = current()) => m.id === 'standard' ? (S.settings.mainModelName || S.settings.mainModel || 'Qwen 3.8 27B') : m.name;
   function set(id) {
     const m = get(id); if (S.settings.mode === m.id) return;
     S.settings.mode = m.id; save(); vibe(); Bus.emit('mode:changed', m);
@@ -3462,7 +3488,7 @@ const Modes = (() => {
     anchorBtn = btn;
     const phone = $('#phone'), box = btn.closest('.box') || btn;
     const bottom = Math.max(8, Math.round(phone.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 8));
-    const now = current().id, selected = S.settings.mainModel || 'gpt-oss-120b';
+    const now = current().id, selected = S.settings.mainModel || 'own-qwen27';
     const list = h('div', { class: 'main-model-list' }, h('p', { class: 'muted main-model-loading' }, 'Loading available models…'));
     const modelItem = (m) => {
       const on = m.id === selected, ready = m.ready === true;
@@ -3476,15 +3502,17 @@ const Modes = (() => {
         h('span', { class: 'pi-t' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (ready ? '' : (m.reason === 'disabled' ? ' · Disabled in Controller' : ' · Provider key missing')))),
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
-    const fillModels = (models) => {
+    const primaryMeta = typeof PRIMARY_QWEN_MODELS !== 'undefined' ? PRIMARY_QWEN_MODELS : [{ id: 'own-qwen27', name: 'Qwen 3.8 27B' }, { id: 'own-qwen35', name: 'Qwen 3.6 35B' }];
+    const primaryIds = new Set(primaryMeta.map(x => x.id));
+    const fillModels = (allModels) => {
       list.replaceChildren();
+      /* The compact composer is intentionally policy-scoped. Other registered providers,
+         including a saved legacy choice, remain available from Settings > Other models. */
+      const models = allModels.filter(m => m && m.primary === true && primaryIds.has(String(m.id || '')))
+        .map(m => ({ ...m, name: m.name || (primaryMeta.find(x => x.id === m.id) || {}).name || m.id }));
       if (!models.length) list.append(h('p', { class: 'muted main-model-loading' }, 'No registry models were returned. Connect the Controller backend and try again.'));
-      let provider = '';
-      for (const m of models) {
-        const p = String(m.provider || 'Other');
-        if (p !== provider) { provider = p; list.append(h('div', { class: 'main-model-group' }, provider.replace(/_/g, ' '))); }
-        list.append(modelItem(m));
-      }
+      if (models.length) list.append(h('div', { class: 'main-model-group' }, 'Qwen'));
+      models.forEach(m => list.append(modelItem(m)));
       if (models.length && !models.some(m => m.ready === true)) list.append(h('p', { class: 'muted main-model-loading' }, 'No models are ready. Add or enable a provider key in Controller.'));
     };
     const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
@@ -3501,7 +3529,7 @@ const Modes = (() => {
       h('span', { class: 'pi-t' }, h('b', {}, OpenModels.isExpanded() ? 'Hide model controls' : 'Manage Open Models'), h('small', {}, 'Import or switch models.')),
       h('span', { class: 'pi-ck' })) : null;
     const menu = h('div', { class: 'pop main-model-pop', role: 'menu', 'aria-label': 'Choose a provider and model', style: 'bottom:' + bottom + 'px' },
-      h('div', { class: 'pop-h' }, 'Provider & model'), list, openModels, manageModels, ...(website ? [website] : []));
+      h('div', { class: 'pop-h' }, 'Primary models'), list, openModels, manageModels, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');
@@ -4797,7 +4825,7 @@ const Chat = (() => {
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const localVoice = !!(meta && meta.localVoice === true);
     const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
-    const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'gpt-oss-120b') : null;
+    const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'own-qwen27') : null;
     const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
@@ -7877,6 +7905,7 @@ const App = (() => {
     if (name === 'settings' && BackgroundVoice.active()) BackgroundVoice.stop('Settings opened. Restart background voice after changes.');
     drawer(false); if (name !== 'chat') build(name); else Chat.renderThread();
     drawerList();
+    if (prev !== name) Bus.emit('view:changed', { view: name, previous: prev });
   }
   /* keep: a redraw of the screen already open keeps its scroll position (no jump to the top and back) */
   function build(name, keep = false) {
@@ -8028,6 +8057,14 @@ const App = (() => {
         toast(state.message || (v ? 'Hey Adarsh on' : 'Hey Adarsh off'));
         redraw();
       })));
+    st.append(label('Qwen'), h('div', { class: 'grp' },
+      navItem('shield', 'Qwen API keys', 'Optional · encrypted app-local', qwenKeySheet),
+      navItem('server', 'Other models', 'Full registered provider list', otherModelsSheet),
+      swItem('code', 'Automatic code review', 'Foreground idle · one chunk per app session', () => S.settings.autoCodeReview !== false, v => {
+        S.settings.autoCodeReview = v; toast(v ? 'Automatic code review on' : 'Automatic code review off');
+        if (!v) SourceReview.cancelAutomatic();
+      }),
+      navItem('search2', 'App source review', sourceReviewSummary(), sourceReviewSheet)));
     /* permission dialogs and the native service report state later; keep the switch text current without a redraw */
     const wakeEl = [...st.querySelectorAll('[role=switch]')].find(n => /Hey Adarsh/.test(n.textContent));
     if (wakeEl) {
@@ -8148,6 +8185,99 @@ const App = (() => {
         ? 'Paired · revision ' + (state.revision || 0) + (state.config_cached ? ' · cached config ready' : '')
         : 'Not paired.';
       b.append(status, code, h('div', { class: 'frow' }, pairButton, syncButton));
+    } });
+  }
+  function qwenKeyStatus() {
+    try { return Backend.qwenKeyStatus ? Backend.qwenKeyStatus() : { ok: false, models: {} }; }
+    catch (_) { return { ok: false, models: {} }; }
+  }
+  function qwenKeySheet() {
+    sheet({ title: 'Qwen API keys', tall: true, build(b) {
+      const note = h('p', { class: 'muted' }, 'Keys encrypted app-local hain. Raw key ya Bearer key accepted hai; key chat, export, localStorage ya AI prompts mein nahi jaati.');
+      const state = h('p', { class: 'muted', role: 'status' }, 'Status check ho raha hai…');
+      const rows = [];
+      const paint = (outcome = '') => {
+        const models = (qwenKeyStatus() || {}).models || {};
+        state.textContent = (outcome ? outcome + ' ' : '') + 'Qwen 3.8 27B: ' + (models['own-qwen27'] ? 'key saved' : 'not configured') + ' · Qwen 3.6 35B: ' + (models['own-qwen35'] ? 'key saved' : 'not configured');
+        rows.forEach(row => { row.input.value = ''; row.input.placeholder = models[row.model] ? 'Saved · enter a replacement key' : 'Paste API key (raw or Bearer …)'; row.clear.disabled = !models[row.model]; });
+      };
+      const add = (model, name) => {
+        const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '4096', 'aria-label': name + ' API key' });
+        const saveBtn = h('button', { class: 'btn pri', on: { click: async () => {
+          const value = input.value;
+          if (!value.trim()) { state.textContent = 'Key paste karo ya Clear dabao.'; input.focus(); return; }
+          saveBtn.disabled = true; state.textContent = name + ' key save ho rahi hai…';
+          let outcome = '';
+          try { const r = await Backend.qwenKeySave(model, value); outcome = r && r.ok ? name + ' key saved securely.' : ((r && r.error) || 'Key save nahi hui.'); }
+          catch (e) { outcome = 'Key save nahi hui.'; }
+          finally { saveBtn.disabled = false; paint(outcome); }
+        } } }, 'Save');
+        const clear = h('button', { class: 'btn ghost', disabled: true, on: { click: async () => {
+          clear.disabled = true; state.textContent = name + ' key clear ho rahi hai…';
+          let outcome = '';
+          try { const r = await Backend.qwenKeyClear(model); outcome = r && r.ok ? name + ' key cleared.' : ((r && r.error) || 'Key clear nahi hui.'); }
+          catch (e) { outcome = 'Key clear nahi hui.'; }
+          finally { paint(outcome); }
+        } } }, 'Clear');
+        const row = { model, input, clear };
+        rows.push(row);
+        b.append(h('div', { class: 'fld' }, h('label', { class: 'l' }, name), input, h('div', { class: 'frow' }, saveBtn, clear)));
+      };
+      b.append(note, state);
+      add('own-qwen27', 'Qwen 3.8 27B'); add('own-qwen35', 'Qwen 3.6 35B');
+      paint();
+    } });
+  }
+  function otherModelsSheet() {
+    sheet({ title: 'Other models', tall: true, build(b, close) {
+      const status = h('p', { class: 'muted', role: 'status' }, 'Loading registered models…');
+      const list = h('div', { class: 'grp' }); b.append(status, list);
+      Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} }).then(result => {
+        const models = Array.isArray(result && result.models) ? result.models : [];
+        if (!models.length) { status.textContent = 'No registered models returned.'; return; }
+        status.textContent = 'Legacy and additional registry choices remain available here.';
+        models.forEach(m => {
+          const selected = String(S.settings.mainModel || '') === String(m.id || '');
+          list.append(h('button', { class: 'item', disabled: m.ready !== true, 'aria-pressed': String(selected), on: { click: () => {
+            S.settings.mainModel = String(m.id || ''); S.settings.mainModelName = String(m.name || m.id || '');
+            if (Modes.current().id !== 'standard') Modes.set('standard');
+            save(); Bus.emit('main-model:changed', m); close(); toast('Model selected: ' + S.settings.mainModelName);
+          } } }, icon('server'), h('span', { class: 't' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (m.ready === false ? ' · unavailable' : ''))), selected ? icon('check', 's') : null));
+        });
+      }).catch(e => { status.textContent = e && e.message ? e.message : 'Provider catalog unavailable.'; });
+    } });
+  }
+  function sourceReviewSummary(r = SourceReview.cached()) {
+    if (!r) return 'Not checked';
+    if (r.ok === false) return r.error || 'Unavailable';
+    const status = String(r.status || 'ready').replace(/_/g, ' ');
+    return status + ' · ' + Number(r.reviewedChunks || r.reviewed || 0) + '/' + Number(r.totalChunks || r.total || 0) + ' chunks' +
+      (r.snapshot ? ' · ' + String(r.snapshot).slice(0, 8) : '');
+  }
+  function sourceReviewSheet() {
+    sheet({ title: 'App source review', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' }, 'Status check ho raha hai…');
+      const report = h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.45;max-height:360px;overflow:auto' });
+      const run = h('button', { class: 'btn pri', on: { click: async () => {
+        run.disabled = true; status.textContent = 'Review running · dono Qwen models, bounded source snapshot…';
+        const r = await SourceReview.run(true); render(r); run.disabled = false;
+      } } }, 'Run review now');
+      const render = (r) => {
+        r = r || {};
+        status.textContent = sourceReviewSummary(r) + (Number(r.failures || 0) ? ' · ' + Number(r.failures) + ' failed attempts' : '');
+        const lines = ['Model proposals · untested. ' + (r.auditComplete === true ? 'Packaged source coverage complete; not a bug-free guarantee.' : 'Partial scan; not a complete audit.')];
+        if (r.coverage && typeof r.coverage === 'object') lines.push('Coverage: ' + Object.entries(r.coverage).map(([k, v]) => k + '=' + String(v)).join(' · '));
+        if (Array.isArray(r.findings)) r.findings.forEach((f, i) => lines.push('Finding ' + (i + 1) + ': ' + (typeof f === 'string' ? f : (f && (f.text || f.summary || f.title)) || JSON.stringify(f))));
+        if (Array.isArray(r.reports)) r.reports.forEach((row, i) => lines.push('Proposal ' + (i + 1) + ': ' +
+          (typeof row === 'string' ? row : row && row.file ?
+            '[' + (row.severity || 'medium') + '] ' + row.file + ':' + row.line + ' · ' + row.model + '\nEvidence: ' + row.evidence + '\nProposal: ' + row.proposal :
+            (row && (row.text || row.summary || row.report)) || JSON.stringify(row))));
+        if (r.note) lines.push(String(r.note));
+        if (r.error) lines.push(String(r.error));
+        report.textContent = lines.join('\n\n') || 'No findings or reports yet. A partial scan is not marked complete.';
+      };
+      b.append(h('p', { class: 'muted' }, 'App code is sent to your Qwen servers; keys and private data excluded.'), status, report, run);
+      SourceReview.status().then(render);
     } });
   }
   function architectureSheet() {
@@ -9790,14 +9920,14 @@ const HttpBackend = {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const payload = req.main_models ? { main_models: req.main_models } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
+    const payload = req.main_models ? { main_models: req.main_models } : req.source_review ? { source_review: req.source_review } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
     if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
     const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
     const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
-    const errorLabel = req.main_models ? 'Provider catalog' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
+    const errorLabel = req.main_models ? 'Provider catalog' : req.source_review ? 'Source review' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
     throwApiError(result, errorLabel);
     return result;
   },
@@ -9891,6 +10021,18 @@ const Backend = (() => {
       const b = custom();
       return b && b.openModelsServerClearKey ? b.openModelsServerClearKey() : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
     },
+    qwenKeyStatus() {
+      const b = custom();
+      return b && b.qwenKeyStatus ? b.qwenKeyStatus() : { ok: false, models: {} };
+    },
+    qwenKeySave(model, key) {
+      const b = custom();
+      return b && b.qwenKeySave ? b.qwenKeySave(String(model || ''), String(key || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
+    qwenKeyClear(model) {
+      const b = custom();
+      return b && b.qwenKeyClear ? b.qwenKeyClear(String(model || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();
       const b = custom();
@@ -9918,6 +10060,63 @@ const Backend = (() => {
     /* a reply that came back from the engine proves it is up, whatever the last ping said */
     markUp() { Bus.emit('backend:status', { label: 'Connected', ok: true }); }
   };
+})();
+
+/* Source review is deliberately text-only and never includes chat/history/private context. The
+   backend owns revision idempotence; this client performs at most one status check and one run
+   attempt per foreground session. */
+const SourceReview = (() => {
+  let checked = false, attempted = false, cached = null, timer = null, active = null;
+  const send = (op, automatic = false, signal) => Backend.send({ source_review: { op, automatic: automatic === true } }, { onProgress: () => {}, signal });
+  const idle = () => !document.hidden && App.view === 'chat' && !Chat.isBusy() &&
+    !Voice.isOpen && !($('#lock') && !$('#lock').hidden);
+  const cancelAutomatic = () => { if (active && active.automatic) active.controller.abort(); };
+  const status = async (force = false) => {
+    if (checked && !force) return cached;
+    checked = true;
+    try { cached = await send('status', false); }
+    catch (e) { cached = { ok: false, status: 'unavailable', error: 'Source review unavailable.' }; }
+    Bus.emit('source-review:changed', cached);
+    return cached;
+  };
+  const run = async (manual = false) => {
+    if (attempted && !manual) return cached;
+    if (active) return { ...(cached || {}), ok: false, status: 'busy',
+      error: 'A review is already running. Wait for it to finish before starting another chunk.' };
+    attempted = true;
+    const request = { controller: new AbortController(), automatic: !manual };
+    active = request;
+    try { cached = await send('run', !manual, request.controller.signal); }
+    catch (e) { cached = { ok: false, status: e && e.name === 'AbortError' ? 'cancelled' : 'unavailable',
+      error: e && e.name === 'AbortError' ? 'Review paused for app activity; progress is resumable.' : 'Source review could not run.' }; }
+    finally { if (active === request) active = null; }
+    Bus.emit('source-review:changed', cached);
+    return cached;
+  };
+  const shouldRun = (r) => {
+    if (!r || r.ok === false || r.needs_run === false) return false;
+    if (r.needs_run === true) return true;
+    const status = String(r.status || '').toLowerCase();
+    return ['ready', 'queued', 'pending', 'stale', 'not_run', 'never', 'partial'].includes(status) ||
+      (Number.isFinite(Number(r.revision)) && Number(r.revision) > Number(r.last_run_revision || 0));
+  };
+  const startup = () => {
+    if (!Backend.isNative() || S.settings.autoCodeReview === false || !idle() || attempted || timer !== null) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      if (!idle() || attempted || S.settings.autoCodeReview === false) return;
+      const r = await status();
+      if (idle() && S.settings.autoCodeReview !== false && shouldRun(r)) await run(false);
+    }, 2200);
+  };
+  if (typeof Bus !== 'undefined') {
+    Bus.on('busy', busy => { if (busy) cancelAutomatic(); else startup(); });
+    Bus.on('lock:unlocked', startup);
+    Bus.on('view:changed', event => { if (event && event.view === 'chat') startup(); else cancelAutomatic(); });
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) cancelAutomatic(); else startup(); });
+  return { status, run, startup, cancelAutomatic, cached: () => cached,
+    resetForTests: () => { cancelAutomatic(); clearTimeout(timer); timer = null; checked = false; attempted = false; cached = null; } };
 })();
 
 'use strict';
@@ -10269,6 +10468,8 @@ const Splash = (() => {
   };
 
   Backend.refresh();
+  /* One foreground-idle status check/run per app session; the backend deduplicates by source revision. */
+  try { SourceReview.startup(); } catch (e) { /* review is optional and never blocks boot */ }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) Backend.refresh(); });
   document.addEventListener('click', hapticTap, true);   // Settings > Haptics: small vibration on every tap
   if (window.__adarshDictation) STT.dict = window.__adarshDictation;

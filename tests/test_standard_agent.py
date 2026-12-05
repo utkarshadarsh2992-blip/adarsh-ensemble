@@ -27,6 +27,8 @@ def clean(monkeypatch):
     for env in KEYS:
         monkeypatch.delenv(env, raising=False)
     health.reset(clear_usage=True)
+    monkeypatch.setattr(config, "STANDARD_CHAIN_LABELS", ("gpt-oss-120b",))
+    monkeypatch.setattr(config, "STANDARD_OTHER_PROVIDERS", False)
     yield
     health.reset(clear_usage=True)
 
@@ -78,11 +80,17 @@ def run(coro):
     return asyncio.run(coro)
 
 
+def groq_answer(messages, **kwargs):
+    """Explicit legacy-test pin; production Standard now defaults to Qwen."""
+    kwargs.setdefault("model_label", "gpt-oss-120b")
+    return standard_agent.answer(messages, **kwargs)
+
+
 def test_request_uses_only_gpt_oss_120b_with_both_tools(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     monkeypatch.setenv("GEMINI_API_KEY", "gem")  # other providers set: still never called
     log = fake_net(monkeypatch, [final("23 August 2023 ko.")])
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert out["text"] == "23 August 2023 ko." and out["used"] == "gpt-oss-120b"
     [req] = log
     assert req["host"] == "api.groq.com" and req["auth"] == "Bearer gsk_one"
@@ -97,7 +105,7 @@ def test_controller_model_timeout_applies_to_direct_standard_groq(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, "gpt-oss-120b", 17.0)
     log = fake_net(monkeypatch, [final("23 August 2023 ko.")])
-    run(standard_agent.answer(Q, tools=False, web=False, budget=40))
+    run(groq_answer(Q, tools=False, web=False, budget=40))
     assert log[0]["read_timeout"] == 17.0
 
 
@@ -125,7 +133,7 @@ def test_standard_hard_model_deadline_uses_next_groq_key(monkeypatch):
 
     client = DelayedClient()
     monkeypatch.setattr(standard_agent, "_client", lambda: client)
-    result = run(standard_agent.answer(Q, tools=False, web=False, budget=5.0))
+    result = run(groq_answer(Q, tools=False, web=False, budget=5.0))
 
     assert result["text"] == "key two answered"
     assert [key for key, _timeout in client.calls] == ["gsk_one", "gsk_two"]
@@ -139,8 +147,8 @@ def test_completed_short_requests_settle_their_tpm_reservations(monkeypatch):
     monkeypatch.setattr(config, "RL_MAX_WAIT_S", 0.0)
     log = fake_net(monkeypatch, [final("short answer"), final("another short answer")])
 
-    run(standard_agent.answer(Q, tools=False, web=False, max_tokens=1500, budget=5))
-    run(standard_agent.answer(Q, tools=False, web=False, max_tokens=1500, budget=5))
+    run(groq_answer(Q, tools=False, web=False, max_tokens=1500, budget=5))
+    run(groq_answer(Q, tools=False, web=False, max_tokens=1500, budget=5))
 
     assert len(log) == 2  # without settlement, two 1,500-token reservations exceed the 2,700-token guard
     key = health.quota_key(standard_agent._base_spec())
@@ -162,7 +170,7 @@ def test_configured_standard_chain_selects_its_groq_model(monkeypatch):
 def test_wikipedia_tool_round_trip_and_citation_markers_removed(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [wiki_call("Chandrayaan-3"), final("Lander 23 August 2023 ko utra\u30101\u2020L1-L3\u3011.")])
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert out["text"] == "Lander 23 August 2023 ko utra."
     assert out["wiki"] == ["Chandrayaan-3"]
     assert out["sources"][0]["url"] == "https://en.wikipedia.org/wiki/Chandrayaan-3"
@@ -179,7 +187,7 @@ def test_browser_search_sources_are_collected(monkeypatch):
         {"title": "ISRO Chandrayaan-3 landing", "url": "https://www.isro.gov.in/x", "content": "Chandrayaan-3 lander landed on the Moon."},
         {"title": "bad", "url": "http://insecure.example/x"}]}}]
     fake_net(monkeypatch, [final("Aaj ka update.", executed_tools=executed)])
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert out["searches"] == 1
     assert [(s["n"], s["title"], s["url"]) for s in out["sources"]] == [
         (1, "ISRO Chandrayaan-3 landing", "https://www.isro.gov.in/x")]
@@ -202,7 +210,7 @@ def test_news_links_are_researched_once_and_carried_as_evidence(monkeypatch):
     messages = [{"role": "system", "content": "system"},
                 {"role": "user", "content": "Fact-check this news. <news>Article URL: https://reuters.com/world/jera</news>"}]
 
-    out = run(standard_agent.answer(messages))
+    out = run(groq_answer(messages))
 
     assert len(seen) == 1 and seen[0][1] == 3
     user_content = log[0]["body"]["messages"][-1]["content"]
@@ -218,7 +226,7 @@ def test_limit_402_and_server_down_switch_to_next_groq_key(monkeypatch):
         monkeypatch.setenv(env, v)
     log = fake_net(monkeypatch, [(429, {"error": {"message": "Rate limit reached. Please try again in 20s"}}),
                                  (402, {"error": {"message": "credits"}}), final("teesri key se jawab")])
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert out["text"] == "teesri key se jawab" and out["used"] == "gpt-oss-120b#3"
     assert [r["auth"] for r in log] == ["Bearer gsk_one", "Bearer gsk_two", "Bearer gsk_three"]
 
@@ -229,7 +237,7 @@ def test_5xx_switches_key_and_all_failing_raises_without_other_providers(monkeyp
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or")
     log = fake_net(monkeypatch, [(503, {"error": "down"}), (500, {"error": "down"})])
     with pytest.raises(standard_agent.StandardError) as e:
-        run(standard_agent.answer(Q))
+        run(groq_answer(Q))
     assert "Groq" in str(e.value) and "HTTP 503" in str(e.value)
     assert {r["host"] for r in log} == {"api.groq.com"}
 
@@ -237,7 +245,7 @@ def test_5xx_switches_key_and_all_failing_raises_without_other_providers(monkeyp
 def test_refused_tool_combo_steps_down_on_the_same_key(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [(400, {"error": {"message": "tools not supported together"}}), final("ok")])
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert out["text"] == "ok"
     assert [t["type"] for t in log[0]["body"]["tools"]] == ["browser_search", "function"]
     # Wikipedia is kept first when the combination is refused (user: Wikipedia research must keep working)
@@ -249,7 +257,7 @@ def test_refused_tool_combo_steps_down_on_the_same_key(monkeypatch):
 def test_web_search_off_keeps_only_wikipedia(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [wiki_call("Chandrayaan-3"), final("23 August 2023.")])
-    out = run(standard_agent.answer(Q, web=False))
+    out = run(groq_answer(Q, web=False))
     assert out["text"] == "23 August 2023." and out["wiki"] == ["Chandrayaan-3"]
     groq = [r for r in log if r["host"] == "api.groq.com"]
     for req in groq:
@@ -261,7 +269,7 @@ def test_web_search_off_keeps_only_wikipedia(monkeypatch):
 def test_web_search_off_refused_wikipedia_never_falls_back_to_browser(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [(400, {"error": {"message": "tool refused"}}), final("bina tools")])
-    out = run(standard_agent.answer(Q, web=False))
+    out = run(groq_answer(Q, web=False))
     assert out["text"] == "bina tools"
     assert "tools" not in log[1]["body"]
     assert standard_agent.research_hint(False) != standard_agent.research_hint(True)
@@ -272,7 +280,7 @@ def test_no_groq_key_is_a_clear_error_even_with_other_keys(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "gem")
     fake_net(monkeypatch, [])
     with pytest.raises(standard_agent.StandardError) as e:
-        run(standard_agent.answer(Q))
+        run(groq_answer(Q))
     assert "Groq key" in str(e.value)
 
 
@@ -280,7 +288,7 @@ def test_tool_rounds_are_bounded(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     replies = [wiki_call(f"q{i}") for i in range(standard_agent.MAX_TOOL_ROUNDS)] + [final("bas")]
     log = fake_net(monkeypatch, replies)
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert out["text"] == "bas"
     groq = [r for r in log if r["host"] == "api.groq.com"]
     assert len(groq) == standard_agent.MAX_TOOL_ROUNDS + 1
@@ -437,7 +445,7 @@ def test_live_answer_without_relevant_evidence_is_not_presented_as_current(monke
                                                  "content": "Plants and green leaves use sunlight."}]}}]
     log = fake_net(monkeypatch, [final("Data updated to 2024. Invented latest spacecraft."),
                                 final("An invented latest update.", executed_tools=unrelated)])
-    out = run(standard_agent.answer([{"role": "user", "content": "Latest ISRO Chandrayaan update"}]))
+    out = run(groq_answer([{"role": "user", "content": "Latest ISRO Chandrayaan update"}]))
     assert len(log) == 2 and "latest jaankari verify nahi kar paaya" in out["text"]
     assert "Invented" not in out["text"] and "2024" not in out["text"] and out["sources"] == []
     assert out["freshness"]["status"] == "unavailable"
@@ -446,7 +454,7 @@ def test_live_answer_without_relevant_evidence_is_not_presented_as_current(monke
 def test_live_web_off_never_requests_browser_or_pretends_memory_is_latest(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [final("Old remembered spacecraft update.")])
-    out = run(standard_agent.answer([{"role": "user", "content": "Latest ISRO Chandrayaan update"}], web=False))
+    out = run(groq_answer([{"role": "user", "content": "Latest ISRO Chandrayaan update"}], web=False))
     assert len(log) == 1
     assert all(t["type"] != "browser_search" for t in log[0]["body"].get("tools", []))
     assert "live web research off" in out["text"] and "Old remembered" not in out["text"]
@@ -455,7 +463,7 @@ def test_live_web_off_never_requests_browser_or_pretends_memory_is_latest(monkey
 def test_personal_abhi_question_is_not_discarded_as_a_failed_live_search(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [final("Sir, aapne doctor ki reminder likhi thi.")])
-    out = run(standard_agent.answer([{"role": "user", "content": "Abhi maine kya likha tha?"}], tools=False))
+    out = run(groq_answer([{"role": "user", "content": "Abhi maine kya likha tha?"}], tools=False))
     assert len(log) == 1 and "tools" not in log[0]["body"]
     assert "doctor ki reminder" in out["text"]
 
@@ -560,7 +568,7 @@ def test_long_continuation_is_bounded_and_sees_stable_browser_source_ids(monkeyp
     status, data = final(first, executed_tools=executed)
     data["choices"][0]["finish_reason"] = "length"
     log = fake_net(monkeypatch, [(status, data), final("PART_TWO [S1].")])
-    out = run(standard_agent.answer([{"role": "user", "content": "Explain gravity physics"}]))
+    out = run(groq_answer([{"role": "user", "content": "Explain gravity physics"}]))
     assert len(log) == 2 and out["text"].startswith("PART_ONE_START") and "PART_TWO [S1]" in out["text"]
     context = log[1]["body"]["messages"]
     assert len(context[-2]["content"]) == 2500 and "PART_ONE_START" not in context[-2]["content"]
@@ -576,7 +584,7 @@ def test_long_answer_guard_returns_existing_parts_not_an_error(monkeypatch):
     status, data = final("A useful first answer part.")
     data["choices"][0]["finish_reason"] = "length"
     log = fake_net(monkeypatch, [(status, data)])
-    out = run(standard_agent.answer(Q))
+    out = run(groq_answer(Q))
     assert len(log) == 1 and out["incomplete"] is True
     assert out["text"].startswith("A useful first answer part.") and "jawab adhura" in out["text"]
 
@@ -593,7 +601,7 @@ def test_partial_note_survives_an_unclosed_hidden_learning_block(monkeypatch):
 def test_model_cannot_execute_unsolicited_tools_when_research_is_off(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [wiki_call("private doctor secret"), final("A private answer.")])
-    out = run(standard_agent.answer(Q, tools=False))
+    out = run(groq_answer(Q, tools=False))
     assert out["text"] == "A private answer."
     assert all(r["host"] == "api.groq.com" for r in log) and out["wiki"] == []
 
@@ -601,7 +609,7 @@ def test_model_cannot_execute_unsolicited_tools_when_research_is_off(monkeypatch
 def test_temporal_request_to_study_is_not_a_current_fact_query(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_one")
     log = fake_net(monkeypatch, [final("Inertia is resistance to changes in motion.")])
-    out = run(standard_agent.answer([{"role": "user", "content": "Abhi inertia in physics samjhao"}]))
+    out = run(groq_answer([{"role": "user", "content": "Abhi inertia in physics samjhao"}]))
     assert len(log) == 1 and "Inertia" in out["text"] and not out["freshness"]["requested"]
     assert standard_agent.needs_live_research("Abhi kaunsa AI model achha hai")
 

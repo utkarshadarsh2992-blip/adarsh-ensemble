@@ -37,7 +37,8 @@ from config import PROVIDERS, ModelSpec
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _OPEN_THINK_RE = re.compile(r"<think>.*$", re.DOTALL)
 
-_CONCURRENCY = {"openrouter": 4, "groq": 4, "gemini": 6, "cloudflare": 3, "nvidia": 3}  # parallel requests per provider
+_CONCURRENCY = {"openrouter": 4, "groq": 4, "gemini": 6, "cloudflare": 3, "nvidia": 3,
+                "qwen27": 2, "qwen35": 2}  # parallel requests per provider
 _sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
@@ -146,6 +147,9 @@ def make_client(**kwargs) -> httpx.AsyncClient:
     """HTTP client for model calls: TCP keep-alive on every connection, and one quick retry when the CONNECT fails
     (httpx never re-sends a request that already went out). Same defaults as httpx.AsyncClient() otherwise."""
     transport = httpx.AsyncHTTPTransport(socket_options=_keepalive_options() or None, retries=1)
+    # Fixed localtunnel providers must never follow a redirect: a redirect can
+    # move an Authorization-bearing request to an unintended host.
+    kwargs.setdefault("follow_redirects", False)
     return httpx.AsyncClient(transport=transport, **kwargs)
 
 
@@ -434,6 +438,11 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     if spec.provider == "openrouter":
         headers["X-Title"] = "multi-model-ensemble"
+    own_qwen = spec.provider in getattr(config, "OWN_QWEN_PROVIDERS", ())
+    if own_qwen:
+        # loca.lt uses this header to suppress its interstitial page. It is not
+        # an auth header and is safe to send with or without the optional key.
+        headers["Bypass-Tunnel-Reminder"] = "1"
     accounting_context = health.capture_request_context(spec, api_key, account_snapshot)
 
     msgs = messages
@@ -445,7 +454,8 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
         headers = {**headers, "Bypass-Tunnel-Reminder": "1", "User-Agent": "curl/8.0"}
     else:
         url = f"{base_url}/chat/completions"
-    stream = not ollama_chat and spec.provider in config.STREAM_PROVIDERS and hasattr(client, "stream")
+    stream = (not ollama_chat and not own_qwen and spec.provider in config.STREAM_PROVIDERS
+              and hasattr(client, "stream"))
     while True:
         attempts += 1
         if ollama_chat:
@@ -459,6 +469,10 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 payload["temperature"] = temperature
             if max_tokens is not None:
                 payload["max_tokens"] = max_tokens
+            if own_qwen:
+                # These fixed endpoints are intentionally non-streaming. Do
+                # not let a global stream preference change their wire contract.
+                payload["stream"] = False
 
         reservation_id = uuid.uuid4().hex if (rpm or tpm) else None
         reservation_key = health.request_window_key(spec, accounting_context) if reservation_id else None
@@ -502,7 +516,10 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 if stream:
                     r = await _post_stream(client, url, payload, headers, timeout, include_reasoning=include_reasoning)
                 else:
-                    r = await client.post(url, json=payload, headers=headers, timeout=timeout)
+                    post_kwargs = {"json": payload, "headers": headers, "timeout": timeout}
+                    if own_qwen:
+                        post_kwargs["follow_redirects"] = False
+                    r = await client.post(url, **post_kwargs)
                     if ollama_chat and r.status_code == 200:
                         r = _ollama_chat_response(r)
         except httpx.HTTPError as e:

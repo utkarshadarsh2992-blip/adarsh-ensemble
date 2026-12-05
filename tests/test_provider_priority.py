@@ -366,7 +366,7 @@ def test_standard_server_errors_roll_through_three_groq_keys_only(monkeypatch):
         standard_final("third Groq key"),
     ])
 
-    out = run(standard_agent.answer(STANDARD_Q, tools=False, web=False, budget=5))
+    out = run(standard_agent.answer(STANDARD_Q, model_label="gpt-oss-120b", tools=False, web=False, budget=5))
     assert out["text"] == "third Groq key"
     assert [row["auth"] for row in log] == [
         f"Bearer {token('groq', 1)}",
@@ -386,7 +386,7 @@ def test_standard_all_three_server_errors_raise_without_foreign_provider(monkeyp
     ])
 
     with pytest.raises(standard_agent.StandardError) as exc:
-        run(standard_agent.answer(STANDARD_Q, tools=False, web=False, budget=5))
+        run(standard_agent.answer(STANDARD_Q, model_label="gpt-oss-120b", tools=False, web=False, budget=5))
     assert "Groq" in str(exc.value)
     assert [row["auth"] for row in log] == [
         f"Bearer {token('groq', 1)}",

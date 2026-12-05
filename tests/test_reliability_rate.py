@@ -38,6 +38,8 @@ def clean(monkeypatch):
     for slot in ("", "_2", "_3"):
         monkeypatch.delenv("GROQ_API_KEY" + slot, raising=False)
     health.reset(clear_usage=True)
+    monkeypatch.setattr(config, "STANDARD_CHAIN_LABELS", ("gpt-oss-120b",))
+    monkeypatch.setattr(config, "STANDARD_OTHER_PROVIDERS", False)
     yield
     health.reset(clear_usage=True)
 
@@ -54,6 +56,12 @@ class Client:
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def groq_answer(messages, **kwargs):
+    """Explicit legacy-test pin; production Standard now defaults to Qwen."""
+    kwargs.setdefault("model_label", "gpt-oss-120b")
+    return standard_agent.answer(messages, **kwargs)
 
 
 def test_llm_success_releases_conservative_tpm_reservation_to_actual_usage(monkeypatch):
@@ -88,7 +96,7 @@ def test_standard_http_failure_does_not_leave_full_output_estimate_in_window(mon
         standard_agent._client = lambda: Failing()
         try:
             with pytest.raises(standard_agent.StandardError):
-                await standard_agent.answer([{"role": "user", "content": "hello"}],
+                await groq_answer([{"role": "user", "content": "hello"}],
                                             tools=False, web=False, max_tokens=700, budget=5)
         finally:
             standard_agent._client = original
@@ -117,7 +125,7 @@ def test_standard_rejects_a_single_prompt_that_cannot_fit_without_calling_provid
 
     monkeypatch.setattr(standard_agent, "_client", lambda: Never())
     with pytest.raises(standard_agent.StandardError) as exc:
-        run(standard_agent.answer([{"role": "user", "content": "x" * 10000}],
+        run(groq_answer([{"role": "user", "content": "x" * 10000}],
                                   tools=False, web=False, max_tokens=700, budget=5))
     message = str(exc.value)
     assert not called
@@ -154,7 +162,7 @@ def test_standard_tool_rounds_settle_each_short_call_instead_of_reserving_max_to
 
     monkeypatch.setattr(standard_agent, "_client", lambda: ToolClient())
     monkeypatch.setattr(standard_agent, "_wikipedia", fake_wiki)
-    out = run(standard_agent.answer([{"role": "user", "content": "x" * 3000}], max_tokens=3000, budget=10))
+    out = run(groq_answer([{"role": "user", "content": "x" * 3000}], max_tokens=3000, budget=10))
     assert out["text"] == "final"
     key = health.quota_key(standard_agent._base_spec())
     assert health._minute(key, time.time())[1] == 130
@@ -180,7 +188,7 @@ def test_parallel_news_debate_calls_fit_after_short_reservations_settle(monkeypa
 
     async def fanout():
         return await asyncio.gather(*[
-            standard_agent.answer([{"role": "user", "content": f"news claim {i}"}],
+            groq_answer([{"role": "user", "content": f"news claim {i}"}],
                                   tools=False, web=False, max_tokens=3000, budget=10)
             for i in range(3)
         ])
@@ -207,7 +215,7 @@ def test_standard_length_response_continues_a_bounded_number_of_parts(monkeypatc
             return replies.pop(0)
 
     monkeypatch.setattr(standard_agent, "_client", lambda: ContinuationClient())
-    out = run(standard_agent.answer([{"role": "user", "content": "q"}], tools=False, web=False, budget=10))
+    out = run(groq_answer([{"role": "user", "content": "q"}], tools=False, web=False, budget=10))
     assert out["text"] == "part one\n\npart two"  # preserve structured blocks across continuation boundaries
     assert out["incomplete"] is False
 

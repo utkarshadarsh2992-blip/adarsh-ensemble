@@ -16,6 +16,8 @@
   };
 
   Backend.refresh();
+  /* One foreground-idle status check/run per app session; the backend deduplicates by source revision. */
+  try { SourceReview.startup(); } catch (e) { /* review is optional and never blocks boot */ }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) Backend.refresh(); });
   document.addEventListener('click', hapticTap, true);   // Settings > Haptics: small vibration on every tap
   if (window.__adarshDictation) STT.dict = window.__adarshDictation;

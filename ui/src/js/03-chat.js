@@ -877,7 +877,7 @@ const Chat = (() => {
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const localVoice = !!(meta && meta.localVoice === true);
     const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
-    const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'gpt-oss-120b') : null;
+    const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'own-qwen27') : null;
     const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }

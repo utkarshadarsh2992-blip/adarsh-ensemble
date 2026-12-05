@@ -13,6 +13,9 @@ class SecureKeys(private val ctx: Context) {
     // Deliberately separate from Controller-managed provider slots. The local self-hosted key and
     // endpoint are app-owned settings, encrypted with the same Android Keystore master key.
     private val openModelsServerPrefs: SharedPreferences = openOpenModelsServerStore()
+    // Qwen keys are app-local optional credentials and deliberately have their own encrypted
+    // preference file, separate from Controller-managed credentials and local Open Models setup.
+    private val qwenPrefs: SharedPreferences = openQwenStore()
 
     private fun create(): SharedPreferences {
         return create(FILE)
@@ -44,6 +47,24 @@ class SecureKeys(private val ctx: Context) {
         Log.w(TAG, "local Open Models encrypted store unreadable (${last?.javaClass?.simpleName}): starting clean")
         ctx.deleteSharedPreferences(OPEN_MODELS_SERVER_FILE)
         return create(OPEN_MODELS_SERVER_FILE)
+    }
+
+    private fun openQwenStore(): SharedPreferences {
+        var last: Exception? = null
+        for (attempt in 0 until OPEN_ATTEMPTS) {
+            try {
+                return create(QWEN_FILE)
+            } catch (e: Exception) {
+                last = e
+                Log.w(TAG, "local Qwen store open failed (attempt ${attempt + 1}): ${e.javaClass.simpleName}")
+                if (attempt + 1 < OPEN_ATTEMPTS) {
+                    try { Thread.sleep(250L * (attempt + 1)) } catch (_: InterruptedException) { break }
+                }
+            }
+        }
+        Log.w(TAG, "local Qwen encrypted store unreadable (${last?.javaClass?.simpleName}): starting clean")
+        ctx.deleteSharedPreferences(QWEN_FILE)
+        return create(QWEN_FILE)
     }
 
     /** Retry a transient Keystore failure first; if encrypted storage is unrecoverable, reset it and let the next
@@ -92,6 +113,43 @@ class SecureKeys(private val ctx: Context) {
     }
 
     fun remove(name: String): Boolean = name in NAMES && prefs.edit().remove(name).commit()
+
+    /** Return only whether a supported Qwen slot has a saved key; the secret never crosses native boundaries. */
+    fun qwenKeyStatus(id: String, model: String): Boolean = qwenName(id, model)?.let {
+        qwenPrefs.getString(it, null)?.isNotBlank() == true
+    } ?: false
+
+    fun qwenKey(id: String, model: String): String? = qwenName(id, model)?.let {
+        qwenPrefs.getString(it, null)?.takeIf { value -> value.isNotBlank() }
+    }
+
+    /** Store a raw key or a single Bearer-wrapped key after normalizing the wrapper away. */
+    fun saveQwenKey(id: String, model: String, value: String): Boolean {
+        val name = qwenName(id, model) ?: return false
+        val normalized = normalizeQwenKey(value) ?: return false
+        return qwenPrefs.edit().putString(name, normalized).commit()
+    }
+
+    fun clearQwenKey(id: String, model: String): Boolean {
+        val name = qwenName(id, model) ?: return false
+        return qwenPrefs.edit().remove(name).commit()
+    }
+
+    private fun qwenName(id: String, model: String): String? = when {
+        id == QWEN27_ID && model == QWEN27_MODEL -> QWEN27_ENV
+        id == QWEN35_ID && model == QWEN35_MODEL -> QWEN35_ENV
+        else -> null
+    }
+
+    private fun normalizeQwenKey(value: String): String? {
+        val trimmed = value.trim()
+        if (trimmed.startsWith("Bearer ", ignoreCase = true)) {
+            val raw = trimmed.substring(7).trim()
+            if (raw.isBlank()) return null
+            return raw.takeIf { it.length <= MAX_QWEN_KEY && it.none { ch -> ch.code < 32 || ch.code == 127 } }
+        }
+        return trimmed.takeIf { it.isNotBlank() && it.length <= MAX_QWEN_KEY && it.none { ch -> ch.code < 32 || ch.code == 127 } }
+    }
 
     /** Saved app-local endpoint; an empty value means use the currently active Controller/bundled endpoint. */
     fun openModelsServerUrl(): String = openModelsServerPrefs.getString(OPEN_MODELS_SERVER_URL, "").orEmpty()
@@ -142,9 +200,10 @@ class SecureKeys(private val ctx: Context) {
 
     fun removeBackendToken(): Boolean = prefs.edit().remove(BACKEND_TOKEN).commit()
 
-    companion object {
+        companion object {
         const val FILE = "adarsh_keys"
         private const val OPEN_MODELS_SERVER_FILE = "adarsh_open_models_server"
+        private const val QWEN_FILE = "adarsh_qwen_keys"
         private const val TAG = "SecureKeys"
         private const val OPEN_ATTEMPTS = 3
         const val KEY_SLOTS = 3
@@ -154,6 +213,13 @@ class SecureKeys(private val ctx: Context) {
         private const val OPEN_MODELS_SERVER_PROTOCOL = "LOCAL_OPEN_MODELS_SERVER_PROTOCOL"
         private const val OPEN_MODELS_SERVER_SEND_MODEL = "LOCAL_OPEN_MODELS_SERVER_SEND_MODEL"
         private const val MAX_OPEN_MODELS_SERVER_KEY = 8192
+        private const val MAX_QWEN_KEY = 4096
+        const val QWEN27_ID = "own-qwen27"
+        const val QWEN27_MODEL = "own-qwen27"
+        const val QWEN27_ENV = "ADARSH_QWEN27_API_KEY"
+        const val QWEN35_ID = "own-qwen35"
+        const val QWEN35_MODEL = "own-qwen35"
+        const val QWEN35_ENV = "ADARSH_QWEN35_API_KEY"
 
         /** Provider env names that have 3 slots: X, X_2, X_3 (Cloudflare: token + account id per slot). */
         private val SLOTTED = listOf(

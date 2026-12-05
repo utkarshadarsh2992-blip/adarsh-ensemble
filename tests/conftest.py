@@ -28,3 +28,26 @@ def _sources_offline(monkeypatch):
     monkeypatch.setattr(sources, "gather", _nothing)
     monkeypatch.setattr(sources, "collect", _no_rows)
     yield
+
+
+@pytest.fixture(autouse=True)
+def _block_external_connections(monkeypatch):
+    """A changed default route must not turn a mock-only test into a real provider call."""
+    import ipaddress
+    import socket
+
+    def guard(method):
+        def checked(sock, address, *args, **kwargs):
+            if sock.family in (socket.AF_INET, socket.AF_INET6):
+                host = str(address[0]).split("%", 1)[0]
+                try:
+                    local = ipaddress.ip_address(host).is_loopback
+                except ValueError:
+                    local = host.casefold() == "localhost"
+                if not local:
+                    raise ConnectionRefusedError("External network is disabled in regression tests; use a mocked transport")
+            return method(sock, address, *args, **kwargs)
+        return checked
+
+    monkeypatch.setattr(socket.socket, "connect", guard(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guard(socket.socket.connect_ex))

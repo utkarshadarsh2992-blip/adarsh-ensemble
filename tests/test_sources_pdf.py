@@ -84,7 +84,9 @@ def test_query_forms_shrink_until_an_api_can_match():
 
 def test_sources_are_skipped_for_app_records_and_tiny_messages_not_for_history():
     src = inspect.getsource(chat_adapter.handle)
-    assert 'not has_records and len(str(text or "").split()) >= 3' in src
+    assert 'research_enabled and not has_records and (not owner_turn or web_search)' in src
+    assert 'len(str(public_lookup or "").split()) >= 3' in src
+    assert 'public_lookup = standard_agent._safe_public_query(text, "") if owner_turn else text' in src
 
 
 def test_a_failed_source_says_nothing():
@@ -115,10 +117,10 @@ def test_pdf_attachment_reading():
 
 def test_sources_and_pdf_are_wired_into_every_mode():
     # one injection point covers Standard (quick reply) and every council mode
-    assert "await sources.gather(text)" in ADAPTER
+    assert "await sources.gather(public_lookup)" in ADAPTER
     assert 'app_context.philosophy(body) + pdf_block + src_block + extra' in ADAPTER
     assert "research_enabled = _effective_research(body)" in ADAPTER
-    assert "if research_enabled and not has_records" in ADAPTER
+    assert "research_enabled and not has_records" in ADAPTER
     assert "sources.footer(src_rows)" in ADAPTER  # council paths retain their existing contract
     assert 'quick["sources"] = src_rows' not in ADAPTER  # never overwrite Standard's actual turn sources
     assert "standard_sources.footer(display_sources)" in ADAPTER

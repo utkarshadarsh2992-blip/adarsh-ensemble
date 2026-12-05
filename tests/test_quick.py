@@ -43,6 +43,8 @@ def quick(monkeypatch):
     monkeypatch.setattr(chat_adapter.standard_agent, "answer", _fake_standard(calls, "Paris hai France ki rajdhani."))
     monkeypatch.setattr(pipeline, "run", boom)
     monkeypatch.setattr(chat_adapter, "QUICK_STANDARD", True)
+    monkeypatch.setattr(config, "STANDARD_CHAIN_LABELS", ("gpt-oss-120b",))
+    monkeypatch.setattr(config, "STANDARD_OTHER_PROVIDERS", False)
     return calls
 
 

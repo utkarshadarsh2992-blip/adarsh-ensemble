@@ -14,12 +14,15 @@ from dataclasses import replace
 
 # keep in sync with config.SECRET_ENVS (not imported here: config must load after init()).
 # 3 key slots per provider: X, X_2, X_3 (Cloudflare: token + account id per slot), plus Tavily.
-# Legacy Controller Open Models slots stay intact; the ADARSH local key is an additional non-Controller setting.
+# Legacy Controller Open Models slots stay intact; app-owned Qwen keys are
+# additional non-Controller settings.
 _SLOTTED = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
             "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
             "OPEN_MODELS_SERVER_API_KEY")
 LOCAL_OPEN_MODELS_SERVER_KEY = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
-KEY_NAMES = tuple(n if s == 1 else f"{n}_{s}" for s in (1, 2, 3) for n in _SLOTTED) + ("TAVILY_API_KEY", LOCAL_OPEN_MODELS_SERVER_KEY)
+OWN_QWEN_KEY_NAMES = ("ADARSH_QWEN27_API_KEY", "ADARSH_QWEN35_API_KEY")
+KEY_NAMES = (tuple(n if s == 1 else f"{n}_{s}" for s in (1, 2, 3) for n in _SLOTTED)
+             + ("TAVILY_API_KEY", LOCAL_OPEN_MODELS_SERVER_KEY) + OWN_QWEN_KEY_NAMES)
 _ready = False
 _controller_state = {"ok": True, "source": "bundled", "active": False}
 _open_models_server_base: tuple[str, bool] | None = None
@@ -48,6 +51,11 @@ def init(files_dir: str, controller_cache: str = "", controller_pending: str = "
     import controller_config
     _controller_state = controller_config.apply_files(controller_cache or None, controller_pending or None)
     import config
+    # Native Engine copies the build-time sanitized reference here before Python init.
+    # source_review derives all state/result paths from this app-private directory; no
+    # caller-provided source path is accepted.
+    import source_review
+    source_review.configure(files_dir)
     server = config.PROVIDERS["open_models_server"]
     _open_models_server_base = (server.base_url, server.endpoint_configured)
     _ready = True
@@ -139,7 +147,9 @@ def _forget_marks(env_name: str) -> None:
     provider = next((p for p, prefix in (("groq", "GROQ_"), ("gemini", "GEMINI_"), ("openrouter", "OPENROUTER_"),
                                          ("cloudflare", "CLOUDFLARE_"), ("nvidia", "NVIDIA_"),
                                          ("open_models_server", "OPEN_MODELS_SERVER_"),
-                                         ("open_models_server", "ADARSH_OPEN_MODELS_SERVER_")) if env_name.startswith(prefix)), "")
+                                         ("open_models_server", "ADARSH_OPEN_MODELS_SERVER_"),
+                                         ("qwen27", "ADARSH_QWEN27_API_KEY"),
+                                         ("qwen35", "ADARSH_QWEN35_API_KEY")) if env_name.startswith(prefix)), "")
     if not provider or "health" not in sys.modules:
         return  # engine not loaded yet: nothing in memory, and the next load reads the file as it is
     try:
@@ -198,7 +208,7 @@ def status() -> str:
             "ready": _ready,
             "android": config.ON_ANDROID,
             "code_proofs": config.CODE_EXEC_SUPPORTED,
-            "providers": {k: bool(v.api_key) for k, v in config.PROVIDERS.items()},
+            "providers": {k: bool(v.slots()) for k, v in config.PROVIDERS.items()},
             "plan_problems": config.PLAN_PROBLEMS + __import__("mode_plans").PLAN_PROBLEMS,
             "python": sys.version.split()[0],
             "keys": {k: v.slots() for k, v in config.PROVIDERS.items()},
@@ -245,8 +255,12 @@ def _diagnose_key(httpx, config, name: str, prov, slot: int, numbered: bool, sta
     if stats is not None:
         stats["models_configured"] += len(ours)
     try:
+        key = prov.key(slot)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        if name in getattr(config, "OWN_QWEN_PROVIDERS", ()):
+            headers["Bypass-Tunnel-Reminder"] = "1"
         r = httpx.get(
-            f"{prov.url_for(slot)}/models", headers={"Authorization": f"Bearer {prov.key(slot)}"}, timeout=20
+            f"{prov.url_for(slot)}/models", headers=headers, timeout=20, follow_redirects=False
         )
     except Exception as e:  # network, DNS, TLS
         return f"{who}: NETWORK FAIL {type(e).__name__}: {str(e)[:120]}"
@@ -403,6 +417,25 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
         except Exception as e:
             return json.dumps({"type": "error", "error": _scrub(f"{type(e).__name__}: {e}")[:300]})
 
+    # Read-only source status/search work without generic provider keys. Review is a
+    # bounded foreground operation; cancellation reaches both strict owner-Qwen calls.
+    if isinstance(body.get("source_review"), dict):
+        import source_review
+        try:
+            limit = float(os.getenv("ANDROID_SOURCE_REVIEW_TIMEOUT_S", "180"))
+            return json.dumps(_run_cancellable(
+                lambda: source_review.handle(body["source_review"]), limit, request_id
+            ))
+        except asyncio.CancelledError:
+            return json.dumps({"ok": False, "status": "cancelled", "auditComplete": False,
+                               "error": "Source review stopped; coverage remains resumable."})
+        except asyncio.TimeoutError:
+            return json.dumps({"ok": False, "status": "timeout", "auditComplete": False,
+                               "error": "Source review timed out; no full audit was claimed."})
+        except Exception as e:
+            return json.dumps({"ok": False, "status": "unavailable", "auditComplete": False,
+                               "error": _scrub(f"{type(e).__name__}: {e}")[:240]})
+
     # Media generation is a separate NVIDIA endpoint; it never enters config/chat_adapter model routing.
     if isinstance(body.get("media"), dict):
         import nvidia_media
@@ -429,8 +462,13 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
         return json.dumps(local)
     if night and not config.PROVIDERS["groq"].api_key:
         return _text("Raat ki briefing sirf Groq se chalti hai. **Settings > API keys** me kam se kam ek Groq key daalo.")
-    if not body.get("ping") and not any(v.api_key for v in config.PROVIDERS.values()):
-        return _text("Koi API key set nahi hai. **Settings > API keys** me kam se kam ek key daalo (Groq, Gemini, OpenRouter, Cloudflare ya NVIDIA).")
+    default_label = next(iter(config.STANDARD_CHAIN_LABELS), "")
+    selected = body.get("main_model", default_label)
+    owner_chat = (body.get("mode", "standard") == "standard" and isinstance(selected, str)
+                  and selected in config.OWN_QWEN_LABELS)
+    if (not body.get("ping") and not isinstance(body.get("main_models"), dict) and not owner_chat
+            and not any(v.api_key for v in config.PROVIDERS.values())):
+        return _text("Is route ke liye API key set nahi hai. Controller > Keys & settings mein selected provider configure karo.")
 
     cb = (lambda m: progress.accept(m)) if progress is not None else None
     limit = float(os.getenv("ANDROID_TIMEOUT_S", "10000"))

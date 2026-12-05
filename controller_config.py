@@ -33,6 +33,14 @@ PROVIDERS = {
     # Owner-configured portable server. This key is optional in legacy v1 documents.
     "open_models_server": None,
 }
+# Compatibility-only projection for documents generated from the local app
+# registry. These rows are accepted and later replaced with fixed local
+# definitions; they do not add Controller providers or credential fields.
+APP_OWNED_MODELS = {
+    "own-qwen27": ("qwen27", "qwen3.8:27b-ud-q5-xl"),
+    "own-qwen35": ("qwen35", "qwen3.6:35b-a3b"),
+}
+APP_OWNED_EXTRA_KEYS = {"primary", "catalog_name"}
 CORE = {"groq", "openrouter", "gemini"}
 MODES = {"standard", "verified", "physics", "math", "business", "coding"}
 DEFAULT_MODE_TIMEOUTS = {"standard": 300, "verified": 480, "physics": 480, "math": 480, "business": 480, "coding": 480}
@@ -202,21 +210,25 @@ def validate_document(document: Any) -> dict:
             raise ControllerConfigError("model labels must be unique")
         labels.add(label)
         provider = row["provider"]
-        if not isinstance(provider, str) or provider not in PROVIDERS:
-            raise ControllerConfigError(f"models[{i}].provider is unsupported")
         model = _text(row["model"], f"models[{i}].model", MAX_MODEL_ID)
+        if label in APP_OWNED_MODELS and (provider, model) != APP_OWNED_MODELS[label]:
+            raise ControllerConfigError(f"models[{i}] app-owned provider/model is immutable")
+        if label not in APP_OWNED_MODELS and (not isinstance(provider, str) or provider not in PROVIDERS):
+            raise ControllerConfigError(f"models[{i}].provider is unsupported")
         if not MODEL_ID_RE.fullmatch(model):
             raise ControllerConfigError("model IDs cannot contain whitespace")
         if type(row["enabled"]) is not bool:
             raise ControllerConfigError(f"models[{i}].enabled must be boolean")
         extra = row.get("extra", {})
         extra = _object(extra, f"models[{i}].extra")
-        _keys(extra, set(EXTRA_ENUMS), f"models[{i}].extra")
+        allowed_extra = set(EXTRA_ENUMS) | (APP_OWNED_EXTRA_KEYS if label in APP_OWNED_MODELS else set())
+        _keys(extra, allowed_extra, f"models[{i}].extra")
         for key, allowed in EXTRA_ENUMS.items():
             if key in extra and extra[key] not in allowed:
                 raise ControllerConfigError(f"models[{i}].extra.{key} is unsupported")
         models.append({"label": label, "provider": provider, "model": model,
-                       "enabled": row["enabled"], "extra": dict(extra)})
+                       "enabled": row["enabled"],
+                       "extra": {key: value for key, value in extra.items() if key in EXTRA_ENUMS}})
 
     raw_routes = _object(doc.get("routes"), "routes")
     _keys(raw_routes, route_keys(), "routes")
@@ -339,8 +351,8 @@ def _reset_bundled():
         setattr(mode_plans, name, value)
     mode_plans.ALIASES.clear()
     mode_plans.ALIASES.update(_base_config["plan_aliases"])
-    config.STANDARD_CHAIN_LABELS = ("gpt-oss-120b",)
-    config.STANDARD_OTHER_PROVIDERS = False
+    config.STANDARD_CHAIN_LABELS = tuple(config.OWN_QWEN_LABELS[:1])
+    config.STANDARD_OTHER_PROVIDERS = True
     config.STANDARD_NO_FALLBACK = True
     config.REMOTE_QUALITY = {}
     config.REMOTE_LIMITS = {}
@@ -367,7 +379,9 @@ def _build_substitutes(doc: dict, disabled: set[str]) -> dict[str, list[str]]:
     order = {row["label"]: i for i, row in enumerate(doc["models"])}
     pool: dict[str, list[str]] = {}
     for label, spec in config.REGISTRY.items():
-        if label in disabled or label in guard_only:
+        # App-owned Qwen routes are fixed primaries, not Controller repair
+        # candidates. A legacy route must not migrate to them silently.
+        if label in disabled or label in guard_only or label in getattr(config, "OWN_QWEN_LABELS", ()):
             continue
         pool.setdefault(spec.provider, []).append(label)
     for provider in pool:
@@ -475,8 +489,12 @@ def _apply_document(doc: dict):
             remote_extras[label] = dict(row["extra"])
         config.REGISTRY[label] = config.ModelSpec(label=label, provider=row["provider"], model=row["model"],
                                                   role=role, extra=dict(row["extra"]))
-        if not row["enabled"]:
+        if not row["enabled"] and label not in getattr(config, "OWN_QWEN_LABELS", ()):
             disabled.add(label)
+    # The Controller model array is authoritative for legacy models, but it
+    # cannot delete, rewrite, or redirect the app-owned Qwen entries.
+    for label in getattr(config, "OWN_QWEN_LABELS", ()):
+        config.REGISTRY[label] = config.OWN_QWEN_SPECS[label]
     _substitutes = _build_substitutes(doc, disabled)
     config.DISABLED_LABELS = frozenset(disabled)
     config.DISABLED_SUBSTITUTES = {provider: list(labels) for provider, labels in _substitutes.items()}
@@ -520,22 +538,12 @@ def _apply_document(doc: dict):
     config.SPECIALISTS = {mode: _resolve_default(spec, disabled, strict=False, route=f"legacy:specialist:{mode}")
                           for mode, spec in config.SPECIALISTS.items()}
 
-    # Standard's direct path shares the utility:quick route. By default it is Groq-only; the owner can allow other
-    # providers (quality.standardOtherProviders), then the whole owner-ordered utility:quick chain is used.
-    other = bool(doc["quality"].get("standardOtherProviders", False)) and "utility:quick" in routes
-    config.STANDARD_OTHER_PROVIDERS = other
-    if other:
-        config.STANDARD_CHAIN_LABELS = tuple(item.label for item in config.chain_of(config.QUICK))
-        # Owner switched fallbacks off: only the primary answers, and it gets the whole time budget.
-        config.STANDARD_NO_FALLBACK = True
-        config.STANDARD_CHAIN_LABELS = config.STANDARD_CHAIN_LABELS[:1]
-    else:
-        quick_labels = [item.label for item in config.chain_of(config.QUICK) if item.provider == "groq"]
-        if not quick_labels:
-            raise ControllerConfigError("utility:quick has no enabled Groq model for Standard mode")
-        config.STANDARD_CHAIN_LABELS = tuple(quick_labels if "utility:quick" in routes else quick_labels[:1])
-        if any(config.REGISTRY[label].provider != "groq" for label in config.STANDARD_CHAIN_LABELS):
-            raise ControllerConfigError("Standard direct route must use Groq models only")
+    # Standard's no-selection default is app-owned and independent of a
+    # legacy Controller quality flag or utility:quick route. Explicit
+    # main_model selections still resolve against the legacy registry.
+    config.STANDARD_CHAIN_LABELS = tuple(config.OWN_QWEN_LABELS[:1])
+    config.STANDARD_OTHER_PROVIDERS = True
+    config.STANDARD_NO_FALLBACK = True
 
     plan_constants = {"standard": "STANDARD", "verified": "VERIFIED", "physics": "PHYSICS", "math": "MATH",
                       "business": "BUSINESS", "coding": "CODING"}

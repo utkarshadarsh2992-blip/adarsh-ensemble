@@ -129,6 +129,16 @@
     },
     openModelsServerSave(endpoint, key, protocol, sendModel) { return nativeJob('openModelsServerSave', String(endpoint || ''), String(key || ''), String(protocol || 'openai'), sendModel === true); },
     openModelsServerClearKey() { return nativeJob('openModelsServerClearKey'); },
+    qwenKeyStatus() {
+      try { return N.qwenKeyStatus ? JSON.parse(N.qwenKeyStatus()) : { ok: false, models: {} }; }
+      catch (_) { return { ok: false, models: {} }; }
+    },
+    qwenKeySave(model, key) {
+      const value = String(key || '');
+      if (value.length > 4096 || /[\u0000-\u001f\u007f]/.test(value)) return Promise.reject(new Error('Qwen API key must be at most 4096 characters and contain no control characters.'));
+      return nativeJob('qwenKeySave', String(model || ''), value);
+    },
+    qwenKeyClear(model) { return nativeJob('qwenKeyClear', String(model || '')); },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
       return new Promise((res, rej) => {
@@ -167,7 +177,7 @@
       try {
         const s = JSON.parse(N.status());
         if (!s.ready) return s.error ? { ok: false, label: 'Engine error', error: s.error } : { ok: false, starting: true, label: 'Engine starting…' };
-        const p = s.providers || {}, core = ['groq', 'gemini', 'openrouter'].filter(k => p[k]).length;
+        const p = s.providers || {}, core = Object.values(p).some(Boolean);
         if (!core) return { ok: false, label: 'No API keys', hint: 'ADARSH Controller ke Keys & settings mein provider key set karo.' };
         return { ok: true, label: 'On-device engine', providers: p };
       } catch (e) { return { ok: false, starting: true, label: 'Engine starting…' }; }

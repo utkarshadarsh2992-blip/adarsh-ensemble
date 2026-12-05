@@ -30,15 +30,17 @@ def catalog() -> dict:
         provider = config.PROVIDERS.get(spec.provider)
         is_disabled = config.base_label(str(alias)) in disabled or str(alias) in disabled
         ready = bool(provider and provider.slots()) and not is_disabled
+        metadata = dict(getattr(spec, "extra", {}) or {})
         rows.append({
             "id": str(alias),
-            "name": str(alias),
+            "name": str(metadata.get("catalog_name") or alias),
             "provider": str(spec.provider),
             "model": str(spec.model),
             "ready": ready,
+            "primary": bool(metadata.get("primary", False)),
             "reason": "disabled" if is_disabled else ("key_missing" if not ready else ""),
         })
-    rows.sort(key=lambda row: (row["id"] != "gpt-oss-120b", row["provider"], row["name"].lower()))
+    rows.sort(key=lambda row: (not row["primary"], row["id"] != "gpt-oss-120b", row["provider"], row["name"].lower()))
     return {"ok": True, "models": rows}
 
 

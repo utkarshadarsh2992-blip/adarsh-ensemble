@@ -61,6 +61,22 @@ class AdarshBridge(
         if (ok()) Engine.openModelsServerClearKey(id) { result, error -> deliver(id, result, error) }
         else deliver(id, null, "Untrusted page")
     }
+
+    /** Optional app-local Qwen credentials. Native responses expose presence only; values never reach JS. */
+    @JavascriptInterface
+    fun qwenKeyStatus(): String = if (ok()) Engine.qwenKeyStatus() else denied
+
+    @JavascriptInterface
+    fun qwenKeySave(id: String, model: String, key: String) {
+        if (ok()) Engine.qwenKeySave(id, model, key) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    @JavascriptInterface
+    fun qwenKeyClear(id: String, model: String) {
+        if (ok()) Engine.qwenKeyClear(id, model) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
     /** Startup animation (07-splash.js): dark system bars while it is on screen, the normal ones after it. */
     @JavascriptInterface
     fun bootBars(dark: Boolean) { if (ok()) MainActivity.bootBars(dark) }
