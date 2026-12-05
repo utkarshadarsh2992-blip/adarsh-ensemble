@@ -15,28 +15,54 @@ const enabledAbilities = () => ABILITIES.filter(a => isOn(a.id)).map(a => a.id);
 
 const App = (() => {
   let view = 'chat'; const root = () => $('#phone');
-  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy']];
-  const TITLES = { today: 'Today', tasks: 'Tasks', work: 'Work', alarms: 'Alarms & timers', notes: 'Notes', library: 'Memory', philosophy: 'Philosophy', settings: 'Settings' };
+  const NAV = [['chat', 'chat', 'Chat'], ['today', 'sun', 'Today'], ['goals', 'target', 'Goals'], ['tasks', 'tasks', 'Tasks'], ['work', 'book', 'Work'], ['alarms', 'cal', 'Alarms & timers'], ['notes', 'file', 'Notes'], ['library', 'brain', 'Memory'], ['philosophy', 'sparkle', 'Philosophy'], ['news', 'globe', 'News'], ...(Site.isEnabled() ? [['site', 'globe', 'Website']] : [])];
+  const TITLES = { today: 'Today', goals: 'Goals', usage: 'API usage', news: 'News', site: 'Website', tasks: 'Tasks', work: 'Work', alarms: 'Alarms & timers', notes: 'Notes', library: 'Memory', philosophy: 'Philosophy', settings: 'Settings' };
   const BUILD = {};
   let q = '';
 
+  let themeSeen = '', themeTimer = 0;
   function applyTheme() {
     const r = document.documentElement; const t = S.settings.theme;
+    const key = t + '|' + S.settings.font;
+    if (themeSeen && themeSeen !== key) {   /* a grade change cross-fades instead of flashing */
+      r.classList.add('theme-anim'); clearTimeout(themeTimer);
+      themeTimer = setTimeout(() => r.classList.remove('theme-anim'), 450);
+    }
+    themeSeen = key;
     if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t); else r.removeAttribute('data-theme');
     r.setAttribute('data-font', S.settings.font);
   }
+  /* The glide-in plays once per navigation; redraws of an open screen (a toggle, a refresh) never replay it. */
+  let navTimer = 0;
+  function navIn(el) {
+    if (!el) return;
+    $$('.view.nav-in').forEach(v => v.classList.remove('nav-in'));
+    void el.offsetWidth; el.classList.add('nav-in');
+    clearTimeout(navTimer); navTimer = setTimeout(() => el.classList.remove('nav-in'), 700);
+  }
   function show(name) {
-    view = name; $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
+    if (name === 'site' && !Site.isEnabled()) return;
+    const prev = view;
+    if (prev === 'site' && name !== 'site') Site.suspend();
+    view = name;
+    if (prev !== name) document.documentElement.setAttribute('data-nav', name === 'chat' ? 'back' : 'fwd');
+    $$('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
+    if (prev !== name) navIn($('#v-' + name));
     if (name === 'settings' && BackgroundVoice.active()) BackgroundVoice.stop('Settings opened. Restart background voice after changes.');
     drawer(false); if (name !== 'chat') build(name); else Chat.renderThread();
     drawerList();
+    if (prev !== name) Bus.emit('view:changed', { view: name, previous: prev });
   }
-  function build(name) {
-    const el = $('#v-' + name); el.textContent = '';
+  /* keep: a redraw of the screen already open keeps its scroll position (no jump to the top and back) */
+  function build(name, keep = false) {
+    const el = $('#v-' + name);
+    const prior = keep ? (($('#v-' + name + ' .scroll') || {}).scrollTop || 0) : 0;
+    el.textContent = '';
     const body = h('div', { class: 'scroll pad' }, h('div', { class: 'stack' }));
     const stack = body.firstChild;
-    el.append(h('header', { class: 'hdr pad' }, ibtn('back', 'Back to chat', () => show('chat')), h('h1', {}, TITLES[name]), name === 'settings' ? h('span') : ibtn('sliders', 'Settings', () => show('settings'))), body);
-    BUILD[name](stack, () => build(name));
+    el.append(h('header', { class: 'hdr pad' }, ibtn('back', 'Back to chat', () => { if (name === 'site' && Site.back()) return; show('chat'); }), h('h1', {}, TITLES[name]), name === 'settings' ? h('span') : ibtn('sliders', 'Settings', () => show('settings'))), body);
+    BUILD[name](stack, () => build(name, true));
+    if (prior) body.scrollTop = prior;
   }
   function drawer(open) {
     root().classList.toggle('open', open);
@@ -111,9 +137,19 @@ const App = (() => {
 
   /* ================= Tasks ================= */
   ['tasks', 'work', 'alarms', 'notes'].forEach(k => { BUILD[k] = ProductivityViews[k]; });
-  Bus.on('records:changed', () => { drawerList(); if (['tasks', 'work', 'alarms', 'notes', 'today', 'library'].includes(view)) build(view); });
+  Bus.on('records:changed', () => { drawerList(); if (['tasks', 'work', 'alarms', 'notes', 'today', 'library'].includes(view)) build(view, true); });
+  /* ================= Mission, retained local usage history, and news views ================= */
+  BUILD.goals = (st, redraw) => Mission.view(st, redraw);
+  BUILD.usage = (st, redraw) => Usage.view(st, redraw);
+  BUILD.news = (st, redraw) => News.view(st, redraw);
+  BUILD.site = (st) => Site.view(st);
+  Bus.on('mission:changed', () => {
+    if (view === 'today') build('today', true);
+    if (view !== 'goals') return;
+    build('goals', true);
+  });
 
-  Bus.on('missions:changed', () => { if (view === 'tasks') build('tasks'); });
+  Bus.on('missions:changed', () => { if (view === 'tasks') build('tasks', true); });
 
   /* ================= Memory ================= */
   BUILD.library = (st, redraw) => {
@@ -158,10 +194,41 @@ const App = (() => {
     st.append(label('Assistant'), h('div', { class: 'grp' },
       navItem('sliders', 'Answer source', ({ auto: 'Auto', manual: 'Manual', hybrid: 'Hybrid' })[S.settings.source || 'auto'], () => Chat.sourceSheet()),
       navItem('edit', 'Reply style', replySummary(), replySheet),
-      swItem('globe', 'Built-in web search', '', () => S.settings.webSearch !== false, v => { S.settings.webSearch = v; toast(v ? 'Web search on' : 'Web search off'); }),
-      swItem('search', 'Research sources', '14 providers', () => S.settings.research !== false, v => { S.settings.research = v; toast(v ? 'Sources on' : 'Sources off'); }),
+      swItem('globe', 'Built-in web search', 'Chat aur Adarsh Live Google Search', () => S.settings.webSearch !== false, v => { S.settings.webSearch = v; toast(v ? 'Web search on' : 'Web search off'); }),
+      swItem('search', 'Research sources', '', () => S.settings.research !== false, v => { S.settings.research = v; toast(v ? 'Sources on' : 'Sources off'); }),
       navItem('book', 'Lessons', '', () => Lessons.listSheet()),
-      navItem('mic', 'Voice & language', (S.settings.voiceEngine === 'device' ? 'Phone' : (S.settings.voiceName || 'Orus')) + ' · ' + S.settings.lang, voiceSheet)));
+      navItem('mic', 'Voice & language', (S.settings.voiceEngine === 'device' ? 'Phone' : (S.settings.voiceName || 'Orus')) + ' · ' + S.settings.lang, voiceSheet),
+      swItem('mic', 'Hey Adarsh', wakeWordSummary(), () => WakeWord.status().enabled, v => {
+        const state = WakeWord.setEnabled(v);
+        toast(state.message || (v ? 'Hey Adarsh on' : 'Hey Adarsh off'));
+        redraw();
+      })));
+    st.append(label('Qwen'), h('div', { class: 'grp' },
+      navItem('shield', 'Qwen API keys', 'Optional · encrypted app-local', qwenKeySheet),
+      navItem('server', 'Other models', 'Full registered provider list', otherModelsSheet),
+      swItem('code', 'Automatic code review', 'Foreground idle · one chunk per app session', () => S.settings.autoCodeReview !== false, v => {
+        S.settings.autoCodeReview = v; toast(v ? 'Automatic code review on' : 'Automatic code review off');
+        if (!v) SourceReview.cancelAutomatic();
+      }),
+      navItem('search2', 'App source review', sourceReviewSummary(), sourceReviewSheet)));
+    /* permission dialogs and the native service report state later; keep the switch text current without a redraw */
+    const wakeEl = [...st.querySelectorAll('[role=switch]')].find(n => /Hey Adarsh/.test(n.textContent));
+    if (wakeEl) {
+      const off = Bus.on('wake-word-status', ws => {
+        if (!wakeEl.isConnected) { off(); return; }
+        wakeEl.setAttribute('aria-checked', String(!!ws.enabled));
+        const sm = wakeEl.querySelector('small'); if (sm) sm.textContent = wakeWordSummary(ws);
+      });
+    }
+    st.append(label('Learning'), h('div', { class: 'grp' },
+      navItem('sparkle', 'Standard style', Learn.styleName(), () => Learn.styleSheet(redraw)),
+      swItem('ask', 'Check questions', '', () => S.settings.checks !== false, v => { S.settings.checks = v; toast(v ? 'Check questions on' : 'Check questions off · naye shabd phir bhi save honge'); }),
+      navItem('book', 'Seekhe shabd', (S.vocab || []).length + ' shabd', () => Learn.vocabSheet())));
+    st.append(label('Goals & briefing'), h('div', { class: 'grp' },
+      navItem('target', 'Goals', ((n, m) => n + (n === 1 ? ' goal' : ' goals') + ' · ' + m + (m === 1 ? ' project' : ' projects'))(Mission.goals().length, Mission.projects().length), () => show('goals')),
+      navItem('shield', 'Briefing privacy', S.settings.briefingConsent ? 'Allowed' : 'Not set', () => Briefing.privacySheet(() => redraw()))));
+    st.append(label('News'), h('div', { class: 'grp' },
+      navItem('globe', 'News dashboard', News.summary(), () => show('news'))));
     st.append(label('System'), h('div', { class: 'grp' },
       navItem('refresh', 'App updates', '', () => MobileUpdates.open())));
     st.append(label('Alerts'), h('div', { class: 'grp' },
@@ -179,7 +246,8 @@ const App = (() => {
     st.append(label('Security'), h('div', { class: 'grp' },
       navItem('lock', 'App lock (PIN)', S.lock ? 'On' : 'Off', () => Lock.manage(redraw)),
       S.lock ? swItem('shield', 'App chhupne par lock', '30 s', () => S.settings.lockOnHide, v => { S.settings.lockOnHide = v; }) : null,
-      window.AdarshKeys ? navItem('lock', 'API keys', keysSummary(), keysSheet) : null,
+      window.AdarshNative && window.ADARSH_BACKEND && window.ADARSH_BACKEND.controllerStatus
+        ? navItem('server', 'ADARSH Control Center', controllerSummary(), controllerSheet) : null,
       navItem('server', 'Connection', Backend.isNative() ? 'On-device' : Backend.isDemo() ? 'Demo' : (S.conn.url || 'Server'), connSheet)));
     st.append(label('Data'), h('div', { class: 'grp' },
       navItem('download', 'Export data', '', exportSheet),
@@ -191,6 +259,18 @@ const App = (() => {
     if (build) st.append(h('div', { class: 'buildline' }, 'ADARSH v' + build));
 
   };
+  function wakeWordSummary(s = WakeWord.status()) {
+    const eng = s.engine === 'system' ? 'phone speech service' : 'on-device';
+    if (s.state === 'unsupported' || s.supported === false) return s.message || 'Is phone par speech recognizer nahi mila';
+    if (s.state === 'permission_required') return 'Mic permission chahiye · ' + (s.message || '');
+    if (s.state === 'notification_required') return 'Notifications allow karo · standby notice ke liye';
+    if (s.state === 'busy') return 'Pehle chal rahi voice/dictation band karo';
+    if (s.state === 'error') return s.message || 'Wake word ruk gaya · dobara on karo';
+    if (s.state === 'paused') return 'On · voice chal rahi hai, abhi ruka hua';
+    if (s.state === 'triggered') return 'On · Hey Adarsh suna';
+    if (s.active) return 'On · “Hey Adarsh” bolo · ' + eng;
+    return s.enabled ? (s.message || 'On · shuru ho raha hai') : 'Off · on karke “Hey Adarsh” bolo';
+  }
   function nameSheet() {
     sheet({ title: 'Your name', build(b, close) {
       const i = h('input', { type: 'text', value: S.settings.name || '', 'aria-label': 'Name' });
@@ -211,13 +291,148 @@ const App = (() => {
       b.append(h('p', { class: 'muted' }, 'AI edit kar sakta hai · delete, keys aur PIN kabhi nahi.'));
     } });
   }
+  function controllerState() {
+    try { return window.ADARSH_BACKEND.controllerStatus(); } catch (e) { return { linked: false, revision: 0 }; }
+  }
+  function controllerSummary() {
+    const state = controllerState();
+    return state.linked ? 'Paired · revision ' + (state.revision || 0) : 'Not paired';
+  }
+  function controllerSheet() {
+    const native = window.ADARSH_BACKEND;
+    sheet({ title: 'ADARSH Control Center', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' });
+      const code = h('input', { type: 'text', maxlength: '128', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+        placeholder: 'One-time pairing code', 'aria-label': 'One-time pairing code' });
+      const pairButton = h('button', { class: 'btn pri', style: 'flex:1', on: { click: async () => {
+        const value = code.value.trim();
+        if (!value) { status.textContent = 'PWA se one-time pairing code paste karo.'; code.focus(); return; }
+        code.value = ''; pairButton.disabled = true; status.textContent = 'Secure pairing chal rahi hai…';
+        try {
+          const result = await native.controllerPair(value);
+          status.textContent = result && result.ok
+            ? 'Phone pair hua · config revision ' + (result.revision || 0) + ' agle request se apply hoga.'
+            : (result && result.error) || 'Pairing nahi hui.';
+        } catch (e) { status.textContent = 'Pairing nahi hui. Code expiry check karke dobara try karo.'; }
+        finally { pairButton.disabled = false; }
+      } } }, 'Pair phone');
+      const syncButton = h('button', { class: 'btn ghost', style: 'flex:1', on: { click: async () => {
+        syncButton.disabled = true; status.textContent = 'Config aur prompt-free usage sync ho raha hai…';
+        try {
+          const result = await native.controllerSync();
+          status.textContent = result && result.ok
+            ? 'Sync hua · revision ' + (result.revision || 0) + ' · controls active requests ke baad apply honge.'
+            : (result && result.error) || 'Sync fail hua; last-known-good config chalti rahegi.';
+        } catch (e) { status.textContent = 'Sync fail hua; last-known-good config chalti rahegi.'; }
+        finally { syncButton.disabled = false; }
+      } } }, 'Sync now');
+      const state = controllerState();
+      status.textContent = state.linked
+        ? 'Paired · revision ' + (state.revision || 0) + (state.config_cached ? ' · cached config ready' : '')
+        : 'Not paired.';
+      b.append(status, code, h('div', { class: 'frow' }, pairButton, syncButton));
+    } });
+  }
+  function qwenKeyStatus() {
+    try { return Backend.qwenKeyStatus ? Backend.qwenKeyStatus() : { ok: false, models: {} }; }
+    catch (_) { return { ok: false, models: {} }; }
+  }
+  function qwenKeySheet() {
+    sheet({ title: 'Qwen API keys', tall: true, build(b) {
+      const note = h('p', { class: 'muted' }, 'Keys encrypted app-local hain. Raw key ya Bearer key accepted hai; key chat, export, localStorage ya AI prompts mein nahi jaati.');
+      const state = h('p', { class: 'muted', role: 'status' }, 'Status check ho raha hai…');
+      const rows = [];
+      const paint = (outcome = '') => {
+        const models = (qwenKeyStatus() || {}).models || {};
+        state.textContent = (outcome ? outcome + ' ' : '') + 'Qwen 3.8 27B: ' + (models['own-qwen27'] ? 'key saved' : 'not configured') + ' · Qwen 3.6 35B: ' + (models['own-qwen35'] ? 'key saved' : 'not configured');
+        rows.forEach(row => { row.input.value = ''; row.input.placeholder = models[row.model] ? 'Saved · enter a replacement key' : 'Paste API key (raw or Bearer …)'; row.clear.disabled = !models[row.model]; });
+      };
+      const add = (model, name) => {
+        const input = h('input', { type: 'password', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '4096', 'aria-label': name + ' API key' });
+        const saveBtn = h('button', { class: 'btn pri', on: { click: async () => {
+          const value = input.value;
+          if (!value.trim()) { state.textContent = 'Key paste karo ya Clear dabao.'; input.focus(); return; }
+          saveBtn.disabled = true; state.textContent = name + ' key save ho rahi hai…';
+          let outcome = '';
+          try { const r = await Backend.qwenKeySave(model, value); outcome = r && r.ok ? name + ' key saved securely.' : ((r && r.error) || 'Key save nahi hui.'); }
+          catch (e) { outcome = 'Key save nahi hui.'; }
+          finally { saveBtn.disabled = false; paint(outcome); }
+        } } }, 'Save');
+        const clear = h('button', { class: 'btn ghost', disabled: true, on: { click: async () => {
+          clear.disabled = true; state.textContent = name + ' key clear ho rahi hai…';
+          let outcome = '';
+          try { const r = await Backend.qwenKeyClear(model); outcome = r && r.ok ? name + ' key cleared.' : ((r && r.error) || 'Key clear nahi hui.'); }
+          catch (e) { outcome = 'Key clear nahi hui.'; }
+          finally { paint(outcome); }
+        } } }, 'Clear');
+        const row = { model, input, clear };
+        rows.push(row);
+        b.append(h('div', { class: 'fld' }, h('label', { class: 'l' }, name), input, h('div', { class: 'frow' }, saveBtn, clear)));
+      };
+      b.append(note, state);
+      add('own-qwen27', 'Qwen 3.8 27B'); add('own-qwen35', 'Qwen 3.6 35B');
+      paint();
+    } });
+  }
+  function otherModelsSheet() {
+    sheet({ title: 'Other models', tall: true, build(b, close) {
+      const status = h('p', { class: 'muted', role: 'status' }, 'Loading registered models…');
+      const list = h('div', { class: 'grp' }); b.append(status, list);
+      Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} }).then(result => {
+        const models = Array.isArray(result && result.models) ? result.models : [];
+        if (!models.length) { status.textContent = 'No registered models returned.'; return; }
+        status.textContent = 'Legacy and additional registry choices remain available here.';
+        models.forEach(m => {
+          const selected = String(S.settings.mainModel || '') === String(m.id || '');
+          list.append(h('button', { class: 'item', disabled: m.ready !== true, 'aria-pressed': String(selected), on: { click: () => {
+            S.settings.mainModel = String(m.id || ''); S.settings.mainModelName = String(m.name || m.id || '');
+            if (Modes.current().id !== 'standard') Modes.set('standard');
+            save(); Bus.emit('main-model:changed', m); close(); toast('Model selected: ' + S.settings.mainModelName);
+          } } }, icon('server'), h('span', { class: 't' }, h('b', {}, m.name || m.id), h('small', {}, (m.provider || 'Provider') + (m.ready === false ? ' · unavailable' : ''))), selected ? icon('check', 's') : null));
+        });
+      }).catch(e => { status.textContent = e && e.message ? e.message : 'Provider catalog unavailable.'; });
+    } });
+  }
+  function sourceReviewSummary(r = SourceReview.cached()) {
+    if (!r) return 'Not checked';
+    if (r.ok === false) return r.error || 'Unavailable';
+    const status = String(r.status || 'ready').replace(/_/g, ' ');
+    return status + ' · ' + Number(r.reviewedChunks || r.reviewed || 0) + '/' + Number(r.totalChunks || r.total || 0) + ' chunks' +
+      (r.snapshot ? ' · ' + String(r.snapshot).slice(0, 8) : '');
+  }
+  function sourceReviewSheet() {
+    sheet({ title: 'App source review', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' }, 'Status check ho raha hai…');
+      const report = h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.45;max-height:360px;overflow:auto' });
+      const run = h('button', { class: 'btn pri', on: { click: async () => {
+        run.disabled = true; status.textContent = 'Review running · dono Qwen models, bounded source snapshot…';
+        const r = await SourceReview.run(true); render(r); run.disabled = false;
+      } } }, 'Run review now');
+      const render = (r) => {
+        r = r || {};
+        status.textContent = sourceReviewSummary(r) + (Number(r.failures || 0) ? ' · ' + Number(r.failures) + ' failed attempts' : '');
+        const lines = ['Model proposals · untested. ' + (r.auditComplete === true ? 'Packaged source coverage complete; not a bug-free guarantee.' : 'Partial scan; not a complete audit.')];
+        if (r.coverage && typeof r.coverage === 'object') lines.push('Coverage: ' + Object.entries(r.coverage).map(([k, v]) => k + '=' + String(v)).join(' · '));
+        if (Array.isArray(r.findings)) r.findings.forEach((f, i) => lines.push('Finding ' + (i + 1) + ': ' + (typeof f === 'string' ? f : (f && (f.text || f.summary || f.title)) || JSON.stringify(f))));
+        if (Array.isArray(r.reports)) r.reports.forEach((row, i) => lines.push('Proposal ' + (i + 1) + ': ' +
+          (typeof row === 'string' ? row : row && row.file ?
+            '[' + (row.severity || 'medium') + '] ' + row.file + ':' + row.line + ' · ' + row.model + '\nEvidence: ' + row.evidence + '\nProposal: ' + row.proposal :
+            (row && (row.text || row.summary || row.report)) || JSON.stringify(row))));
+        if (r.note) lines.push(String(r.note));
+        if (r.error) lines.push(String(r.error));
+        report.textContent = lines.join('\n\n') || 'No findings or reports yet. A partial scan is not marked complete.';
+      };
+      b.append(h('p', { class: 'muted' }, 'App code is sent to your Qwen servers; keys and private data excluded.'), status, report, run);
+      SourceReview.status().then(render);
+    } });
+  }
   function architectureSheet() {
     sheet({ title: 'Architecture · read-only', tall: true, build(b) {
       const output = h('div', {}, h('p', {}, 'Reference padh raha hoon…')); b.append(output);
       Backend.send({ architecture: true, mode: Modes.current().id, access: Productivity.access() }, { onProgress: () => {} }).then(r => {
         output.replaceChildren(); const d = Array.isArray(r) ? r[0] : r;
         if (!d || !d.reference) { output.append(h('p', {}, (d && d.text) || 'Is backend mein reference available nahi hai.')); return; }
-        output.append(h('p', {}, 'Code read-only reference. Koi write, deploy ya arbitrary file access nahi.'), h('p', { class: 'muted' }, 'Selected mode: ' + Modes.current().name));
+        output.append(h('p', {}, 'Read-only.'), h('p', { class: 'muted' }, 'Selected mode: ' + Modes.current().name));
         (d.reference.modules || []).forEach(m => output.append(h('div', { class: 'item' }, h('span', { class: 't' }, h('b', {}, m.path), h('small', {}, m.purpose)))));
         output.append(h('details', {}, h('summary', {}, 'Model plans / voice / boundaries'), h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px' }, JSON.stringify(d.reference, null, 2))));
       }).catch(e => output.replaceChildren(h('p', {}, 'Reference nahi khula: ' + e.message)));
@@ -286,14 +501,18 @@ const App = (() => {
          The row is always shown, so a build that cannot reach the native bridge still shows the switch and says why. */
       const liveNative = !!(window.AdarshNative && (window.AdarshNative.liveStart || window.AdarshNative.liveProbe));
       const livePick = h('select', { 'aria-label': 'Adarsh Live model', style: 'width:100%;padding:12px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit',
-        on: { change: () => { S.settings.liveModel = livePick.value; save(); } } },
+        on: { change: () => { S.settings.liveModel = livePick.value; save(); liveHelp.textContent = liveModelHelp(); } } },
         (typeof LIVE_MODELS !== 'undefined' ? LIVE_MODELS : []).map(([v, l]) => { const o = h('option', { value: v }, l); if ((S.settings.liveModel || 'auto') === v) o.selected = true; return o; }));
+      const liveModelHelp = () => {
+        return liveNative ? '' : 'Browser preview · audio sirf Android app mein.';
+      };
+      const liveHelp = h('p', { class: 'muted', hidden: !liveModelHelp() }, liveModelHelp());
       const liveOut = h('p', { class: 'muted' }, liveNative ? '' : 'Sirf Android app mein');
       const liveTest = h('button', { class: 'btn ghost', on: { click: () => {
         if (!liveNative) { liveOut.textContent = 'Adarsh Live sirf Android app mein chalta hai.'; return; }
         liveOut.textContent = 'Testing…';
         const lines = [];
-        Live.start({ onState: (s, m, ev) => { if (s === 'connecting' && ev && ev.attempt) liveOut.textContent = 'Connecting ' + ev.attempt + '/' + ev.total; if (s === 'listening') { lines.push('Live on' + (m ? ' · ' + m : '')); liveOut.textContent = lines.join(' · '); } },
+        Live.start({ onState: (s, m, ev) => { if (s === 'connecting' && ev && ev.attempt) liveOut.textContent = ev.attempt > 1 ? 'Connecting… retry' : 'Connecting…'; if (s === 'listening') { lines.push('Live on' + (m ? ' · ' + m : '')); liveOut.textContent = lines.join(' · '); } },
           onProbe: (m) => { lines.push('Key: ' + m); liveOut.textContent = lines.join(' · '); },
           onNotice: (m) => { lines.push(m); liveOut.textContent = lines.join(' · '); },
           onRole: (r, l) => { if (r && l) { lines.push(l); liveOut.textContent = lines.join(' · '); } },
@@ -304,8 +523,9 @@ const App = (() => {
       } } }, 'Test');
       const liveBlock = [
         h('div', { class: 'grp' },
-          swItem('voice', 'Adarsh Live', 'Live voice', () => S.settings.adarshLive === true, v => { S.settings.adarshLive = v; if (!v && typeof Live !== 'undefined' && Live) Live.stop(); })),
-        S.settings.adarshLive ? h('div', { class: 'fld' }, h('label', { class: 'l' }, 'Live model'), livePick, h('div', { class: 'inline' }, liveTest, liveOut)) : null
+          swItem('voice', 'Adarsh Live', 'Google Gemini Live', () => S.settings.adarshLive === true, v => { S.settings.adarshLive = v; if (!v && typeof Live !== 'undefined' && Live) Live.stop(); })),
+        h('div', { class: 'fld' }, h('label', { class: 'l' }, 'Adarsh Live model'), livePick, liveHelp),
+        S.settings.adarshLive ? h('div', { class: 'inline' }, liveTest, liveOut) : null
       ];
       const kids = [
         swItem('speaker', 'Chat jawab bolkar sunao', '', () => S.settings.speak, v => { S.settings.speak = v; if (!v) TTS.stop(); }),
@@ -353,77 +573,19 @@ const App = (() => {
         '');
     } });
   }
-  function keysSummary() {
-    const K = window.AdarshKeys, st = K.status(); const ok = id => !!(st[id] && st[id].set);
-    /* a Cloudflare slot counts when it has a token and an Account ID (its own, or slot 1's) */
-    const slotOk = (g, n) => ok(K.slotId(g.base, n)) && (!g.idBase || ok(K.slotId(g.idBase, n)) || ok(g.idBase));
-    let providers = 0, keys = 0;
-    (K.groups || []).forEach(g => { const c = [1, 2, 3].filter(n => slotOk(g, n)).length; keys += c; if (c) providers++; });
-    return providers ? providers + '/5 providers · ' + keys + ' keys' : 'No keys';
-  }
-  function keysSheet() {
-    // Save / Delete keep the sheet open: it redraws in place (same open groups, same scroll), so several keys can be
-    // saved one after another without going back each time.
-    sheet({ title: 'API keys', tall: true, build(b) { render(true); function render(first) {
-      const K = window.AdarshKeys, st = K.status();
-      if (first && st._notice) toast(st._notice);
-      const keepOpen = new Set([...b.querySelectorAll('details.keygrp')].filter(d => d.open).map(d => d.getAttribute('data-g')));
-      const scrollers = [b, b.parentElement].filter(Boolean).map(el => [el, el.scrollTop]);
-      b.textContent = '';
-      b.append(h('p', { class: 'muted' }, 'Encrypted on this phone · 3 keys per provider, 1 → 2 → 3'));
-      const done = (r, msg) => { if (r && r.ok) { toast(msg); render(false); if (view === 'settings') build('settings'); } else toast((r && r.error) || 'Failed'); };
-      const field = (id, label, plain) => {
-        const cur = st[id] || {};
-        return h('input', { type: plain ? 'text' : 'password', placeholder: cur.set ? label + ': saved (' + cur.hint + '). Paste to replace' : 'Paste ' + label, 'aria-label': label, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
-      };
-      (K.groups || []).forEach(g => {
-        const anySet = [1, 2, 3].some(n => (st[K.slotId(g.base, n)] || {}).set);
-        const open = first ? (anySet || g.name === 'Groq') : keepOpen.has(g.name);
-        const box = h('details', { class: 'keygrp', 'data-g': g.name, open: open ? '' : null },
-          h('summary', { class: 'l' }, g.name + ' · ' + [1, 2, 3].filter(n => (st[K.slotId(g.base, n)] || {}).set).length + '/3'));
-        [1, 2, 3].forEach(n => {
-          const keyId = K.slotId(g.base, n), idId = g.idBase ? K.slotId(g.idBase, n) : null;
-          const keyIn = field(keyId, g.name + (g.idBase ? ' token ' : ' key ') + n, false);
-          const idIn = idId ? field(idId, g.name + ' Account ID ' + n, true) : null;
-          const isSet = (st[keyId] || {}).set || (idId && (st[idId] || {}).set);
-          const kids = [h('label', { class: 'l' }, 'Key ' + n), keyIn];
-          if (idIn) kids.push(idIn);
-          kids.push(h('div', { class: 'frow' },
-              h('button', { class: 'btn pri', style: 'flex:1', on: { click: () => {
-                const v = keyIn.value.trim(), acc = idIn ? idIn.value.trim() : '';
-                if (!v && !acc) return toast('Key paste karo');
-                let r = { ok: true };
-                if (acc) r = K.save(idId, acc);
-                if (r && r.ok && v) r = K.save(keyId, v);
-                done(r, g.name + ' key ' + n + ' saved');
-              } } }, 'Save'),
-              isSet ? h('button', { class: 'btn ghost', style: 'flex:1', on: { click: () => {
-                let r = (st[keyId] || {}).set ? K.remove(keyId) : { ok: true };
-                if (r && r.ok && idId && (st[idId] || {}).set) r = K.remove(idId);
-                done(r, g.name + ' key ' + n + ' deleted');
-              } } }, 'Delete') : null));
-          box.append(...kids);
-        });
-        b.append(box);
-      });
-      K.providers.filter(p => !p.group).forEach(p => {
-        const cur = st[p.id] || {};
-        const inp = field(p.id, p.name, p.plain);
-        b.append(h('label', { class: 'l' }, p.name + ' · ' + p.url), inp,
-          h('div', { class: 'frow' },
-            h('button', { class: 'btn pri', style: 'flex:1', on: { click: () => { const v = inp.value.trim(); if (!v) return toast('Paste a key first'); done(K.save(p.id, v), p.name + ' key saved'); } } }, 'Save'),
-            cur.set ? h('button', { class: 'btn ghost', style: 'flex:1', on: { click: () => done(K.remove(p.id), p.name + ' key deleted') } }, 'Delete') : null));
-      });
-      const res = h('p', { style: 'white-space:pre-wrap;user-select:text' });
-      b.append(h('button', { class: 'btn ghost', on: { click: async () => {
-        res.textContent = 'Testing…';
-        try { const r = await window.ADARSH_BACKEND.send({ diagnose: true }, {}); res.textContent = String((r && r.text) || '').replace(/\*\*/g, ''); }
-        catch (e) { res.textContent = 'Test failed: ' + e.message; }
-      } } }, 'Test connection'), res);
-      scrollers.forEach(([el, y]) => { el.scrollTop = y; });
-    } } });
-  }
   /* Android: there is no server to point at. Show what the on-device engine is really doing. */
+  const diagnosticText = (r) => {
+    const raw = String((r && r.text) || '').replace(/\*\*/g, '');
+    const configured = Number.isFinite(Number(r && r.models_configured)) ? Number(r.models_configured) : null;
+    const available = Number.isFinite(Number(r && r.models_available)) ? Number(r.models_available) : null;
+    const keys = Number.isFinite(Number(r && r.keys_configured)) ? Number(r.keys_configured) : null;
+    if (configured != null || available != null) {
+      const modelLine = (available == null ? '?' : available) + ' of ' + (configured == null ? '?' : configured) + ' models available';
+      const keyLine = keys == null ? '' : ' · ' + keys + ' key slots set';
+      return modelLine + keyLine + (raw ? '\n' + raw : '');
+    }
+    return raw.replace(/(\d+)\s*\/\s*(\d+)\s*(?:configured\s+)?models?\s*(?:mile|found|available)/i, '$1 of $2 models available');
+  };
   function engineSheet() {
     sheet({ title: 'On-device engine', tall: true, build(b) {
       const B = window.ADARSH_BACKEND, st = B.status ? B.status() : {};
@@ -436,7 +598,7 @@ const App = (() => {
           row('Natural voice', v.gemini ? 'Ready' : v.groq_english ? 'English only' : 'Phone voice'),
           row('Plan', (st.plan_problems || []).length ? st.plan_problems.slice(0, 3).join('; ') : 'Valid')));
       const res = h('p', { style: 'white-space:pre-wrap;user-select:text' });
-      b.append(h('button', { class: 'btn pri', on: { click: async () => { res.textContent = 'Testing…'; try { const r = await B.send({ diagnose: true }, {}); res.textContent = String((r && r.text) || '').replace(/\*\*/g, ''); } catch (e) { res.textContent = 'Test failed: ' + e.message; } } } }, 'Test connection'), res,
+      b.append(h('button', { class: 'btn pri', on: { click: async () => { res.textContent = 'Testing…'; try { const r = await B.send({ diagnose: true }, {}); res.textContent = diagnosticText(r); } catch (e) { res.textContent = 'Test failed: ' + e.message; } } } }, 'Test connection'), res,
         h('button', { class: 'btn ghost', on: { click: () => { Backend.refresh(); toast('Checking…'); } } }, 'Recheck status'));
     } });
   }
@@ -493,7 +655,7 @@ const App = (() => {
         if (lists.chats) lists.chats = lists.chats.filter(c => typeof c.id === 'string' && c.id.length <= 200 && (c.messages === undefined || Array.isArray(c.messages)));
         const legacy = { tasks: 'task', reminders: 'reminder', alarms: 'alarm', timers: 'timer', notes: 'note', work: 'work' };
         const records = Array.isArray(d.records) ? d.records : Object.entries(legacy).flatMap(([key, kind]) => (Array.isArray(d[key]) ? d[key].slice(0, 2000) : []).filter(isObj).map(r => ({ ...r, kind, at: r.at || r.due || 0, created: r.created || r.ts || Date.now() })));
-        confirmSheet({ title: 'Import this backup?', text: 'Chats, memory aur missions replace honge. Records merge honge. PIN aur keys wahi rahenge.', label: 'Import', onYes: () => {
+        confirmSheet({ title: 'Import this backup?', text: 'Chats aur memory replace honge.', label: 'Import', onYes: () => {
           try {
             const r = Productivity.importRecords(records); if (!r.ok) return toast(r.message || r.error || 'Records import fail hua; purana data preserve hai.');
             ['chats', 'memories', 'missions'].forEach(k => { if (Array.isArray(lists[k])) S[k] = lists[k]; });
@@ -502,8 +664,78 @@ const App = (() => {
         } });
       }).catch(() => toast('Backup file padh nahi paya')); t.value = '';
     }
-    if ((t.id === 'f-any' || t.id === 'f-img') && t.files) { [...t.files].forEach(Chat.addFile); t.value = ''; }
+    if ((t.id === 'f-any' || t.id === 'f-img' || t.id === 'f-camera') && t.files) { [...t.files].forEach(Chat.addFile); t.value = ''; }
   });
+
+  let edgeSwipeBound = false;
+  const swipeBlocked = (target) => !!(target && target.closest && target.closest(
+    'button,a,input,textarea,select,[contenteditable="true"],[role="button"],.drawer,.scrim,.shade,.sheet,.pop,.pop-scrim,.voice,.lock'
+  ));
+  function inHorizontalScroller(target, stop) {
+    for (let el = target; el && el !== stop; el = el.parentElement) {
+      if (el.scrollWidth <= el.clientWidth + 4) continue;
+      const overflow = window.getComputedStyle ? window.getComputedStyle(el).overflowX : '';
+      if (/auto|scroll/.test(overflow)) return true;
+    }
+    return false;
+  }
+  function bindNewsEdgeSwipe() {
+    if (edgeSwipeBound) return;
+    edgeSwipeBound = true;
+    let pointerStart = null, touchStart = null;
+    function begin(target, x, y) {
+      const lock = $('#lock'), voice = $('#voice');
+      const closingNews = view === 'news';
+      if (root().classList.contains('open') || document.querySelector('.shade,.pop-scrim') ||
+          (lock && !lock.hidden) || (voice && !voice.hidden) || swipeBlocked(target)) return null;
+      const phone = root(), rect = phone.getBoundingClientRect();
+      const left = rect.width > 0 ? rect.left : 0;
+      const width = rect.width > 0 ? rect.width : (window.innerWidth || 480);
+      const right = rect.width > 0 ? rect.right : (window.innerWidth || 480);
+      const top = rect.height > 0 ? rect.top : 0, bottom = rect.height > 0 ? rect.bottom : Infinity;
+      if (x < left || x > right || y < top || y > bottom || inHorizontalScroller(target, phone)) return null;
+      if (!closingNews && x < left + width / 2) return null;
+      return { x, y, closingNews };
+    }
+    function finish(target, x, y, from, e) {
+      if (!from) return;
+      const dx = x - from.x, dy = y - from.y;
+      const valid = from.closingNews ? dx >= 56 : dx <= -56;
+      if (!valid || Math.abs(dy) > 80 || Math.abs(dx) < Math.abs(dy) * 1.2 || swipeBlocked(target)) return;
+      if (e.cancelable) e.preventDefault();
+      show(from.closingNews ? 'chat' : 'news');
+    }
+    document.addEventListener('pointerdown', e => {
+      pointerStart = null;
+      if (e.isPrimary === false || (e.pointerType && e.pointerType !== 'touch')) return;
+      pointerStart = begin(e.target, e.clientX, e.clientY);
+    }, { passive: true });
+    document.addEventListener('pointerup', e => {
+      const from = pointerStart; pointerStart = null;
+      finish(e.target, e.clientX, e.clientY, from, e);
+    }, { passive: false });
+    document.addEventListener('pointercancel', () => { pointerStart = null; }, { passive: true });
+
+    // Android WebView can cancel pointer events when it classifies a horizontal move as a native gesture.
+    // Keep a Touch Events path as a fallback and claim a clear left-swipe before the browser takes it over.
+    document.addEventListener('touchstart', e => {
+      touchStart = null;
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0]; touchStart = begin(e.target, t.clientX, t.clientY);
+    }, { passive: true });
+    document.addEventListener('touchmove', e => {
+      if (!touchStart || !e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0], dx = t.clientX - touchStart.x, dy = t.clientY - touchStart.y;
+      if (dx < -12 && Math.abs(dx) > Math.abs(dy) * 1.15 && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    document.addEventListener('touchend', e => {
+      const from = touchStart; touchStart = null;
+      const t = e.changedTouches && e.changedTouches[0];
+      if (t) finish(e.target, t.clientX, t.clientY, from, e);
+    }, { passive: false });
+    document.addEventListener('touchcancel', () => { touchStart = null; }, { passive: true });
+  }
+  bindNewsEdgeSwipe();
 
   return { show, drawer, buildDrawer, drawerList, applyTheme, ask, draft, get view() { return view; } };
 })();

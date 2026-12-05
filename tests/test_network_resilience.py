@@ -70,8 +70,11 @@ def delta(text=None, reasoning=None, finish=None):
     return {"choices": [{"index": 0, "delta": d, "finish_reason": finish}]}
 
 
-def plain(text="ok", finish="stop"):
-    return httpx.Response(200, json={"choices": [{"message": {"content": text}, "finish_reason": finish}],
+def plain(text="ok", finish="stop", reasoning=None):
+    message = {"content": text}
+    if reasoning is not None:
+        message["reasoning_content"] = reasoning
+    return httpx.Response(200, json={"choices": [{"message": message, "finish_reason": finish}],
                                      "usage": {"total_tokens": 12}})
 
 
@@ -111,13 +114,44 @@ def test_openrouter_is_streamed_and_the_deltas_become_one_answer():
     s = Server({(NEMO, k("openrouter", 1)): [sse(delta(reasoning="soch raha hu"), delta("Ji "), delta("Sir"),
                                                  delta(finish="stop"), {"choices": [], "usage": {"total_tokens": 40}})]})
     assert run(ask(s, config.use("nemotron-lightning", "judge", ["gpt-oss-20b"]))) == "Ji Sir"
-    assert s.calls[0]["body"]["stream"] is True and s.calls[0]["body"]["max_tokens"] == 3000
+    assert s.calls[0]["body"]["stream"] is True
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & s.calls[0]["body"].keys()
 
 
 def test_nvidia_mistral_is_streamed_and_thinking_deltas_are_dropped():
     s = Server({(MISTRAL, k("nvidia", 1)): [sse(delta(reasoning="lamba soch"), delta("pattern mila"), delta(finish="stop"))]})
     assert run(ask(s, config.use("kimi-k3.1-pro", "pattern_finder", ["gpt-oss-120b"]))) == "pattern mila"
     assert s.calls[0]["body"]["stream"] is True
+
+
+def test_open_models_opt_in_preserves_only_provider_emitted_reasoning_deltas():
+    s = Server({(NEMO, k("openrouter", 1)): [sse(delta(reasoning="explicit provider reasoning"),
+                                                 delta("visible answer"), delta(finish="stop"))]})
+
+    async def call():
+        async with s.client() as client:
+            return await llm.chat_single(client, config.use("nemotron-lightning", "open_models", ()), Q,
+                                         max_tokens=128, retries=0, include_reasoning=True)
+
+    result = run(call())
+    assert result == {"text": "visible answer", "reasoning": "explicit provider reasoning"}
+    assert s.calls[0]["body"]["stream"] is True
+
+
+def test_nonstream_reasoning_field_is_captured_only_when_open_models_opts_in():
+    alias = "gpt-oss-120b"
+    model = config.REGISTRY[alias].model
+    s = Server({(model, k("groq", 1)): [plain("visible answer", reasoning="actual reasoning field"),
+                                          plain("visible answer", reasoning="actual reasoning field")]})
+    spec = config.use(alias, "open_models", ())
+
+    async def call(include_reasoning):
+        async with s.client() as client:
+            return await llm.chat_single(client, spec, Q, max_tokens=128, retries=0,
+                                         include_reasoning=include_reasoning)
+
+    assert run(call(False)) == "visible answer"
+    assert run(call(True)) == {"text": "visible answer", "reasoning": "actual reasoning field"}
 
 
 def test_groq_and_gemini_stay_plain_requests():
@@ -136,8 +170,10 @@ def test_streamed_empty_thinking_answer_gets_the_bigger_retry_on_the_same_key():
     s = Server({(NEMO, k("openrouter", 1)): [sse(delta(reasoning="bahut soch"), delta(finish="length")),
                                              sse(delta("ab jawab"), delta(finish="stop"))]})
     assert run(ask(s, config.use("nemotron-lightning", "judge", ["gpt-oss-20b"]))) == "ab jawab"
-    assert [(x["model"], x["key"], x["body"]["max_tokens"]) for x in s.calls] == [
-        (NEMO, k("openrouter", 1), 3000), (NEMO, k("openrouter", 1), 6000)]
+    assert [(x["model"], x["key"]) for x in s.calls] == [
+        (NEMO, k("openrouter", 1)), (NEMO, k("openrouter", 1))]
+    assert all(not ({"max_tokens", "max_completion_tokens", "max_output_tokens"} & x["body"].keys())
+               for x in s.calls)
 
 
 # ---------------------------------------------------------------- failures move on, never a half answer
@@ -147,6 +183,14 @@ def test_mid_stream_error_event_moves_to_the_next_key():
     s = Server({(NEMO, k("openrouter", 1)): [sse(delta("adha"), err)]})
     assert run(ask(s, config.use("nemotron-lightning", "judge", ["gpt-oss-20b"]))) == "ok"
     assert [(x["model"], x["key"]) for x in s.calls] == [(NEMO, k("openrouter", 1)), (NEMO, k("openrouter", 2))]
+
+
+@pytest.mark.parametrize("finish", ["length", "MAX_TOKENS"])
+def test_complete_only_call_discards_nonempty_truncation_and_uses_next_model(finish):
+    s = Server({(NEMO, k("openrouter", 1)): [plain("partial JSON", finish=finish)]})
+    spec = config.use("nemotron-lightning", "website_builder", ["gpt-oss-20b"])
+    assert run(ask(s, spec, require_complete=True)) == "ok"
+    assert [call["model"] for call in s.calls] == [NEMO, "openai/gpt-oss-20b"]
 
 
 def test_stream_that_just_stops_is_a_network_error_not_a_half_answer():
@@ -203,13 +247,13 @@ GEMINI_FLASH = config.REGISTRY["gemini-3.8-flash"].model
 GPT20 = config.REGISTRY["gpt-oss-20b"].model
 
 
-def test_gemini_flash_waits_200s_and_its_fallback_keeps_the_default():
+def test_gemini_flash_waits_301s_and_its_fallback_keeps_the_default():
     s = Server({(GEMINI_FLASH, k("gemini", n)): [httpx.Response(503, json={"error": {"message": "overloaded"}})]
                 for n in (1, 2, 3)})
     assert run(ask(s, config.use("gemini-3.8-flash", "judge", ["gpt-oss-20b"]))) == "ok"
     waits = {(x["model"], x["key"]): x["read_timeout"] for x in s.calls}
-    assert [waits[(GEMINI_FLASH, k("gemini", n))] for n in (1, 2, 3)] == [200.0, 200.0, 200.0]
-    assert waits[(GPT20, k("groq", 1))] == config.LLM_TIMEOUT_S == 120.0
+    assert [waits[(GEMINI_FLASH, k("gemini", n))] for n in (1, 2, 3)] == [301.0, 301.0, 301.0]
+    assert waits[(GPT20, k("groq", 1))] == config.LLM_TIMEOUT_S == 301.0
 
 
 def test_a_caller_timeout_still_wins_for_every_model():
@@ -218,10 +262,66 @@ def test_a_caller_timeout_still_wins_for_every_model():
     assert {x["read_timeout"] for x in s.calls} == {60.0}
 
 
+def test_chat_enforces_hard_attempt_deadline_then_uses_next_key(monkeypatch):
+    monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, "gemini-3.8-flash", 0.02)
+
+    class DelayedFirstKey:
+        def __init__(self):
+            self.calls = []
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            key = headers["Authorization"].removeprefix("Bearer ")
+            self.calls.append((json["model"], key, timeout))
+            if key == k("gemini", 1):
+                await asyncio.sleep(0.08)  # keep the mock request pending beyond the hard attempt deadline
+            return plain()
+
+    client = DelayedFirstKey()
+    answer = run(llm.chat(client, config.use("gemini-3.8-flash", "judge", ["gpt-oss-20b"]),
+                          Q, max_tokens=128, retries=0))
+
+    assert answer == "ok"
+    assert [(model, key) for model, key, _timeout in client.calls] == [
+        (GEMINI_FLASH, k("gemini", 1)), (GEMINI_FLASH, k("gemini", 2))
+    ]
+
+
+def test_chat_single_timeout_rotates_only_to_another_key_of_the_selected_model(monkeypatch):
+    label = "gpt-oss-120b"
+    model = config.REGISTRY[label].model
+    monkeypatch.setitem(config.REMOTE_MODEL_TIMEOUTS, label, 0.02)
+
+    class DelayedFirstKey:
+        def __init__(self):
+            self.calls = []
+
+        async def post(self, url, json=None, headers=None, timeout=None):
+            key = headers["Authorization"].removeprefix("Bearer ")
+            self.calls.append((json["model"], key))
+            if key == k("groq", 1):
+                await asyncio.sleep(0.08)
+            return plain("selected model answered")
+
+    client = DelayedFirstKey()
+    answer = run(llm.chat_single(client, config.use(label, "open_models", ()), Q,
+                                max_tokens=128, retries=0))
+
+    assert answer == "selected model answered"
+    assert client.calls == [(model, k("groq", 1)), (model, k("groq", 2))]
+
+
+def test_controller_mode_timeout_caps_model_attempts(monkeypatch):
+    monkeypatch.setitem(config.REMOTE_MODE_TIMEOUTS, "math", 45.0)
+    s = Server({(GEMINI_FLASH, k("gemini", 1)): [httpx.Response(503, json={})]})
+    with config.mode_timeout_scope("math"):
+        assert run(ask(s, config.use("gemini-3.8-flash", "judge", ["gpt-oss-20b"]))) == "ok"
+    assert all(44.0 < x["read_timeout"] <= 45.0 for x in s.calls)
+
+
 def test_model_timeouts_setting_is_parsed_per_label_and_shared_by_all_keys(monkeypatch):
     assert config._timeouts("mistral-large-4=300, nemotron-ultra = 240,bad,x=abc,y=0,=5") == {
         "mistral-large-4": 300.0, "nemotron-ultra": 240.0}
     monkeypatch.setitem(config.MODEL_TIMEOUT_S, "kimi-k3.1-pro", 300.0)
     assert config.model_timeout(config.keyed(config.REGISTRY["kimi-k3.1-pro"], 2)) == 300.0
-    assert config.model_timeout(config.REGISTRY["gemini-3.8-flash"]) == 200.0
+    assert config.model_timeout(config.REGISTRY["gemini-3.8-flash"]) == 301.0
     assert config.model_timeout(config.REGISTRY["gpt-oss-120b"]) == config.LLM_TIMEOUT_S

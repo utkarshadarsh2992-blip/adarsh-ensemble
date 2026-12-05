@@ -15,14 +15,22 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.MediaStore
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
+import android.util.Size
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.webkit.ValueCallback
@@ -35,13 +43,27 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
@@ -52,6 +74,15 @@ class MainActivity : AppCompatActivity() {
     private val notifPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { ok ->
+        val wakeToken = pendingWakeWordNotificationToken
+        if (wakeToken >= 0) {
+            pendingWakeWordNotificationToken = -1
+            if (wakeToken == wakeWordGeneration) {
+                if (ok) startWakeWordAfterPermission(wakeToken)
+                else publishWakeWordPermissionError("notification_required", "Enable notifications before turning on wake word")
+                return@registerForActivityResult
+            }
+        }
         val pending = pendingBackground
         if (pending != null && pending.token == backgroundNotificationToken) {
             backgroundPermissionResult(pending.token, ok, "Notification permission is required. Enable app notifications and tap Start again.")
@@ -62,10 +93,27 @@ class MainActivity : AppCompatActivity() {
     private val micPermission = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
     ) { ok -> val cb = micCallback; micCallback = null; cb?.invoke(ok) }
+    @Volatile private var liveCameraGeneration = 0
+    private var pendingLiveCameraToken: Int? = null
+    private var grantedLiveCameraToken: Int? = null
+    private val liveCameraPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val token = pendingLiveCameraToken
+        pendingLiveCameraToken = null
+        if (token == null || token != liveCameraGeneration) return@registerForActivityResult
+        if (!granted) {
+            liveCameraEvent("error", "Camera permission nahi mili. Live voice chalu rahegi.")
+        } else if (!destroyed && pageTrusted && live?.canReceiveVideo() == true) {
+            if (resumed) startLiveCameraNow(token) else grantedLiveCameraToken = token
+        } else {
+            liveCameraEvent("off", "Live session band ho chuka hai; camera start nahi hua.")
+        }
+    }
     private val dictation by lazy { Dictation(this) }
     private var speaker: Speaker? = null
     private var neural: VoiceManager? = null
-    private var live: AdarshLive? = null
+    @Volatile private var live: AdarshLive? = null
     private var pendingLive: JSONObject? = null
     private var updater: UpdateManager? = null
     private var actions: ActionRunner? = null
@@ -75,6 +123,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingBackground: PendingBackground? = null
     private var backgroundAwaitingPermission = false
     private var backgroundNotificationToken = -1
+    private var wakeWordGeneration = 0
+    private var pendingWakeWordPermission = -1
+    private var pendingWakeWordNotificationToken = -1
+    private var dictationWakePaused = false
     // Live voice handoff: while the in-app voice screen is open in Standard mode the page keeps a ready
     // session config here. Back/Home starts the 30-minute background session while this screen is still
     // resumed, which Android requires for a microphone foreground service.
@@ -84,6 +136,34 @@ class MainActivity : AppCompatActivity() {
     @Volatile private var awaitingResult = false
     // <input type=file> (Import data, attachments): the WebView needs a chooser from the app, or the tap does nothing.
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var openModels: OpenModels? = null
+    private val openModelsPicker = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result -> openModels?.onPickerResult(result.resultCode, result.data) }
+    private var cameraFile: File? = null
+    @Volatile private var liveCameraActive = false
+    @Volatile private var liveCameraFront = false
+    private var liveCameraPreviewView: PreviewView? = null
+    private var liveCameraProvider: ProcessCameraProvider? = null
+    private var liveCameraPreviewUseCase: Preview? = null
+    private var liveCameraAnalysisUseCase: ImageAnalysis? = null
+    private var liveCameraExecutor: ExecutorService? = null
+    private val lastLiveCameraFrameAt = AtomicLong(0L)
+    private val cameraCapture = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { resultCode ->
+        val cb = fileCallback; fileCallback = null
+        val source = cameraFile; cameraFile = null
+        awaitingResult = false
+        val saved = resultCode.resultCode == RESULT_OK
+        val result = if (saved && source != null && source.isFile && source.length() > 0L) compressCameraPhoto(source) else null
+        val uri = try { result?.let { FileProvider.getUriForFile(this, "$packageName.updates", it) } } catch (_: Exception) { null }
+        if (uri == null) {
+            source?.delete()
+            if (result != source) result?.delete()
+        } else if (result != source) source?.delete()
+        cb?.onReceiveValue(uri?.let { arrayOf(it) })
+    }
     private val filePicker = registerForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
     ) { r ->
@@ -95,6 +175,97 @@ class MainActivity : AppCompatActivity() {
             else data.data?.let { arrayOf(it) }
         }
         cb?.onReceiveValue(uris)
+    }
+
+    /** Store camera output privately, apply EXIF rotation, and bound both decoded memory and upload size. */
+    private fun compressCameraPhoto(source: File): File? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(source.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+            val decoded = BitmapFactory.decodeFile(source.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            val orientation = try {
+                android.media.ExifInterface(source.absolutePath).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL
+                )
+            } catch (_: Exception) { android.media.ExifInterface.ORIENTATION_NORMAL }
+            val matrix = Matrix()
+            when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                android.media.ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f) }
+                android.media.ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f) }
+            }
+            val oriented = if (matrix.isIdentity) decoded else Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+            if (oriented !== decoded) decoded.recycle()
+            val scale = minOf(1f, 1600f / maxOf(oriented.width, oriented.height).toFloat())
+            val resized = if (scale < 1f) Bitmap.createScaledBitmap(oriented,
+                (oriented.width * scale).toInt().coerceAtLeast(1), (oriented.height * scale).toInt().coerceAtLeast(1), true) else oriented
+            if (resized !== oriented) oriented.recycle()
+            val output = File(source.parentFile, "camera-vision-${System.nanoTime()}.jpg")
+            val ok = FileOutputStream(output).use { resized.compress(Bitmap.CompressFormat.JPEG, 82, it) }
+            if (resized !== oriented) resized.recycle() else oriented.recycle()
+            if (ok && output.length() > 0L) output else { output.delete(); null }
+        } catch (_: Exception) { null }
+    }
+
+    /* The manifest declares CAMERA for Live vision, so Android refuses ACTION_IMAGE_CAPTURE until it is granted. */
+    private val captureCameraPermission = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        awaitingResult = false
+        val cb = fileCallback ?: return@registerForActivityResult
+        if (granted && !destroyed) startCameraCaptureIntent(cb)
+        else { fileCallback = null; cb.onReceiveValue(null); if (!granted) toastCameraDenied() }
+    }
+
+    private fun toastCameraDenied() {
+        try { android.widget.Toast.makeText(this, "Camera permission nahi mili.", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Exception) { }
+    }
+
+    /** Always returns true: once WebView's callback is owned here, returning false makes WebView crash. */
+    private fun launchCameraCapture(cb: ValueCallback<Array<Uri>>): Boolean {
+        fileCallback?.onReceiveValue(null)
+        fileCallback = cb
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            return try {
+                awaitingResult = true
+                captureCameraPermission.launch(Manifest.permission.CAMERA)
+                true
+            } catch (_: Exception) {
+                awaitingResult = false
+                fileCallback = null
+                cb.onReceiveValue(null)
+                true
+            }
+        }
+        startCameraCaptureIntent(cb)
+        return true
+    }
+
+    private fun startCameraCaptureIntent(cb: ValueCallback<Array<Uri>>) {
+        val output = File(File(cacheDir, "updates").apply { mkdirs() }, "camera-input-${System.nanoTime()}.jpg")
+        try {
+            cameraFile = output
+            val uri = FileProvider.getUriForFile(this, "$packageName.updates", output)
+            awaitingResult = true
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, uri).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                clipData = ClipData.newUri(contentResolver, "ADARSH camera photo", uri)
+            }
+            cameraCapture.launch(intent)
+        } catch (_: Exception) {
+            cameraFile = null
+            fileCallback = null
+            output.delete()
+            awaitingResult = false
+            cb.onReceiveValue(null)
+        }
     }
     // Export data: "Save file" writes the JSON wherever the user picks (Downloads, Drive...).
     private var pendingSave: String? = null
@@ -175,8 +346,14 @@ class MainActivity : AppCompatActivity() {
                 waiting
             } else {
                 pendingBackground = null
+                dictationWakePaused = false
+                WakeWordService.resume(this, "dictation")
+                WakeWordService.pause(this, "background_voice")
                 dictation.destroy(); speaker?.stopAll(silent = true); neural?.stop()
-                BackgroundVoiceService.start(this, pending.json).also { backgroundVoiceEvent(it) }
+                BackgroundVoiceService.start(this, pending.json).also {
+                    if (!it.optBoolean("ok")) WakeWordService.resume(this, "background_voice")
+                    backgroundVoiceEvent(it)
+                }
             }
         } catch (_: Exception) {
             pendingBackground = null
@@ -193,6 +370,58 @@ class MainActivity : AppCompatActivity() {
         return granted && nm?.areNotificationsEnabled() == true
     }
 
+    private fun wakeWordError(state: String, message: String) = JSONObject()
+        .put("ok", false).put("enabled", false).put("active", false)
+        .put("supported", WakeWordService.supported(this))
+        .put("onDevice", WakeWordService.status(this).optBoolean("onDevice")).put("phrase", "Hey Adarsh").put("state", state).put("message", message)
+
+    private fun publishWakeWordPermissionError(state: String, message: String) {
+        MainActivity.wakeWordEvent(wakeWordError(state, message).put("type", "status"))
+    }
+
+    /** A wake service may start only from an explicit, resumed-screen switch action after both permissions exist. */
+    private fun continueWakeWordStart(token: Int): JSONObject {
+        if (destroyed || token != wakeWordGeneration) return wakeWordError("off", "Wake word was cancelled")
+        if (!WakeWordService.supported(this)) {
+            return wakeWordError("unsupported", "Is phone par koi speech recognizer nahi mila. Google app / Speech Services install ya enable karo.")
+        }
+        if (!resumed || awaitingResult) return wakeWordError("permission_required", "Keep Adarsh open while wake-word permissions are requested")
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingWakeWordPermission = token
+            askMic { granted ->
+                if (token != wakeWordGeneration) return@askMic
+                pendingWakeWordPermission = -1
+                if (granted) startWakeWordAfterPermission(token)
+                else publishWakeWordPermissionError("permission_required", "Microphone permission was not granted")
+            }
+            return wakeWordError("permission_required", "Microphone permission is required")
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            pendingWakeWordNotificationToken = token
+            askNotifications()
+            return wakeWordError("notification_required", "Notification permission is required for the microphone standby notice")
+        }
+        if (!notificationsReady()) return wakeWordError("notification_required", "Enable Adarsh notifications to show the microphone standby control")
+        if (pendingBackground != null || BackgroundVoiceService.status().optBoolean("active") || live?.active() == true || dictationWakePaused) {
+            return wakeWordError("busy", "Stop the active voice or dictation session before enabling wake word")
+        }
+        return WakeWordService.enable(this)
+    }
+
+    private fun startWakeWordAfterPermission(token: Int) {
+        val result = continueWakeWordStart(token)
+        if (result.optString("state") in setOf("unsupported", "permission_required", "notification_required", "busy", "error")) {
+            MainActivity.wakeWordEvent(result.put("type", "status"))
+        }
+    }
+
+    private fun dispatchPendingWakeWordOpen() {
+        if (!pendingWakeOpen || !resumed || destroyed || !pageTrusted) return
+        pendingWakeOpen = false
+        WakeWordService.clearWakeAlert(this)
+        js("window.__adarshWakeWord&&window.__adarshWakeWord({type:'wake',source:'notification'})")
+    }
+
     /**
      * Called on Back and Home (still resumed) and from onPause for every other way of leaving the screen: power
      * button / screen off, tapping another app's notification, an app the assistant opened. A pause caused by our
@@ -205,8 +434,13 @@ class MainActivity : AppCompatActivity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
         handoffConfig = null
         backgroundGeneration++
+        stopLiveCamera(message = "Camera sharing Live screen se bahar jaate hi band hui.")
+        live?.stop() // release the Live AudioRecord before the background voice service claims the microphone
         dictation.destroy(); speaker?.stopAll(silent = true); neural?.stop()
+        WakeWordService.pause(this, "background_voice")
         val out = BackgroundVoiceService.start(this, cfg, handoff = true)
+        if (!out.optBoolean("ok")) WakeWordService.resume(this, "background_voice")
+        else WakeWordService.resume(this, "voice")
         out.put("handoff", true)
         js("window.__adarshVoiceHandoff&&window.__adarshVoiceHandoff($out)")
         return out.optBoolean("ok")
@@ -258,7 +492,13 @@ class MainActivity : AppCompatActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 if (request.isForMainFrame) pageTrusted = isAppOrigin(request.url)
-                return loader.shouldInterceptRequest(request.url)
+                val response = loader.shouldInterceptRequest(request.url)
+                if (request.isForMainFrame && response != null) {
+                    val headers = response.responseHeaders?.toMutableMap() ?: mutableMapOf()
+                    headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+                    response.responseHeaders = headers
+                }
+                return response
             }
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 // M1: the bridge answers only while the top document is the bundled page.
@@ -276,6 +516,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 if (error.visibility != View.VISIBLE) { bootPulse(false); loading.visibility = View.GONE }
+                dispatchPendingWakeWordOpen()
             }
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, e: WebResourceError) {
@@ -290,26 +531,37 @@ class MainActivity : AppCompatActivity() {
         }
         web.webChromeClient = object : WebChromeClient() {
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                val types = params.acceptTypes.filter { it.isNotBlank() && it.contains('/') }
+                if (params.isCaptureEnabled && types.any { it.startsWith("image/") }) return launchCameraCapture(cb)
                 fileCallback?.onReceiveValue(null)
                 fileCallback = cb
-                val types = params.acceptTypes.filter { it.isNotBlank() && it.contains('/') }
                 // "application/json" greys out .json files in many file managers: only images are filtered by type
                 val type = if (types.size == 1 && types[0].startsWith("image/")) types[0] else "*/*"
                 val i = Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
                 if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 return try { awaitingResult = true; filePicker.launch(Intent.createChooser(i, null)); true } catch (_: ActivityNotFoundException) {
-                    fileCallback = null; cb.onReceiveValue(null); false
+                    awaitingResult = false; fileCallback = null; cb.onReceiveValue(null); true
                 }
             }
         }
         appCtx = applicationContext
-        speaker = Speaker(this) { type, id -> runOnUiThread { js("window.__adarshTts&&window.__adarshTts(${JSONObject.quote(type)},${JSONObject.quote(id)})") } }
+        speaker = Speaker(this) { type, id ->
+            if (type == "start") WakeWordService.pause(applicationContext, "tts:$id")
+            else if (type in setOf("done", "error", "stopped")) WakeWordService.resume(applicationContext, "tts:$id")
+            runOnUiThread { js("window.__adarshTts&&window.__adarshTts(${JSONObject.quote(type)},${JSONObject.quote(id)})") }
+        }
         actions = ActionRunner(this)
-        neural = VoiceManager(this) { type, id -> runOnUiThread { js("window.__adarshTts&&window.__adarshTts(${JSONObject.quote(type)},${JSONObject.quote(id)})") } }
+        neural = VoiceManager(this) { type, id ->
+            if (type == "start") WakeWordService.pause(applicationContext, "tts:$id")
+            else if (type in setOf("done", "error", "stopped")) WakeWordService.resume(applicationContext, "tts:$id")
+            runOnUiThread { js("window.__adarshTts&&window.__adarshTts(${JSONObject.quote(type)},${JSONObject.quote(id)})") }
+        }
         launchTarget = intent?.getStringExtra(UpdateCheckJob.EXTRA_OPEN)
         UpdateCheckJob.schedule(this)
         updater = UpdateManager(this) { value -> runOnUiThread { js("window.__adarshUpdate&&window.__adarshUpdate($value)") } }
-        web.addJavascriptInterface(AdarshBridge((application as AdarshApp).keys, Companion::progress, Companion::deliver), "AdarshNative")
+        val adarshApp = application as AdarshApp
+        openModels = OpenModels(this, Companion::progress, Companion::deliver) { intent -> openModelsPicker.launch(intent) }
+        web.addJavascriptInterface(AdarshBridge(adarshApp.keys, Companion::progress, Companion::deliver), "AdarshNative")
 
         // Back never closes the app mid-request: it sends it to the background.
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -326,7 +578,37 @@ class MainActivity : AppCompatActivity() {
         ) askNotifications()
 
         current = this
+        if (intent?.action == WakeWordService.ACTION_OPEN_WAKE) pendingWakeOpen = true
+        if (intent?.action == BriefingScheduler.ACTION_OPEN) BriefingScheduler.pendingOpen = true   // notification tap on a cold start
+        NewsFcm.openTarget(intent ?: Intent()).let { target -> if (target != null) BriefingScheduler.pendingNewsOpen = target }
         if (savedInstanceState == null) load() else web.restoreState(savedInstanceState)
+    }
+    /** Night briefing notification while the app is already running (singleTask): the page starts the briefing
+     *  after the lock screen; if the page is not loaded yet it takes the flag itself (AdarshNative.takeOpen). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == WakeWordService.ACTION_OPEN_WAKE) {
+            pendingWakeOpen = true
+            dispatchPendingWakeWordOpen()
+            return
+        }
+        if (intent.action == BriefingScheduler.ACTION_OPEN) {
+            BriefingScheduler.pendingOpen = true
+            if (pageTrusted) js("window.__adarshOpen&&window.__adarshOpen('briefing')")
+            return
+        }
+        val target = NewsFcm.openTarget(intent)
+        if (target != null) {
+            BriefingScheduler.pendingNewsOpen = target
+            if (pageTrusted) js("window.__adarshOpen&&window.__adarshOpen(${JSONObject.quote(target)})")
+            return
+        }
+        val updateTarget = intent.getStringExtra(UpdateCheckJob.EXTRA_OPEN)
+        if (updateTarget != null) {
+            launchTarget = updateTarget
+            if (updateTarget == UpdateCheckJob.OPEN_UPDATES && pageTrusted) js("window.__adarshOpen&&window.__adarshOpen('updates')")
+        }
     }
 
     private fun load() {
@@ -349,27 +631,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Notification taps (e.g. "Naya update available") ask the page to open a screen. */
+    /** Notification target retained for the page bridge on cold start. */
     private var launchTarget: String? = null
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val target = intent.getStringExtra(UpdateCheckJob.EXTRA_OPEN) ?: return
-        if (target == UpdateCheckJob.OPEN_UPDATES) js("window.__adarshOpen&&window.__adarshOpen('updates')")
-    }
     override fun onResume() {
         super.onResume()
         resumed = true
         awaitingResult = false   // our own permission dialog / picker has closed
+        grantedLiveCameraToken?.let { token ->
+            grantedLiveCameraToken = null
+            if (token == liveCameraGeneration && !destroyed && live?.canReceiveVideo() == true) startLiveCameraNow(token)
+        }
         getSystemService(NotificationManager::class.java)?.cancel(REPLY_ID)
         web.onResume()
         flush()   // answers that arrived while the app was in the background
+        web.post { dispatchPendingWakeWordOpen() }
         web.post { if (resumed && !destroyed && pendingBackground != null) backgroundVoiceEvent(resumeBackgroundStart()) }
     }
 
     override fun onPause() {
-        // Screen off / another app: keep the live voice chat going (no-op unless the voice screen armed a config).
-        if (!isChangingConfigurations) handoffToBackground()
+        // Camera is always foreground-only. Audio-only handoff is started after the Live socket releases its mic.
+        if (liveCameraActive) stopLiveCamera(message = "Camera sharing app background mein jaane par band hui.")
+        val handedOff = if (!isChangingConfigurations) handoffToBackground() else false
+        if (!handedOff && !awaitingResult) live?.stop()
         resumed = false
         // Runtime permission dialogs can pause the activity before BNR capture starts; that pending
         // permission path is left alone. Active BNR capture/transcription is foreground-only.
@@ -383,16 +666,200 @@ class MainActivity : AppCompatActivity() {
 
     /** Runs on the UI thread: starts the Live session and pushes its first status to the page. */
     private fun startLiveNow(cfg: JSONObject): JSONObject {
+        stopLiveCamera(notify = false)
+        WakeWordService.pause(this, "live")
+        dictationWakePaused = false
+        WakeWordService.resume(this, "dictation")
         dictation.destroy()
         speaker?.stopAll(silent = true); neural?.stop()
-        val session = live ?: AdarshLive(this) { ev -> js("window.__adarshLive&&window.__adarshLive($ev)") }.also { live = it }
+        val session = live ?: AdarshLive(this) { ev ->
+            liveEvent(ev)
+        }.also { live = it }
         val out = session.start(cfg)
+        if (!out.optBoolean("ok")) WakeWordService.resume(this, "live")
         js("window.__adarshLive&&window.__adarshLive(${JSONObject().put("type", "state").put("state", out.optString("state", "connecting"))})")
         return out
     }
 
+    private fun liveEvent(ev: JSONObject) {
+        when (ev.optString("type")) {
+            "error", "closed" -> {
+                stopLiveCamera(message = "Live band hua; camera sharing bhi band hui.")
+                WakeWordService.resume(applicationContext, "live")
+            }
+            "role" -> if (ev.optString("role") in setOf("translate", "transcribe") && liveCameraActive) {
+                stopLiveCamera(message = "Is audio-only Live mode mein camera sharing pause hui.")
+            }
+        }
+        js("window.__adarshLive&&window.__adarshLive($ev)")
+    }
+
+    private fun liveCameraEvent(state: String, message: String? = null) {
+        val event = JSONObject().put("type", "camera").put("state", state)
+        if (!message.isNullOrBlank()) event.put("message", message.take(180))
+        js("window.__adarshLive&&window.__adarshLive($event)")
+    }
+
+    /** Only called from an explicit Live camera control; camera permission is separate from microphone permission. */
+    private fun startLiveCamera(): JSONObject {
+        if (destroyed || !resumed || !pageTrusted) return JSONObject().put("ok", false).put("state", "error")
+            .put("message", "Live screen visible hone par camera chalu karein.")
+        val session = live ?: return JSONObject().put("ok", false).put("state", "error").put("message", "Pehle Adarsh Live chalu karein.")
+        if (!session.canReceiveVideo()) return JSONObject().put("ok", false).put("state", "error")
+            .put("message", "Gemini Live connect hone ke baad camera chalu karein.")
+        if (liveCameraActive) return JSONObject().put("ok", true).put("state", "on")
+        if (pendingLiveCameraToken != null) return JSONObject().put("ok", true).put("state", "permission_required")
+        val token = ++liveCameraGeneration
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingLiveCameraToken = token
+            return try {
+                awaitingResult = true
+                liveCameraPermission.launch(Manifest.permission.CAMERA)
+                JSONObject().put("ok", true).put("state", "permission_required")
+            } catch (_: Exception) {
+                pendingLiveCameraToken = null
+                awaitingResult = false
+                JSONObject().put("ok", false).put("state", "error").put("message", "Camera permission request nahi khul saki.")
+            }
+        }
+        return startLiveCameraNow(token)
+    }
+
+    private fun startLiveCameraNow(token: Int): JSONObject {
+        val session = live
+        if (destroyed || !resumed || !pageTrusted || token != liveCameraGeneration || session?.canReceiveVideo() != true) {
+            return JSONObject().put("ok", false).put("state", "error").put("message", "Live session ab active nahi hai.")
+        }
+        val root = web.parent as? FrameLayout
+            ?: return JSONObject().put("ok", false).put("state", "error").put("message", "Camera preview available nahi hai.")
+        val previewView = liveCameraPreviewView ?: PreviewView(this).also { view ->
+            view.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            view.scaleType = PreviewView.ScaleType.FILL_CENTER
+            view.setBackgroundColor(Color.BLACK)
+            view.background = GradientDrawable().apply { setColor(Color.BLACK); cornerRadius = dp(14).toFloat() }
+            view.clipToOutline = true
+            view.contentDescription = "Camera preview shared with Gemini Live while camera is on"
+            view.elevation = dp(12).toFloat()
+            val params = FrameLayout.LayoutParams(dp(132), dp(176), Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(72)
+                marginEnd = dp(14)
+            }
+            root.addView(view, params)
+            liveCameraPreviewView = view
+        }
+        previewView.visibility = View.VISIBLE
+        val executor = Executors.newSingleThreadExecutor()
+        liveCameraExecutor = executor
+        val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
+        val analysis = ImageAnalysis.Builder()
+            .setTargetResolution(Size(640, 480))
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+        analysis.setAnalyzer(executor) { image ->
+            try {
+                val now = SystemClock.elapsedRealtime()
+                val previous = lastLiveCameraFrameAt.get()
+                if (liveCameraActive && token == liveCameraGeneration && resumed && session.canReceiveVideo() &&
+                    now - previous >= LIVE_CAMERA_FRAME_INTERVAL_MS && lastLiveCameraFrameAt.compareAndSet(previous, now)) {
+                    encodeLiveCameraFrame(image)?.let { session.sendVideoFrame(it) }
+                }
+            } catch (_: Exception) {
+                // Camera frames are best-effort; a single bad frame must not interrupt the Live audio session.
+            } finally {
+                image.close()
+            }
+        }
+        lastLiveCameraFrameAt.set(0L)
+        return try {
+            val future = ProcessCameraProvider.getInstance(applicationContext)
+            future.addListener({
+                if (destroyed || !resumed || token != liveCameraGeneration || !pageTrusted || live !== session || !session.canReceiveVideo()) {
+                    executor.shutdownNow()
+                    if (liveCameraExecutor === executor) liveCameraExecutor = null
+                    previewView.visibility = View.GONE
+                    return@addListener
+                }
+                try {
+                    val provider = future.get()
+                    provider.unbindAll()
+                    val selector = if (liveCameraFront && provider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)) CameraSelector.DEFAULT_FRONT_CAMERA
+                        else CameraSelector.DEFAULT_BACK_CAMERA
+                    provider.bindToLifecycle(this, selector, preview, analysis)
+                    liveCameraProvider = provider
+                    liveCameraPreviewUseCase = preview
+                    liveCameraAnalysisUseCase = analysis
+                    liveCameraActive = true
+                    liveCameraEvent("on")
+                } catch (_: Exception) {
+                    analysis.clearAnalyzer()
+                    executor.shutdownNow()
+                    if (liveCameraExecutor === executor) liveCameraExecutor = null
+                    previewView.visibility = View.GONE
+                    liveCameraEvent("error", "Camera start nahi hua. Permission aur camera availability check karein.")
+                }
+            }, ContextCompat.getMainExecutor(this))
+            JSONObject().put("ok", true).put("state", "starting")
+        } catch (_: Exception) {
+            analysis.clearAnalyzer()
+            executor.shutdownNow()
+            liveCameraExecutor = null
+            previewView.visibility = View.GONE
+            JSONObject().put("ok", false).put("state", "error").put("message", "Camera start nahi hua.")
+        }
+    }
+
+    private fun encodeLiveCameraFrame(image: ImageProxy): ByteArray? {
+        val source = try { image.toBitmap() } catch (_: Exception) { return null }
+        val rotation = image.imageInfo.rotationDegrees
+        val rotated = if (rotation == 0) source else try {
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+        } catch (_: Exception) { source }
+        val scale = minOf(1f, 640f / maxOf(rotated.width, rotated.height).toFloat())
+        val scaled = if (scale < 1f) Bitmap.createScaledBitmap(rotated,
+            (rotated.width * scale).toInt().coerceAtLeast(1), (rotated.height * scale).toInt().coerceAtLeast(1), true) else rotated
+        return try {
+            val bytes = ByteArrayOutputStream()
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 62, bytes) || bytes.size() > MAX_LIVE_CAMERA_FRAME_BYTES) null
+            else bytes.toByteArray()
+        } catch (_: Exception) { null }
+        finally {
+            if (scaled !== rotated) scaled.recycle()
+            if (rotated !== source) rotated.recycle()
+            source.recycle()
+        }
+    }
+
+    private fun stopLiveCamera(message: String? = null, notify: Boolean = true): JSONObject {
+        val wasActive = liveCameraActive || pendingLiveCameraToken != null || liveCameraProvider != null
+        liveCameraGeneration++
+        pendingLiveCameraToken = null
+        grantedLiveCameraToken = null
+        liveCameraActive = false
+        val analysis = liveCameraAnalysisUseCase
+        val preview = liveCameraPreviewUseCase
+        val provider = liveCameraProvider
+        liveCameraAnalysisUseCase = null
+        liveCameraPreviewUseCase = null
+        liveCameraProvider = null
+        try { analysis?.clearAnalyzer() } catch (_: Exception) { }
+        try {
+            if (provider != null) {
+                if (analysis != null) provider.unbind(analysis)
+                if (preview != null) provider.unbind(preview)
+            }
+        } catch (_: Exception) { }
+        liveCameraExecutor?.shutdownNow()
+        liveCameraExecutor = null
+        liveCameraPreviewView?.visibility = View.GONE
+        if (notify && wasActive) liveCameraEvent("off", message)
+        return JSONObject().put("ok", true).put("state", "off")
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
     override fun onDestroy() {
         destroyed = true
+        stopLiveCamera(notify = false)
         backgroundGeneration++
         pendingBackground = null
         if (current === this) current = null
@@ -405,6 +872,8 @@ class MainActivity : AppCompatActivity() {
         speaker?.destroy()
         neural?.destroy()
         updater?.destroy()
+        openModels?.shutdown()
+        openModels = null
         web.removeJavascriptInterface("AdarshNative")
         web.destroy()
         super.onDestroy()
@@ -412,8 +881,11 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val HOST = "appassets.androidplatform.net"
+        private const val LIVE_CAMERA_FRAME_INTERVAL_MS = 1_000L
+        private const val MAX_LIVE_CAMERA_FRAME_BYTES = 256 * 1024
         /** M1: true only while the main frame is https://appassets.androidplatform.net (set on the UI/IO thread). */
         @Volatile private var pageTrusted = false
+        @Volatile private var pendingWakeOpen = false
         private fun isAppOrigin(u: Uri?): Boolean = u != null && u.scheme == "https" && u.host == HOST
         /** Called by AdarshBridge before every method; the page also sets CSP frame-src 'none' so no frame can load. */
         fun pageTrusted(): Boolean = pageTrusted && current?.destroyed == false
@@ -423,6 +895,53 @@ class MainActivity : AppCompatActivity() {
         @Volatile private var appCtx: Context? = null
         private fun prefs(c: Context) = c.getSharedPreferences("adarsh_ui", Context.MODE_PRIVATE)
         private fun ui(f: (MainActivity) -> Unit) { current?.let { a -> a.runOnUiThread { if (!a.destroyed) f(a) } } }
+
+        /** Foreground wake goes straight to the page. Background wake is raised by WakeWordService (full-screen /
+         *  heads-up notice + direct start where Android allows); its ACTION_OPEN_WAKE intent queues the open. */
+        fun wakeWordEvent(value: JSONObject) {
+            if (value.optString("type") == "wake") {
+                val a = current
+                if (a == null) return
+                a.runOnUiThread {
+                    if (a.destroyed) return@runOnUiThread
+                    if (a.resumed && pageTrusted) {
+                        pendingWakeOpen = false
+                        a.js("window.__adarshWakeWord&&window.__adarshWakeWord({type:'wake',source:'foreground'})")
+                    }
+                }
+            } else {
+                ui { a -> if (a.resumed && pageTrusted) a.js("window.__adarshWakeWord&&window.__adarshWakeWord($value)") }
+            }
+        }
+
+        fun deliverPendingWakeWordOpen() = ui { it.dispatchPendingWakeWordOpen() }
+
+        /** Settings API: asks permissions while visible, then explicitly starts or stops the local detector. */
+        fun wakeWordSet(enabled: Boolean): String = onMain {
+            val a = current!!
+            if (!enabled) {
+                a.wakeWordGeneration++
+                a.pendingWakeWordPermission = -1
+                a.pendingWakeWordNotificationToken = -1
+                WakeWordService.disable(a).toString()
+            } else {
+                if (!a.resumed) return@onMain JSONObject().put("ok", false).put("enabled", false)
+                    .put("active", false).put("state", "permission_required")
+                    .put("message", "Open Adarsh before turning on wake word").toString()
+                val token = ++a.wakeWordGeneration
+                a.pendingWakeWordPermission = token
+                a.continueWakeWordStart(token).toString()
+            }
+        }
+        fun wakeWordStatus(): String = onMain { WakeWordService.status(current!!).toString() }
+        fun wakeWordPause(reason: String): String = onMain {
+            WakeWordService.pause(current!!, reason)
+            WakeWordService.status(current!!).toString()
+        }
+        fun wakeWordResume(reason: String): String = onMain {
+            WakeWordService.resume(current!!, reason)
+            WakeWordService.status(current!!).toString()
+        }
 
         // These are user UI controls, not AI action capabilities. Never included in the action allowlist.
         fun isOnScreen(): Boolean = current?.let { it.resumed && !it.destroyed } == true
@@ -442,6 +961,9 @@ class MainActivity : AppCompatActivity() {
         fun updateDownload(): String = onMain { current!!.updater!!.download().toString() }
         fun updateInstall(): String = onMain { current!!.updater!!.install().toString() }
         fun bootBars(dark: Boolean) = ui { a -> a.setBootBars(dark) }
+        fun openModels(id: String, json: String) = ui { it.openModels?.request(id, json) }
+        fun openModelsChat(id: String, json: String) = ui { it.openModels?.chat(id, json) }
+        fun openModelsCancel(id: String) { current?.openModels?.cancel(id) }
         /** Installed build for the Settings footer; empty when the package cannot be read. */
         fun appVersion(): String {
             val c = appCtx ?: return ""
@@ -498,18 +1020,22 @@ class MainActivity : AppCompatActivity() {
         fun liveStart(json: String): String = onMain {
             val a = current!!
             val cfg = try { JSONObject(json) } catch (_: Exception) { JSONObject() }
-            val key = (a.applicationContext as AdarshApp).keys.first("GEMINI_API_KEY")
+            val geminiKeys = (a.applicationContext as AdarshApp).keys.all("GEMINI_API_KEY")
+            val key = geminiKeys.firstOrNull()
             if (key.isNullOrBlank()) return@onMain JSONObject().put("ok", false).put("state", "error")
-                .put("message", "Gemini API key nahi mili. Settings > API keys me daalo.").toString()
+                .put("message", "Gemini API key nahi mili. Controller > Keys & settings me daalo.").toString()
+            WakeWordService.pause(a, "live")
+            a.stopLiveCamera(notify = false)
             cfg.put("key", key)
-            val session = a.live ?: AdarshLive(a) { ev -> a.js("window.__adarshLive&&window.__adarshLive($ev)") }.also { a.live = it }
+            cfg.put("keys", org.json.JSONArray(geminiKeys))
+            val session = a.live ?: AdarshLive(a) { ev -> a.liveEvent(ev) }.also { a.live = it }
             if (session.active()) session.stop()
             if (a.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 a.pendingLive = cfg
                 a.askMic { ok ->
                     val pending = a.pendingLive ?: return@askMic
                     a.pendingLive = null
-                    if (!ok) { a.js("window.__adarshLive&&window.__adarshLive(${JSONObject().put("type", "error").put("message", "Microphone permission nahi mili.")})"); return@askMic }
+                    if (!ok) { WakeWordService.resume(a, "live"); a.js("window.__adarshLive&&window.__adarshLive(${JSONObject().put("type", "error").put("message", "Microphone permission nahi mili.")})"); return@askMic }
                     a.startLiveNow(pending)
                 }
                 return@onMain JSONObject().put("ok", true).put("state", "permission_required").toString()
@@ -530,6 +1056,24 @@ class MainActivity : AppCompatActivity() {
         }
         fun liveSendText(text: String): String = onMain {
             JSONObject().put("ok", current?.live?.sendText(text) ?: false).toString()
+        }
+        fun liveCameraStart(): String = onMain {
+            current?.startLiveCamera()?.toString()
+                ?: JSONObject().put("ok", false).put("state", "error").put("message", "App active nahi hai.").toString()
+        }
+        /** Front/back switch: remembers the side and, when the camera is on, restarts it on the other lens. */
+        fun liveCameraFlip(): String = onMain {
+            val a = current
+            if (a == null) JSONObject().put("ok", false).put("state", "error").put("message", "App active nahi hai.").toString()
+            else {
+                a.liveCameraFront = !a.liveCameraFront
+                if (a.liveCameraActive) { a.stopLiveCamera(notify = false); a.startLiveCamera().toString() }
+                else JSONObject().put("ok", true).put("state", "off").toString()
+            }
+        }
+        fun liveCameraStop(): String = onMain {
+            current?.stopLiveCamera()?.toString()
+                ?: JSONObject().put("ok", true).put("state", "off").toString()
         }
         /** A generated report: Downloads/Adarsh on Q+, else the app's own reports folder. Falls back to the app folder
          *  when the MediaStore insert is refused (some OEMs), so a report is never lost. */
@@ -569,21 +1113,96 @@ class MainActivity : AppCompatActivity() {
             }
             JSONObject().put("ok", true).put("name", safe).put("path", where).toString()
         }
+        /** Website Builder export: a ZIP the engine already validated. Nothing is uploaded or published. */
+        fun saveZip(name: String, base64: String): String = onMain {
+            val a = current!!
+            val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(60).let { if (it.endsWith(".zip") && it.length > 4) it else "website.zip" }
+            if (base64.length > 2_000_000) return@onMain JSONObject().put("ok", false).put("message", "ZIP bahut bada hai").toString()
+            val bytes = try { Base64.decode(base64, Base64.DEFAULT) } catch (e: Exception) {
+                return@onMain JSONObject().put("ok", false).put("message", "ZIP data kharab hai").toString()
+            }
+            if (bytes.size < 4 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'K'.code.toByte()) {
+                return@onMain JSONObject().put("ok", false).put("message", "Ye ZIP file nahi hai").toString()
+            }
+            fun appFolder(): String {
+                val dir = File(a.getExternalFilesDir(null) ?: a.filesDir, "websites").apply { mkdirs() }
+                val f = File(dir, safe)
+                f.writeBytes(bytes)
+                return f.absolutePath
+            }
+            var pendingUri: android.net.Uri? = null
+            val where = try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safe)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                        put(MediaStore.Downloads.RELATIVE_PATH, "Download/Adarsh")
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = a.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return@onMain JSONObject().put("ok", true).put("name", safe).put("path", appFolder()).toString()
+                    pendingUri = uri
+                    val output = a.contentResolver.openOutputStream(uri) ?: throw IllegalStateException("ZIP file stream nahi khula")
+                    output.use { it.write(bytes) }
+                    values.clear(); values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    if (a.contentResolver.update(uri, values, null, null) <= 0) throw IllegalStateException("ZIP Downloads mein save nahi hua")
+                    pendingUri = null
+                    "Download/Adarsh/" + safe
+                } else {
+                    appFolder()
+                }
+            } catch (e: Exception) {
+                pendingUri?.let { try { a.contentResolver.delete(it, null, null) } catch (_: Exception) {} }
+                try { appFolder() } catch (e2: Exception) {
+                    return@onMain JSONObject().put("ok", false).put("message", e2.message ?: "save nahi hua").toString()
+                }
+            }
+            JSONObject().put("ok", true).put("name", safe).put("path", where).toString()
+        }
+        /** Validate the app-private version folder before opening the sandboxed preview. */
+        fun sitePreview(projectId: String, version: Int): String = onMain {
+            val a = current!!
+            val dir = SitePreviewPolicy.versionDir(File(a.filesDir, "engine"), projectId, version)
+            if (dir == null || !File(dir, "index.html").isFile) {
+                return@onMain JSONObject().put("ok", false).put("error", "Is project ka preview nahi mila").toString()
+            }
+            a.startActivity(SitePreviewActivity.intent(a, projectId, version))
+            JSONObject().put("ok", true).toString()
+        }
         fun liveStop(): String = onMain {
             val a = current!!
             a.pendingLive = null
+            a.stopLiveCamera(message = "Live session band hui; camera sharing bhi band hui.")
             a.live?.stop()
+            WakeWordService.resume(a, "live")
             JSONObject().put("ok", true).toString()
         }
 
         // ---- speech out (Speaker.kt). Results come back as window.__adarshTts(type, id)
         fun ttsAvailable(): Boolean = current?.speaker?.let { !it.failed } ?: false
-        fun ttsSpeak(id: String, text: String, lang: String, rate: Float) = ui { it.speaker?.speak(id, text, lang, rate) }
-        fun ttsPlayFile(id: String, path: String, rate: Float) = ui { it.speaker?.playFile(id, path, rate) }
+        fun ttsOfflineAvailable(): Boolean = current?.let { it.neural?.ready() == true || it.speaker?.offlineAvailable() == true } ?: false
+        fun ttsSpeak(id: String, text: String, lang: String, rate: Float) = ui { WakeWordService.pause(it, "tts:$id"); it.speaker?.speak(id, text, lang, rate) }
+        fun ttsSpeakOffline(id: String, text: String, lang: String, rate: Float) = ui {
+            WakeWordService.pause(it, "tts:$id")
+            // TTS.speakOffline() tries the neural model first; this bridge is the confirmed local-phone fallback.
+            if (it.speaker?.offlineAvailable() == true) it.speaker?.speakOffline(id, text, lang, rate)
+            else it.js("window.__adarshTts&&window.__adarshTts('error',${JSONObject.quote(id)})")
+        }
+        fun ttsPlayFile(id: String, path: String, rate: Float) = ui { WakeWordService.pause(it, "tts:$id"); it.speaker?.playFile(id, path, rate) }
         fun ttsStop() = ui { it.speaker?.stopAll(silent = true); it.neural?.stop() }
         /** Phone voices the user can choose from (Settings > Voice & language > Phone voice). */
         fun ttsVoices(): String = onMain { current?.speaker?.voiceList() ?: "[]" }
         fun ttsSetVoice(name: String) = ui { it.speaker?.wanted = name.ifBlank { null } }
+
+        /** Open a source in the phone browser; reject every non-HTTP(S) scheme before creating the intent. */
+        fun openExternal(url: String): Boolean {
+            val uri = try { Uri.parse(url.trim()) } catch (_: Exception) { return false }
+            val scheme = uri.scheme?.lowercase()
+            if ((scheme != "http" && scheme != "https") || uri.host.isNullOrBlank()) return false
+            return onMainBool {
+                try { current?.startActivity(Intent(Intent.ACTION_VIEW, uri)); true } catch (_: Exception) { false }
+            }
+        }
 
         // ---- Standard-mode actions (ActionRunner.kt). Called from JS; must answer synchronously.
         private fun onMain(block: () -> String): String {
@@ -593,6 +1212,18 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) { """{"ok":false,"error":"Native operation failed"}""" }
             if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return safeBlock()
             var out = """{"error":"timeout"}"""
+            val latch = java.util.concurrent.CountDownLatch(1)
+            a.runOnUiThread { try { out = safeBlock() } finally { latch.countDown() } }
+            latch.await(6, java.util.concurrent.TimeUnit.SECONDS)
+            return out
+        }
+        private fun onMainBool(block: () -> Boolean): Boolean {
+            val a = current ?: return false
+            fun safeBlock(): Boolean = try {
+                if (a.destroyed || current !== a) false else block()
+            } catch (_: Exception) { false }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return safeBlock()
+            var out = false
             val latch = java.util.concurrent.CountDownLatch(1)
             a.runOnUiThread { try { out = safeBlock() } finally { latch.countDown() } }
             latch.await(6, java.util.concurrent.TimeUnit.SECONDS)
@@ -754,7 +1385,7 @@ class MainActivity : AppCompatActivity() {
         fun neuralInstall() = ui { a ->
             a.neural?.install { ok -> a.runOnUiThread { a.js("window.__adarshNeural&&window.__adarshNeural($ok)") } }
         }
-        fun neuralSpeak(id: String, text: String, lang: String, rate: Float) = ui { it.speaker?.stopAll(silent = true); it.neural?.speak(id, text, lang, rate) }
+        fun neuralSpeak(id: String, text: String, lang: String, rate: Float) = ui { WakeWordService.pause(it, "tts:$id"); it.speaker?.stopAll(silent = true); it.neural?.speak(id, text, lang, rate) }
         fun neuralPause() = ui { it.neural?.pause() }
         fun neuralResume() = ui { it.neural?.resume() }
 
@@ -802,6 +1433,26 @@ class MainActivity : AppCompatActivity() {
 
         // ---- reply notifications: the WebView has no Notification API, so the app posts them itself
         /** "granted" | "asked" (system dialog shown) | "denied" | "off" */
+        /** Night briefing schedule {on, time, ask}; `ask` (a Settings change) may show the notification permission dialog. */
+        fun briefingSet(json: String): String {
+            val c = appCtx ?: return "{\"ok\":false,\"error\":\"not ready\"}"
+            val out = BriefingScheduler.configure(c, json)
+            val ask = try { JSONObject(json).optBoolean("ask", false) && JSONObject(json).optBoolean("on", true) } catch (_: Exception) { false }
+            if (ask && Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ui { it.notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+            return out
+        }
+        fun briefingStatus(): String = appCtx?.let { BriefingScheduler.status(it).toString() } ?: "{\"ok\":false,\"error\":\"not ready\"}"
+        fun takeOpen(): String = BriefingScheduler.takeOpen()
+        fun newsStatus(): String = appCtx?.let { NewsFcm.newsStatus(it).toString() }
+            ?: "{\"configured\":false,\"url\":\"\"}"
+        fun newsCall(id: String, json: String) {
+            val c = appCtx ?: return
+            NewsFcm.newsCall(c, id, json) { result ->
+                ui { a -> a.js("window.__adarshNews&&window.__adarshNews(${JSONObject.quote(id)},$result)") }
+            }
+        }
         fun setNotify(on: Boolean): String {
             val c = appCtx ?: return "denied"
             prefs(c).edit().putBoolean("notify", on).apply()
@@ -846,15 +1497,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun bnrSupported(): Boolean = Build.VERSION.SDK_INT >= 33
-        fun speechStart(lang: String, useBnr: Boolean = false, functionId: String = "", apiKey: String = "") {
-            current?.let { a -> a.runOnUiThread { if (!a.destroyed) a.dictation.start(lang, useBnr, functionId, apiKey) } }
+        fun speechStart(lang: String, useBnr: Boolean = false, functionId: String = "", apiKey: String = "", offlineOnly: Boolean = false) {
+            current?.let { a -> a.runOnUiThread {
+                if (!a.destroyed) {
+                    a.dictationWakePaused = true
+                    WakeWordService.pause(a, "dictation")
+                    a.dictation.start(lang, useBnr, functionId, apiKey, offlineOnly)
+                }
+            } }
         }
-        fun speechStop() { current?.let { a -> a.runOnUiThread { if (!a.destroyed) a.dictation.stop() } } }
+        fun speechStop() { current?.let { a -> a.runOnUiThread {
+            if (!a.destroyed) {
+                a.dictation.stop()
+                a.dictationWakePaused = false
+                WakeWordService.resume(a, "dictation")
+            }
+        } } }
 
         /** Dictation -> page. */
         fun speech(type: String, text: String) {
             current?.let { a ->
                 a.runOnUiThread {
+                    if (type in setOf("final", "state", "error")) {
+                        a.dictationWakePaused = false
+                        WakeWordService.resume(a, "dictation")
+                    }
                     if (!a.destroyed) a.web.evaluateJavascript(
                         "window.__adarshSpeech&&window.__adarshSpeech(${JSONObject.quote(type)},${JSONObject.quote(text)})", null
                     )

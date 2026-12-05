@@ -3,16 +3,23 @@
 <head>
 <meta charset="utf-8">
 <!-- Audit M1/L7: no frames, plugins or <base> rewrites can ever load inside the app (the native bridge is visible to every frame). -->
-<meta http-equiv="Content-Security-Policy" content="frame-src 'none'; object-src 'none'; base-uri 'none'">
+<!-- Native pages load bundled scripts/styles; browser mode uses only user-configured HTTPS endpoints. Inline style is retained for dynamic layout values. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="edge">
-<meta name="theme-color" content="#FAF9F6">
+<meta name="theme-color" content="#F5F8FC">
 <title>ADARSH</title>
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/productivity.css">
 <link rel="stylesheet" href="css/boot.css">
+<link rel="stylesheet" href="css/learn.css">
+<link rel="stylesheet" href="css/mission.css">
+<link rel="stylesheet" href="css/usage.css">
+<link rel="stylesheet" href="css/news.css">
+<link rel="stylesheet" href="css/site.css">
 </head>
 <body>
 <!-- Startup animation (css/boot.css, js/07-splash.js). First paint, so the chat never flashes before it. -->
@@ -39,6 +46,10 @@
 <div class="phone" id="phone">
   <section class="view on" id="v-chat"></section>
   <section class="view" id="v-today"></section>
+  <section class="view" id="v-goals"></section>
+  <section class="view" id="v-usage"></section>
+  <section class="view" id="v-news"></section>
+  <section class="view" id="v-site"></section>
   <section class="view" id="v-tasks"></section>
   <section class="view" id="v-work"></section>
   <section class="view" id="v-alarms"></section>
@@ -55,6 +66,7 @@
 </div>
 <input type="file" id="f-any" multiple hidden>
 <input type="file" id="f-img" accept="image/*" hidden>
+<input type="file" id="f-camera" accept="image/*" capture="environment" hidden>
 <input type="file" id="f-import" accept="application/json" hidden>
 <script src="js/00-android-bridge.js"></script>
 <script src="js/01-core.js"></script>
@@ -63,10 +75,17 @@
 <script src="js/02-render.js"></script>
 <script src="js/03-council.js"></script>
 <script src="js/03-lessons.js"></script>
+<script src="js/03-learn.js"></script>
 <script src="js/03-modes.js"></script>
+<script src="js/03-open-models.js"></script>
 <script src="js/03-chat.js"></script>
 <script src="js/04-productivity.js"></script>
 <script src="js/04-productivity-views.js"></script>
+<script src="js/04-mission.js"></script>
+<script src="js/04-briefing.js"></script>
+<script src="js/04-usage.js"></script>
+<script src="js/04-news.js"></script>
+<script src="js/04-site.js"></script>
 <script src="js/04-views.js"></script>
 <script src="js/05-voice.js"></script>
 <script src="js/05-actions.js"></script>

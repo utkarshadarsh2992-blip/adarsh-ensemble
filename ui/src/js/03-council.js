@@ -17,7 +17,7 @@ const Council = (() => {
   function capRecord(rec) {
     let omitted = false;
     const copy = (v) => {
-      if (typeof v === 'string') return v.length > 12000 ? (omitted = true, v.slice(0, 12000) + '…') : v;
+      if (typeof v === 'string') return v;
       if (Array.isArray(v)) return v.length > 100 ? (omitted = true, v.slice(0, 100).map(copy)) : v.map(copy);
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)]));
       return v;
@@ -64,9 +64,9 @@ const Council = (() => {
   function shell(label, onOpen, running) {
     const lines = h('div', { class: 'tl' });
     const chv = h('button', { class: 'chv', 'aria-label': 'Lines dikhao/chhupao', on: { click: (e) => { e.stopPropagation(); el.classList.toggle('open'); lines.scrollTop = lines.scrollHeight; } } }, icon('chev', 'chev'));
-    const lab = h('span', { class: 'lab' }, label);
-    const head = h('div', { class: 'th' }, running ? h('span', { class: 'dots' }, h('i'), h('i'), h('i')) : null, lab, h('span', { style: 'flex:1' }), chv);
-    const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': 'Poora detail page kholo',
+    const lab = running ? null : h('span', { class: 'lab' }, label);
+    const head = h('div', { class: 'th' }, running ? thinkOrb() : null, lab, h('span', { style: 'flex:1' }), chv);
+    const el = h('div', { class: 'think2' + (running ? ' run' : ''), role: 'button', tabindex: '0', 'aria-label': running ? 'Thinking details kholo' : 'Thought details kholo',
       on: { click: onOpen, keydown: (e) => { if (e.key === 'Enter') onOpen(); } } }, head, lines);
     return { el, lines, lab };
   }
@@ -101,7 +101,7 @@ const Council = (() => {
       h('div', { class: 'scroll pad' }, stack));
     $('#phone').append(page);
     if (rec) render(stack, rec);
-    else if (wasRecorded) stack.append(h('p', { class: 'muted' }, 'Is jawab ka poora record ab nahi hai: phone par sirf pichhle ' + KEEP + ' jawab ka detail rakha jaata hai (ya storage bhar gaya tha). Neeche jawab ke waqt ki lines hain.'),
+    else if (wasRecorded) stack.append(h('p', { class: 'muted' }, 'Is jawab ka detail ab nahi hai.'),
       h('div', { class: 'tl big' }, (steps || []).map(t => h('div', { class: 'tline' }, t))));
     else renderLive(stack, steps || []);
   }
@@ -109,7 +109,7 @@ const Council = (() => {
 
   function renderLive(stack, steps) {
     const box = h('div', { class: 'tl big' }, steps.map(t => h('div', { class: 'tline' }, t)));
-    stack.append(h('p', { class: 'muted' }, 'Engine abhi kaam kar raha hai. Jawab aate hi yahan har role ka poora detail (prompt, draft, kya hataya gaya) milega. Tab tak lines live dikh rahi hain.'), box);
+    stack.append(box);
     sink = (t) => { box.append(h('div', { class: 'tline' }, t)); box.scrollTop = box.scrollHeight; };
   }
 
@@ -185,7 +185,7 @@ const Council = (() => {
     /* ---- roles (11-role engine) */
     if (rec.roles) {
       const R = rec.roles, src = R.sources || [];
-      const linkEl = (x) => { const href = safeExternalUrl(x && x.url), raw = x && typeof x.url === 'string' ? x.url : ''; return href ? h('a', { href, target: '_blank', rel: 'noopener' }, x.title || href) : h('span', {}, x && x.title ? x.title + (raw ? ' (' + raw + ')' : '') : raw); };
+      const linkEl = (x) => { const href = safeSourceUrl(x && x.url), raw = x && typeof x.url === 'string' ? x.url : ''; return href ? externalAnchor(href, x.title || href) : h('span', {}, x && x.title ? x.title + (raw ? ' (' + raw + ')' : '') : raw); };
       const deb = R.debate || [], rf = R.refiner || {}, rv = R.reviews || {};
       const revLine = (k, n) => { const r = rv[k]; return r ? row(n, r.ran ? (r.issues || []).length + ' galti/shak' : 'output padha nahi gaya') : row(n, 'is mode me nahi chala'); };
       stack.append(sec('roles', '11-role council', 'Architect ne plan banaya, web se sources padhe, drafters ne likha, Skeptic/Falsifier/Debater ne todne ki koshish ki, Judge ne likha, Reviewers ne jaancha, Refiner ne sudhara.',
@@ -204,7 +204,7 @@ const Council = (() => {
         R.plan ? fold('Architect ka plan', md(R.plan), true) : null,
         one('architect') ? callCard(one('architect')) : null,
         h('div', { class: 'ccard' }, h('div', { class: 'ch' }, h('b', {}, 'Research'), pill(src.length + ' sources', src.length ? 'good' : 'mute')),
-          (R.queries || []).length ? row('Search', (R.queries || []).join(' · ')) : h('p', { class: 'muted' }, 'Architect ne search ki zaroorat nahi samjhi (ya research band hai).'),
+          (R.queries || []).length ? row('Search', (R.queries || []).join(' · ')) : h('p', { class: 'muted' }, 'Search nahi hui.'),
           src.length ? h('ol', {}, src.map(x => h('li', {}, '[S' + x.n + '] ', linkEl(x), x.via ? h('span', { class: 'muted' }, ' · ' + x.via) : null))) : null),
         R.skeptic ? fold('Skeptic ke shak', md(R.skeptic)) : null,
         one('skeptic') ? callCard(one('skeptic')) : null,
@@ -241,7 +241,7 @@ const Council = (() => {
       if (c.stage === 'panel:pattern_finder' && p.named) bits.push('Pattern: ' + p.named);
       panelKids.push(callCard(c, bits.length ? h('div', { class: 'ml' }, bits.join(' · ')) : null));
     });
-    if (master) panelKids.push(h('p', { class: 'muted' }, 'Manual mode me panel ke models nahi chalte. Master answer sirf upar ke paste kiye answers se bana.'));
+    
     stack.append(sec('panel', master ? 'Tumhare paste kiye answers' : 'Panel: har role ne kya kiya', 'Har role ko alag soch ka brief mila. Neeche uska prompt, kaun sa model chala, aur poora jawab hai.', panelKids));
 
     /* ---- patterns */
@@ -293,7 +293,7 @@ const Council = (() => {
     stack.append(sec('repair', 'Format repair', 'Judge ne zaroori section chhod diya to jawab dikhane se pehle dobara likhwaya gaya.',
       rp.length ? rp.map(r => h('div', { class: 'ccard' }, h('div', { class: 'ch' }, h('b', {}, 'Koshish ' + r.attempt), pill('gayab: ' + (r.missing || []).join(', '), 'bad')),
         fold('Pehle (adhoora)', md(r.before)), r.after ? fold('Baad me (dobara likha)', md(r.after)) : h('p', { class: 'warn' }, 'Dobara likhwane par bhi jawab nahi aaya.')))
-        : h('p', { class: 'muted' }, 'Zaroorat nahi padi, judge ka jawab pehli baar me sahi format me tha.'),
+        : h('p', { class: 'muted' }, 'Zaroorat nahi padi.'),
       byStage('repair').map(c => callCard(c))));
 
     /* ---- audit */
@@ -319,7 +319,7 @@ const Council = (() => {
       stack.append(sec('lessons', 'Lessons: pichhli galtiyon se seekha', 'Model ke weights nahi badalte. Rules ki ek chhoti list har master prompt me jaati hai. Jo rule tootta hai uska wazan badhta hai.',
         used.length ? used.map(x => h('div', { class: 'ccard' }, h('div', { class: 'ch' }, h('b', {}, x.title || 'Tumhara rule'), pill(x.origin === 'user' ? 'tumhara' : 'auto', x.origin === 'user' ? 'info' : 'mute'),
           pill(rep.has(x.id) ? 'phir toota' : 'nibhaya', rep.has(x.id) ? 'bad' : 'good')), h('p', {}, x.text)))
-          : h('p', { class: 'muted' }, 'Abhi koi lesson nahi tha. Galti pakdi gayi to yahan judega.'),
+          : h('p', { class: 'muted' }, 'Koi lesson nahi.'),
         (ls.learned || []).length ? h('div', {}, h('span', { class: 'k' }, 'Is baar naya seekha'), h('ul', {}, ls.learned.map(x => h('li', {}, x.kind + (x.new ? ' (naya rule)' : ' (rule majboot)'))))) : null));
     }
 
@@ -333,7 +333,7 @@ const Council = (() => {
           h('div', { class: 'bar' }, h('span', {}, nm(n)), h('i', { style: 'width:' + Math.round(100 * c / total) + '%' }), h('b', {}, c + ' vaakya')))) : null,
         fold('Final jawab ke vaakya aur unka source', pv.final_sentences.map(s => h('div', { class: 'ps' }, h('span', { class: 'k' }, s.from ? nm(s.from) + ' · ' + s.score : 'naya (kisi draft se nahi mila)'), s.text))),
         dropped.length ? h('div', {}, h('span', { class: 'k' }, 'Drafts ki ye baatein final me nahi aayin'), dropped.map(([n, list]) =>
-          fold(nm(n) + ' · ' + list.length, h('ul', {}, list.map(x => h('li', {}, x)))))) : h('p', { class: 'muted' }, 'Drafts ki koi bada hissa chhoota nahi mila.')));
+          fold(nm(n) + ' · ' + list.length, h('ul', {}, list.map(x => h('li', {}, x)))))) : h('p', { class: 'muted' }, 'Kuch nahi chhoota.')));
     }
 
     /* ---- problems + final */
@@ -345,3 +345,61 @@ const Council = (() => {
 
   return { live, done, open, close, put, get, KEEP };
 })();
+
+/* Thinking orb: a small rotating sphere of dots that keeps scattering and re-forming ("solving").
+   One shared RAF loop drives every orb; detached canvases are dropped after a short grace period. */
+const ORB = { set: new Set(), raf: 0, pts: null };
+function orbPoints() {
+  if (ORB.pts) return ORB.pts;
+  const n = 20, g = Math.PI * (3 - Math.sqrt(5)), pts = [];
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i / (n - 1)) * 2, r = Math.sqrt(1 - y * y), a = g * i;
+    pts.push({ x: Math.cos(a) * r, y, z: Math.sin(a) * r, ph: Math.random() * 6.283, sp: 0.6 + Math.random() * 0.9,
+      dx: Math.random() * 2 - 1, dy: Math.random() * 2 - 1, dz: Math.random() * 2 - 1, sz: 0.75 + Math.random() * 0.6 });
+  }
+  return (ORB.pts = pts);
+}
+function orbDraw(c, t) {
+  const ctx = c.getContext('2d'); if (!ctx) return;
+  const W = c.width, H = c.height, k = W / 22;
+  if (!c._col || (t - (c._colT || 0)) > 1000) { c._col = getComputedStyle(c).color || '#fff'; c._colT = t; }
+  ctx.clearRect(0, 0, W, H); ctx.fillStyle = c._col;
+  const s = t / 1000, ay = s * 1.15, ax = 0.45 + Math.sin(s * 0.7) * 0.35;
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const cyc = (s % 2.8) / 2.8, burst = Math.pow(Math.max(0, Math.sin(cyc * Math.PI)), 3);
+  const pts = orbPoints().map((p) => {
+    const j = 0.08 * Math.sin(s * 3 * p.sp + p.ph), sc = 0.42 * burst + j;
+    let x = p.x + p.dx * sc, y = p.y + p.dy * sc, z = p.z + p.dz * sc;
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy, y1 = y * cx - z1 * sx, z2 = y * sx + z1 * cx;
+    return { x: x1, y: y1, z: z2, sz: p.sz };
+  }).sort((a, b) => a.z - b.z);
+  const R = 7.2 * k, ox = W / 2, oy = H / 2;
+  for (const p of pts) {
+    const d = (p.z + 1.4) / 2.8;
+    ctx.globalAlpha = Math.min(1, Math.max(0.18, 0.25 + d * 0.85));
+    ctx.beginPath(); ctx.arc(ox + p.x * R, oy + p.y * R, Math.max(0.5, (0.55 + d * 1.35) * p.sz * k), 0, 6.283); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function orbLoop(t) {
+  ORB.raf = 0;
+  for (const c of ORB.set) {
+    if (c.isConnected) { c._gone = 0; orbDraw(c, t); }
+    else if (!c._gone) c._gone = t;
+    else if (t - c._gone > 1500) ORB.set.delete(c);
+  }
+  if (ORB.set.size) ORB.raf = requestAnimationFrame(orbLoop);
+}
+function thinkOrb() {
+  const c = document.createElement('canvas');
+  c.className = 'think-orb'; c.setAttribute('aria-hidden', 'true');
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  c.width = c.height = Math.round(22 * dpr);
+  let ok = false; try { ok = !!(window.CanvasRenderingContext2D && /\[native code\]/.test(String(c.getContext)) && typeof HTMLCanvasElement !== 'undefined' && !navigator.userAgent.includes('jsdom')); } catch (e) { ok = false; }
+  if (!ok) return c;
+  const still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (still) { requestAnimationFrame(() => orbDraw(c, 900)); return c; }
+  ORB.set.add(c);
+  if (!ORB.raf) ORB.raf = requestAnimationFrame(orbLoop);
+  return c;
+}

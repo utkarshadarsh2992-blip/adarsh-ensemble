@@ -21,6 +21,13 @@ class AdarshBridge(
     @JavascriptInterface
     fun send(id: String, requestJson: String) {
         if (!ok()) { deliver(id, null, "Untrusted page"); return }
+        try {
+            val req = JSONObject(requestJson)
+            val cfg = req.optJSONObject("open_models")
+            if (req.optString("mode") == "open_models" && cfg?.optString("backend") == "offline") {
+                MainActivity.openModelsChat(id, requestJson); return
+            }
+        } catch (_: Exception) { /* Engine retains its existing validation/error path. */ }
         Engine.submit(id, requestJson, { msg -> progress(id, msg) }) { result, error -> deliver(id, result, error) }
     }
 
@@ -28,10 +35,48 @@ class AdarshBridge(
     @JavascriptInterface
     fun sendQuiet(id: String, requestJson: String) {
         if (!ok()) { deliver(id, null, "Untrusted page"); return }
+        try {
+            val req = JSONObject(requestJson)
+            val cfg = req.optJSONObject("open_models")
+            if (req.optString("mode") == "open_models" && cfg?.optString("backend") == "offline") {
+                MainActivity.openModelsChat(id, requestJson); return
+            }
+        } catch (_: Exception) { /* Engine retains its existing validation/error path. */ }
         Engine.submit(id, requestJson, { msg -> progress(id, msg) }, foreground = false) { result, error -> deliver(id, result, error) }
     }
     @JavascriptInterface
-    fun cancel(id: String) { if (ok()) Engine.cancel(id) }
+    fun cancel(id: String) { if (ok()) { MainActivity.openModelsCancel(id); Engine.cancel(id) } }
+    @JavascriptInterface
+    fun openModels(id: String, json: String) { if (ok()) MainActivity.openModels(id, json) else deliver(id, null, "Untrusted page") }
+    /** App-local self-hosted API settings: status reveals only the saved URL and whether a key exists. */
+    @JavascriptInterface
+    fun openModelsServerStatus(): String = if (ok()) Engine.openModelsServerStatus() else denied
+    @JavascriptInterface
+    fun openModelsServerSave(id: String, endpoint: String, key: String, protocol: String, sendModel: Boolean) {
+        if (ok()) Engine.openModelsServerSave(id, endpoint, key, protocol, sendModel) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+    @JavascriptInterface
+    fun openModelsServerClearKey(id: String) {
+        if (ok()) Engine.openModelsServerClearKey(id) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    /** Optional app-local Qwen credentials. Native responses expose presence only; values never reach JS. */
+    @JavascriptInterface
+    fun qwenKeyStatus(): String = if (ok()) Engine.qwenKeyStatus() else denied
+
+    @JavascriptInterface
+    fun qwenKeySave(id: String, model: String, key: String) {
+        if (ok()) Engine.qwenKeySave(id, model, key) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    @JavascriptInterface
+    fun qwenKeyClear(id: String, model: String) {
+        if (ok()) Engine.qwenKeyClear(id, model) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
     /** Startup animation (07-splash.js): dark system bars while it is on screen, the normal ones after it. */
     @JavascriptInterface
     fun bootBars(dark: Boolean) { if (ok()) MainActivity.bootBars(dark) }
@@ -54,6 +99,16 @@ class AdarshBridge(
     @JavascriptInterface
     fun backgroundVoiceStatus(): String = if (ok()) MainActivity.backgroundVoiceStatus() else denied
 
+    /** On-device Hey Adarsh switch/status; payloads contain no keys and no recognized transcript. */
+    @JavascriptInterface
+    fun wakeWordSet(enabled: Boolean): String = if (ok()) MainActivity.wakeWordSet(enabled) else denied
+    @JavascriptInterface
+    fun wakeWordStatus(): String = if (ok()) MainActivity.wakeWordStatus() else denied
+    @JavascriptInterface
+    fun wakeWordPause(reason: String): String = if (ok()) MainActivity.wakeWordPause(reason) else denied
+    @JavascriptInterface
+    fun wakeWordResume(reason: String): String = if (ok()) MainActivity.wakeWordResume(reason) else denied
+
     // Adarsh Live: the same Gemini key stays on the phone; only the page's UI talks to these.
     @JavascriptInterface
     fun liveStatus(): String = if (ok()) MainActivity.liveStatus() else denied
@@ -65,8 +120,25 @@ class AdarshBridge(
     fun liveSwitch(role: String): String = if (ok()) MainActivity.liveSwitch(role) else denied
     @JavascriptInterface
     fun liveSendText(text: String): String = if (ok()) MainActivity.liveSendText(text) else denied
+    /** Camera frames remain native; these calls only request/stop the local preview and return status. */
+    @JavascriptInterface
+    fun liveCameraStart(): String = if (ok()) MainActivity.liveCameraStart() else denied
+    @JavascriptInterface
+    fun liveCameraFlip(): String = if (ok()) MainActivity.liveCameraFlip() else denied
+    @JavascriptInterface
+    fun liveCameraStop(): String = if (ok()) MainActivity.liveCameraStop() else denied
     @JavascriptInterface
     fun savePdf(name: String, base64: String): String = if (ok()) MainActivity.savePdf(name, base64) else denied
+    /** Source links leave the bundled WebView only through a validated Android ACTION_VIEW intent. */
+    /** Website Builder: opens the isolated preview screen for one validated project version. */
+    @JavascriptInterface
+    fun sitePreview(projectId: String, version: Int): String = if (ok()) MainActivity.sitePreview(projectId, version) else denied
+    /** Website Builder: save an exported ZIP (base64) to Downloads/Adarsh. Nothing is uploaded. */
+    @JavascriptInterface
+    fun saveZip(name: String, base64: String): String = if (ok()) MainActivity.saveZip(name, base64) else denied
+
+    @JavascriptInterface
+    fun openExternal(url: String): Boolean = ok() && MainActivity.openExternal(url)
     @JavascriptInterface
     fun liveStop(): String = if (ok()) MainActivity.liveStop() else denied
     @JavascriptInterface
@@ -85,7 +157,11 @@ class AdarshBridge(
     @JavascriptInterface
     fun ttsAvailable(): Boolean = ok() && MainActivity.ttsAvailable()
     @JavascriptInterface
+    fun ttsOfflineAvailable(): Boolean = ok() && MainActivity.ttsOfflineAvailable()
+    @JavascriptInterface
     fun ttsSpeak(id: String, text: String, lang: String, rate: Float) { if (ok()) MainActivity.ttsSpeak(id, text, lang, rate) }
+    @JavascriptInterface
+    fun ttsSpeakOffline(id: String, text: String, lang: String, rate: Float) { if (ok()) MainActivity.ttsSpeakOffline(id, text, lang, rate) }
     @JavascriptInterface
     fun ttsPlayFile(id: String, path: String, rate: Float) { if (ok()) MainActivity.ttsPlayFile(id, path, rate) }
     @JavascriptInterface
@@ -138,9 +214,48 @@ class AdarshBridge(
     fun saveFile(name: String, text: String) { if (ok()) MainActivity.saveFile(name, text) }
     @JavascriptInterface
     fun setNotify(on: Boolean): String = if (ok()) MainActivity.setNotify(on) else denied
+    /** Night briefing (change 1.3): daily notification time; the model call happens only when sir opens it. */
+    @JavascriptInterface
+    fun briefingSet(json: String): String = if (ok()) MainActivity.briefingSet(json) else denied
+    @JavascriptInterface
+    fun briefingStatus(): String = if (ok()) MainActivity.briefingStatus() else denied
+    @JavascriptInterface
+    fun takeOpen(): String = if (ok()) MainActivity.takeOpen() else ""
+    @JavascriptInterface
+    fun newsStatus(): String = if (ok()) MainActivity.newsStatus() else denied
+    @JavascriptInterface
+    fun newsCall(id: String, json: String) { if (ok()) MainActivity.newsCall(id, json) }
 
     @JavascriptInterface
     fun status(): String = if (ok()) Engine.status() else denied
+
+    /** Pair code is accepted only from the in-app linking field; the encrypted token never returns to JS. */
+    @JavascriptInterface
+    fun controllerPair(id: String, code: String) {
+        if (ok()) Engine.controllerPair(id, code) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    @JavascriptInterface
+    fun controllerSync(id: String) {
+        if (ok()) Engine.controllerSync(id) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    @JavascriptInterface
+    fun controllerAssistantRead(id: String) {
+        if (ok()) Engine.controllerAssistantRead(id) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    @JavascriptInterface
+    fun controllerAssistantUpdate(id: String, payloadJson: String) {
+        if (ok()) Engine.controllerAssistantUpdate(id, payloadJson) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+
+    @JavascriptInterface
+    fun controllerStatus(): String = if (ok()) Engine.controllerStatus() else denied
 
     @JavascriptInterface
     fun lessons(opJson: String): String = if (ok()) Engine.lessons(opJson) else denied
@@ -150,42 +265,27 @@ class AdarshBridge(
     fun bnrSupported(): Boolean = ok() && MainActivity.bnrSupported()
 
     @JavascriptInterface
-    fun speechStart(lang: String, useBnr: Boolean, functionId: String) {
+    fun speechStart(lang: String, useBnr: Boolean, functionId: String, offlineOnly: Boolean) {
         if (!ok()) return
         // Noise removal uses the first NVIDIA key slot that is set (NVIDIA_API_KEY, _2, _3).
-        MainActivity.speechStart(lang, useBnr, functionId, if (useBnr) keys.first("NVIDIA_API_KEY").orEmpty() else "")
+        MainActivity.speechStart(lang, useBnr, functionId, if (useBnr) keys.first("NVIDIA_API_KEY").orEmpty() else "", offlineOnly)
     }
 
     @JavascriptInterface
     fun speechStop() { if (ok()) MainActivity.speechStop() }
 
+    /** The page may migrate its one legacy localStorage value, but never stores the token there again. */
     @JavascriptInterface
-    fun keyStatus(): String {
-        if (!ok()) return denied
-        val o = JSONObject()
-        for (n in SecureKeys.NAMES) {
-            o.put(n, JSONObject().put("set", keys.get(n) != null).put("hint", keys.hint(n)))
-        }
-        // L5: if the encrypted key store had to be reset, tell the page once so the user can re-enter keys.
-        keys.takeResetNotice()?.let { o.put("_notice", it) }
-        return o.toString()
-    }
+    fun backendToken(): String = if (ok()) keys.getBackendToken().orEmpty() else ""
 
     @JavascriptInterface
-    fun saveKey(name: String, value: String): String {
-        if (!ok()) return denied
-        if (!keys.put(name, value)) return err("That key could not be saved.")
-        Engine.setKey(name, value.trim())
-        return """{"ok":true}"""
-    }
+    fun saveBackendToken(value: String): String = if (!ok()) denied
+    else if (value.isBlank()) err("Backend token is empty.")
+    else if (keys.putBackendToken(value)) """{"ok":true}""" else err("Backend token could not be saved.")
 
     @JavascriptInterface
-    fun deleteKey(name: String): String {
-        if (!ok()) return denied
-        if (!keys.remove(name)) return err("That key could not be deleted.")
-        Engine.setKey(name, "")
-        return """{"ok":true}"""
-    }
+    fun deleteBackendToken(): String = if (!ok()) denied
+    else if (keys.removeBackendToken()) """{"ok":true}""" else err("Backend token could not be deleted.")
 
     private fun err(msg: String) = JSONObject().put("ok", false).put("error", msg).toString()
 }

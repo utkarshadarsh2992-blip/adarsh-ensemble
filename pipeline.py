@@ -18,6 +18,7 @@ import random
 import re
 import string
 import time
+from functools import wraps
 
 import httpx
 
@@ -90,7 +91,7 @@ async def _ask_member(client, spec, question, task, lang) -> tuple[str, str | No
                 temperature=0.5,
                 max_tokens=config.PANEL_MAX_TOKENS,
             ),
-            timeout=config.PANEL_TIMEOUT_S,
+            timeout=config.mode_timeout(),
         )
         call = health.last_call(stage) or {}
         config.emit(f"{title}: draft mila ({call.get('used', spec.label)}, {len(text.split())} shabd, {time.perf_counter() - t0:.0f}s)")
@@ -111,7 +112,7 @@ async def _debater_turn(client, spec, question, drafts, others, lang):
                 temperature=0.3,
                 max_tokens=config.FALSIFIER_MAX_TOKENS,
             ),
-            timeout=config.PANEL_TIMEOUT_S,
+            timeout=config.mode_timeout(),
         )
         return text, None
     except (LLMError, asyncio.TimeoutError) as e:
@@ -167,6 +168,15 @@ async def _general() -> str:
     return "general"
 
 
+def _mode_timeout_scoped(function):
+    @wraps(function)
+    async def wrapped(*args, **kwargs):
+        with config.mode_timeout_scope(kwargs.get("mode", "standard")):
+            return await function(*args, **kwargs)
+    return wrapped
+
+
+@_mode_timeout_scoped
 async def run(
     question: str,
     *,
@@ -185,6 +195,7 @@ async def run(
     mode: str = "standard",  # UI chat mode (standard | v | physics | math | business | coding): roles engine only
     web_research: bool = True,  # no web queries from permitted private app/chat context
     topics: list[dict] | None = None,  # sub-topic map of a big message (bigtask.py); roles engine answers each
+    learner_note: str = "",  # learned words the app sent (learning.known_note): never defined again
 ) -> dict:
     t0 = time.perf_counter()
     trace = health.start_trace(record)
@@ -192,8 +203,11 @@ async def run(
            "ui_mode": mode} if record else None
     lang = _language_hint(question, reply_lang)  # language only (falsifiers, debaters)
     lang_full = (lang + " " + prompts.DEPTH_HINTS.get(depth, "")).strip()  # + depth (drafters, judge, synthesizer)
-    if config.LEARNER_PROFILE:  # + who the reader is (how to teach him); never goes to falsifiers / auditor
+    lang_full = f"{lang_full}\n{prompts.CREATOR_LINE}"  # who made ADARSH, in every answer-writing model
+    if config.LEARNER_PROFILE:  # concise learning style; never goes to falsifiers / auditor
         lang_full = f"{lang_full}\n{prompts.LEARNER_PROFILE}"
+        if learner_note:
+            lang_full = f"{lang_full}\n{learner_note[:1800]}"
     rounds = max(0, min(debate_rounds, config.MAX_DEBATE_ROUNDS))
     errors: dict[str, str] = {}
     warnings: list[str] = []
@@ -215,8 +229,11 @@ async def run(
         )
         for name, g in guard_report.items():
             if g["flagged"]:
+                cleaned = guard.neutralize(user_drafts.get(name, ""))
+                if cleaned:
+                    user_drafts[name] = cleaned
                 warnings.append(
-                    f"'{name}' mein injection jaisa text mila ({g['max_score']:.2f}); sirf data maana."
+                    f"'{name}' mein injection jaisa text mila ({g['max_score']:.2f}); instruction lines hata kar sirf data maana."
                 )
             elif g["chunks"] and g["unavailable"] == g["chunks"]:
                 warnings.append(

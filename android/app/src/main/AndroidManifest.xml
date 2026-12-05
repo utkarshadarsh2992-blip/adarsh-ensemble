@@ -10,8 +10,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <!-- Standard-mode actions: reminders/alarms fire on time and survive a reboot. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
@@ -25,6 +28,7 @@
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
         <intent><action android:name="android.media.action.STILL_IMAGE_CAMERA" /></intent>
+        <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <intent><action android:name="android.intent.action.DIAL" /></intent>
         <intent><action android:name="android.intent.action.SENDTO" /><data android:scheme="smsto" /></intent>
         <intent><action android:name="android.intent.action.INSERT" /><data android:scheme="content" /><data android:host="com.android.calendar" /></intent>
@@ -74,6 +78,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Website Builder preview: own WebView, no JS bridge, offline. Only the app can start it. -->
+        <activity
+            android:name=".SitePreviewActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|smallestScreenSize|uiMode" />
+
         <service
             android:name=".EngineService"
             android:exported="false"
@@ -82,11 +92,22 @@
             android:name=".BackgroundVoiceService"
             android:exported="false"
             android:foregroundServiceType="microphone|mediaPlayback" />
+        <service
+            android:name=".WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <!-- Periodic public-release check that only posts a notification; never downloads or installs. -->
         <service
             android:name=".UpdateCheckJob"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service
+            android:name=".NewsMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.updates"
@@ -96,6 +117,14 @@
         </provider>
         <!-- Reminders / alarms / timers: fire a notification at the right time. -->
         <receiver android:name=".ActionReceiver" android:exported="false" />
+        <!-- change 1.3: night briefing alarm; system time/zone/update events re-arm it -->
+        <receiver android:name=".BriefingReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".BootReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

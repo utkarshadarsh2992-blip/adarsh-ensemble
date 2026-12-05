@@ -50,7 +50,6 @@ function mount({ mediaReply, nativeMethods = {} } = {}) {
   delete overrides.speechStart;
   w.AdarshNative = {
     status: () => JSON.stringify({ ready: true, providers: { groq: true } }),
-    keyStatus: () => JSON.stringify({ NVIDIA_API_KEY: { set: true, hint: '…test' } }),
     recordsList: () => JSON.stringify({ ok: true, records: [] }),
     recordsImport: () => JSON.stringify({ ok: true }),
     recordsDelete: () => JSON.stringify({ ok: true }),
@@ -240,8 +239,9 @@ test('long council answer: Part 1/N appears live, the final list replaces it wit
   const done = app.Chat.submit('bahut lamba sawaal');
   await settle(10);
   app.window.__adarshProgress(reply, part({ n: 1, of: 2, text: '**Part 1/2**\n## 1. Newton laws\nlive one' }));
-  await settle(10);
   const thread = () => text(app.document.querySelector('.thread'));
+  const until = async (fn, ms = 2000) => { const end = Date.now() + ms; while (!fn()) { if (Date.now() > end) throw new Error('timed out waiting for gradual reply'); await settle(20); } };
+  await until(() => thread().includes('live one'));
   assert.match(thread(), /live one/);
   assert.equal(app.Chat.isBusy(), true, 'still working on Part 2');
   app.window.__adarshResult(reply, JSON.stringify([
@@ -249,7 +249,7 @@ test('long council answer: Part 1/N appears live, the final list replaces it wit
     { type: 'text', text: '**Part 2/2**\n## 2. Friction\nchecked two', part: { n: 2, of: 2 } }
   ]), null);
   await done;
-  await settle(10);
+  await until(() => thread().includes('checked one') && thread().includes('checked two'));
   assert.doesNotMatch(thread(), /live one/);
   assert.match(thread(), /checked one/);
   assert.match(thread(), /checked two/);
@@ -263,39 +263,61 @@ test('Stop during a long answer keeps the parts that already arrived', async t =
   const done = app.Chat.submit('bahut lamba sawaal');
   await settle(10);
   app.window.__adarshProgress(reply, '\u0001part ' + JSON.stringify({ n: 1, of: 3, text: '**Part 1/3**\nfirst part text' }));
-  await settle(10);
   await click(app.document, 'Stop');
   await done;
-  await settle(10);
+  const end = Date.now() + 1500;
+  while (!text(app.document.querySelector('.thread')).includes('first part text')) {
+    if (Date.now() > end) throw new Error('timed out waiting for stopped partial reply');
+    await settle(20);
+  }
   assert.match(text(app.document.querySelector('.thread')), /first part text/);
   assert.equal(app.Chat.isBusy(), false);
 });
 
-test('API keys: saving one key keeps the sheet open so the next key can be saved', async t => {
-  const saved = {};
-  const app = mount({ nativeMethods: {
-    keyStatus: () => JSON.stringify(Object.fromEntries(Object.keys(saved).map(k => [k, { set: true, hint: '…' + saved[k].slice(-4) }]))),
-    saveKey: (id, v) => { saved[id] = v; return JSON.stringify({ ok: true }); },
-    deleteKey: id => { delete saved[id]; return JSON.stringify({ ok: true }); }
-  } });
+test('Controller provider keys stay hidden while dedicated Qwen-only secure setup is offered', async t => {
+  const app = mount();
   t.after(() => app.close());
   app.App.show('settings');
   await settle(0);
-  [...app.document.querySelectorAll('button')].find(b => text(b).includes('API keys')).click();
-  await settle(0);
-  const sheetEl = () => app.document.querySelector('.sheet[aria-label="API keys"]');
-  assert.ok(sheetEl());
-  for (const n of [1, 2]) {
-    const input = sheetEl().querySelector(`input[aria-label="Groq key ${n}"]`);
-    assert.ok(input, 'Groq key ' + n + ' field');
-    input.value = 'gsk_test_key_' + n;
-    const grp = input.closest('details');
-    const btns = [...grp.querySelectorAll('button')].filter(b => text(b) === 'Save');
-    btns[n - 1].click();
-    await settle(0);
-    assert.ok(sheetEl(), 'sheet must stay open after saving key ' + n);
-  }
-  assert.deepEqual(Object.keys(saved).length, 2);
-  assert.match(text(sheetEl()), /Groq · 2\/3/);
-  assert.ok(sheetEl().querySelector('details[data-g="Groq"]').open);
+  const settings = text(app.document.querySelector('#v-settings'));
+  assert.match(settings, /Qwen API keys/);
+  assert.doesNotMatch(settings, /Groq API keys|Gemini API keys|NVIDIA API keys|Tavily API keys/);
+  assert.equal(app.window.AdarshKeys, undefined);
+  assert.equal(typeof app.window.AdarshNative.keyStatus, 'undefined');
+  assert.equal(typeof app.window.AdarshNative.saveKey, 'undefined');
+  assert.equal(typeof app.window.AdarshNative.deleteKey, 'undefined');
+});
+
+test('Qwen-only native setup reports connected and key entry stays out of UI state and chat transport', async t => {
+  const calls = [], saved = {};
+  let app;
+  app = mount({ nativeMethods: {
+    status: () => JSON.stringify({ ready: true, providers: { qwen27: true, qwen35: true } }),
+    qwenKeyStatus: () => JSON.stringify({ ok: true, models: saved }),
+    qwenKeySave: (id, model, key) => {
+      calls.push({ model, key }); saved[model] = true;
+      setTimeout(() => app.window.__adarshResult(id, JSON.stringify({ ok: true, models: saved })), 0);
+    },
+    qwenKeyClear: (id, model) => {
+      calls.push({ model, clear: true }); saved[model] = false;
+      setTimeout(() => app.window.__adarshResult(id, JSON.stringify({ ok: true, models: saved })), 0);
+    }
+  } });
+  t.after(() => app.close());
+  assert.equal((await app.Backend.ping()).ok, true);
+  app.App.show('settings'); await click(app.document, 'Qwen API keys');
+  const input = app.document.querySelector('input[aria-label="Qwen 3.6 35B API key"]');
+  const secret = 'Bearer synthetic-qwen-destination-key';
+  input.value = secret;
+  input.closest('.fld').querySelector('button').click();
+  await settle(25);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, 'own-qwen35');
+  assert.equal(calls[0].key, secret);
+  assert.equal(input.value, '');
+  assert.doesNotMatch(JSON.stringify(app.S), /synthetic-qwen-destination-key/);
+  assert.doesNotMatch(JSON.stringify(app.requests), /synthetic-qwen-destination-key/);
+  assert.doesNotMatch(app.window.localStorage.getItem('adarsh.ui.v3') || '', /synthetic-qwen-destination-key/);
+  await assert.rejects(app.Backend.qwenKeySave('own-qwen27', 'bad\nheader'), /control characters/);
+  assert.equal(calls.length, 1);
 });

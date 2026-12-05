@@ -2,7 +2,7 @@
 
 chat(client, spec, messages) tries the primary provider's models and keys before another provider,
 preserving each provider's model order from spec.fallbacks. A candidate is SKIPPED when its key is missing, it is cooling
-down after a 429/error, its local daily quota is used up, or the request would not fit its
+down after a 429/error, its local daily quota is used up, or the prompt estimate would not fit its
 tokens-per-minute limit. Before every call it reserves a slot in our own per-minute window
 (health.reserve_slot), so parallel requests are spaced out instead of fired together and 429s become rare.
 A real 429 is read properly (Retry-After, the provider's "retry in 34s", per-minute vs per-DAY).
@@ -10,19 +10,22 @@ Every outcome feeds health.py so later calls skip bad models faster.
 Several API keys per provider (config.KEY_SLOTS): each model of the chain is tried with key 1, then key 2, then key 3
 (only the configured ones) before the chain moves to the next model. A key that hits its limit (429), needs credits
 (402), is rejected (401/403) or meets a server error (5xx / network) hands over to the next key at once.
-Thinking models: when the whole max_tokens went into thinking (empty answer, finish_reason "length"), the SAME model
-and key is asked once more with a bigger budget and lighter thinking (see _think_retry). If that is empty too, the
-model's other keys are skipped (a token budget is not a key problem) and the chain moves to the next model.
-If the key has no tokens/min room for the bigger request, the model's next key starts with it (_Skip.boost).
+Thinking models may stop at their own/provider output boundary. When one returns an empty length-stopped answer, the
+same model/key can be retried once with lighter reasoning. Historical max_tokens arguments are compatibility hints
+for the reasoning/quota planner only: no output-token field is sent to providers, and TPM preflight reserves the
+known prompt only. Completion usage is accounted from the provider response.
 Network: slow providers (config.STREAM_PROVIDERS) are asked with stream=true so the connection never sits silent while
 the model is queued or thinking (some phone networks drop silent connections: httpx ReadError); _post_stream turns the
 events back into one normal response. make_client() adds TCP keep-alive probes for the same reason.
 """
 import asyncio
+from dataclasses import replace
 import json
 import re
 import socket
 import time
+import uuid
+import weakref
 
 import httpx
 
@@ -34,8 +37,9 @@ from config import PROVIDERS, ModelSpec
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _OPEN_THINK_RE = re.compile(r"<think>.*$", re.DOTALL)
 
-_CONCURRENCY = {"openrouter": 4, "groq": 4, "gemini": 6, "cloudflare": 3, "nvidia": 3}  # parallel requests per provider
-_sems: dict = {}
+_CONCURRENCY = {"openrouter": 4, "groq": 4, "gemini": 6, "cloudflare": 3, "nvidia": 3,
+                "qwen27": 2, "qwen35": 2}  # parallel requests per provider
+_sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class LLMError(Exception):
@@ -48,8 +52,7 @@ class _Skip(Exception):
                  does not come back to it in the second round.
     retry_in:    seconds after which it may work again (rate limit); lets chat() decide to wait for it.
     whole_model: the failure belongs to the MODEL, not to this key (its other keys would fail the same way).
-    boost:       (max_tokens, extra) for the model's NEXT key: this key ran out of tokens while thinking and had no
-                 tokens/min room left for the bigger, lighter retry; the next key has its own window."""
+    boost:       legacy reasoning-planner state for the model's NEXT key; no output limit is put on the wire."""
     def __init__(self, reason: str, retry: bool = True, retry_in: float | None = None, whole_model: bool = False,
                  boost: tuple | None = None):
         super().__init__(reason)
@@ -60,10 +63,57 @@ class _Skip(Exception):
 
 
 def _sem(provider: str) -> asyncio.Semaphore:
-    key = (provider, id(asyncio.get_running_loop()))
-    if key not in _sems:
-        _sems[key] = asyncio.Semaphore(_CONCURRENCY.get(provider, 4))
-    return _sems[key]
+    loop = asyncio.get_running_loop()
+    per_loop = _sems.get(loop)
+    if per_loop is None:
+        per_loop = {}
+        _sems[loop] = per_loop
+    if provider not in per_loop:
+        per_loop[provider] = asyncio.Semaphore(_CONCURRENCY.get(provider, 4))
+    return per_loop[provider]
+
+
+_PRIVATE_OPEN = "<ADARSH_PRIVATE_CONTEXT>"
+_PRIVATE_CLOSE = "</ADARSH_PRIVATE_CONTEXT>"
+
+
+def _messages_for_provider(messages: list[dict], provider: str) -> list[dict]:
+    """Remove locally marked personal context before a non-approved provider call.
+
+    The current question and untrusted task material remain intact. This is deliberately
+    recomputed for every fallback candidate rather than once for the whole chain.
+    """
+    if provider in config.PERSONAL_CONTEXT_PROVIDERS:
+        return messages
+    out = []
+    for msg in messages:
+        item = dict(msg)
+        content = item.get("content")
+        if isinstance(content, str):
+            content = re.sub(re.escape(_PRIVATE_OPEN) + r".*?" + re.escape(_PRIVATE_CLOSE), "", content,
+                             flags=re.DOTALL)
+            item["content"] = content.strip()
+        out.append(item)
+    return out
+
+
+_SECRET_PATTERNS = (
+    re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"(?i)\b(?:sk-|gsk_|nvapi-|AIza)[A-Za-z0-9._~+/=-]+"),
+    re.compile(r"(?i)([?&]key=)[^&\s]+"),
+)
+
+
+def _redact_sensitive(value: object, limit: int = 240) -> str:
+    """Return a short provider-boundary error safe for traces, logs, and UI replies."""
+    text = str(value or "")
+    for env_name in getattr(config, "SECRET_ENVS", ()):
+        secret = __import__("os").getenv(env_name, "")
+        if secret:
+            text = text.replace(secret, "***")
+    for pattern in _SECRET_PATTERNS:
+        text = pattern.sub(lambda m: (m.group(1) if m.lastindex else "") + "***", text)
+    return re.sub(r"\s+", " ", text).strip()[:limit]
 
 
 def _keepalive_options() -> list[tuple[int, int, int]]:
@@ -96,26 +146,31 @@ def make_client(**kwargs) -> httpx.AsyncClient:
     """HTTP client for model calls: TCP keep-alive on every connection, and one quick retry when the CONNECT fails
     (httpx never re-sends a request that already went out). Same defaults as httpx.AsyncClient() otherwise."""
     transport = httpx.AsyncHTTPTransport(socket_options=_keepalive_options() or None, retries=1)
+    # Fixed localtunnel providers must never follow a redirect: a redirect can
+    # move an Authorization-bearing request to an unintended host.
+    kwargs.setdefault("follow_redirects", False)
     return httpx.AsyncClient(transport=transport, **kwargs)
 
 
 _NOT_COPIED = {"content-encoding", "content-length", "transfer-encoding", "content-type"}
 
 
-async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: float):
+async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: float,
+                       include_reasoning: bool = False):
     """POST with stream=true, then hand back ONE normal response, as if stream had been false.
 
-    The answer text is the joined content deltas (thinking deltas are dropped, like a plain call drops them);
+    The answer text is the joined content deltas. When explicitly requested, provider-emitted reasoning fields are
+    collected separately; content is never inferred to be reasoning.
     finish_reason, usage and an error event are kept. A non-200 or a server that ignored stream=true and sent JSON
     is returned as it came. A stream that just stops (no finish_reason, no [DONE]) is a broken connection, not a
-    short answer: it raises like any other network error. `timeout` still bounds every silent gap; the whole
-    stream may take at most 2x timeout."""
+    short answer: it raises like any other network error. `timeout` still bounds every silent gap; callers also
+    apply a hard elapsed deadline to the whole model attempt."""
     deadline = time.monotonic() + max(2 * timeout, 60.0)
     async with client.stream("POST", url, json={**payload, "stream": True}, headers=headers, timeout=timeout) as r:
         if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
             await r.aread()
             return r
-        parts, finish, usage, err, done = [], None, None, None, False
+        parts, reasoning_parts, finish, usage, err, done = [], [], None, None, None, False
         async for line in r.aiter_lines():
             if time.monotonic() > deadline:
                 raise httpx.ReadTimeout("answer still streaming at the deadline")
@@ -142,6 +197,12 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
                 piece = delta.get("content") if isinstance(delta, dict) else None
                 if isinstance(piece, str):
                     parts.append(piece)
+                if include_reasoning and isinstance(delta, dict):
+                    reason = delta.get("reasoning_content")
+                    if not isinstance(reason, str):
+                        reason = delta.get("reasoning")
+                    if isinstance(reason, str):
+                        reasoning_parts.append(reason)
                 if choice.get("finish_reason"):
                     finish = choice["finish_reason"]
         kept = [(k, v) for k, v in r.headers.items() if k.lower() not in _NOT_COPIED]
@@ -150,13 +211,30 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
     elif finish is None and not done:
         raise httpx.RemoteProtocolError("stream ended before the answer was complete")
     else:
-        body = {"choices": [{"message": {"content": "".join(parts)}, "finish_reason": finish}], "usage": usage or {}}
+        message = {"content": "".join(parts)}
+        if include_reasoning and reasoning_parts:
+            message["reasoning_content"] = "".join(reasoning_parts)
+        body = {"choices": [{"message": message, "finish_reason": finish}], "usage": usage or {}}
     return httpx.Response(200, headers=kept, json=body)
 
 
 def _est_tokens(messages: list[dict]) -> int:
     # conservative: Hinglish / code / math tokenize worse than plain English
-    return sum(len(m.get("content") or "") for m in messages) // 3 + 8 * len(messages)
+    chars, images = 0, 0
+    for message in messages:
+        content = message.get("content") or ""
+        if isinstance(content, str):
+            chars += len(content)
+        elif isinstance(content, list):
+            for part in content:
+                if not isinstance(part, dict):
+                    continue
+                if part.get("type") == "text":
+                    chars += len(str(part.get("text") or ""))
+                elif part.get("type") == "image_url":
+                    # Groq Qwen vision charges images as image tokens, not as their base64 character count.
+                    images += 1
+    return chars // 3 + 2048 * images + 8 * len(messages)
 
 
 def _merge_system(messages: list[dict]) -> list[dict]:
@@ -164,7 +242,11 @@ def _merge_system(messages: list[dict]) -> list[dict]:
     sys_txt = "\n".join(m["content"] for m in messages if m["role"] == "system")
     rest = [dict(m) for m in messages if m["role"] != "system"]
     if sys_txt and rest and rest[0]["role"] == "user":
-        rest[0]["content"] = f"{sys_txt}\n\n{rest[0]['content']}"
+        content = rest[0].get("content")
+        if isinstance(content, list):
+            rest[0]["content"] = [{"type": "text", "text": sys_txt}, *content]
+        else:
+            rest[0]["content"] = f"{sys_txt}\n\n{content or ''}"
     return rest or messages
 
 
@@ -182,21 +264,53 @@ def _error_text(data, r) -> str:
     if isinstance(data, dict):
         err = data.get("error")
         if isinstance(err, dict):
-            return str(err.get("message") or err)[:200]
+            return _redact_sensitive(err.get("message") or err)
         if err:
-            return str(err)[:200]
-    return (getattr(r, "text", "") or "")[:200]
+            return _redact_sensitive(err)
+    return _redact_sensitive(getattr(r, "text", "") or "")
 
 
 def _full_error(data, r) -> str:
-    """The provider's whole error message (not cut to 200 chars: Gemini puts "Please retry in 34s" at the very end)."""
+    """A bounded, redacted provider message; never retain a complete error body."""
     if isinstance(data, dict):
         err = data.get("error")
         if isinstance(err, dict):
-            return str(err.get("message") or "")
+            return _redact_sensitive(err.get("message") or "")
         if err:
-            return str(err)
-    return getattr(r, "text", "") or ""
+            return _redact_sensitive(err)
+    return _redact_sensitive(getattr(r, "text", "") or "")
+
+
+def _ollama_chat_response(response):
+    """Adapt Ollama's /api/chat JSON to the strict OpenAI-shaped response consumed below."""
+    try:
+        data = response.json()
+    except (ValueError, AttributeError):
+        return response
+    if not isinstance(data, dict) or data.get("error"):
+        return response
+    message = data.get("message")
+    if not isinstance(message, dict):
+        return response
+    content = message.get("content")
+    mapped_message = {"content": content if isinstance(content, str) else ""}
+    thinking_text = message.get("thinking")
+    if isinstance(thinking_text, str):
+        mapped_message["reasoning_content"] = thinking_text
+    usage = {}
+    counts = []
+    for source, target in (("prompt_eval_count", "prompt_tokens"), ("eval_count", "completion_tokens")):
+        value = data.get(source)
+        if type(value) is int and value >= 0:
+            usage[target] = value
+            counts.append(value)
+    if counts:
+        usage["total_tokens"] = sum(counts)
+    finish = data.get("done_reason")
+    mapped = {"choices": [{"message": mapped_message,
+                            "finish_reason": finish if isinstance(finish, str) else None}],
+              "usage": usage}
+    return httpx.Response(200, json=mapped)
 
 
 def _parse_wait(text: str) -> float | None:
@@ -265,12 +379,10 @@ def _model_gone(data, r) -> bool:
 
 
 def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, plain: bool):
-    """One more try after an empty answer cut off by the token limit: (bigger max_tokens, lighter extra), or None.
+    """Optionally retry a length-stopped empty answer with lighter reasoning options.
 
-    Bigger: 2x the budget, at least +2048, at most config.THINK_RETRY_MAX_TOKENS, and never past the model's own
-    tokens-per-minute limit. Lighter: reasoning_effort "medium"/"high" -> "low"; Gemini models without an effort get
-    "low" too (Gemini 3 cannot switch thinking off, but "low" leaves room for the answer). Gemma and other models
-    without an effort setting only get the bigger budget. `plain` = the extras were already dropped after a 400."""
+    The returned legacy planner hint is not sent as an output limit; the retry only changes reasoning options.
+    Provider quotas are considered when choosing effort. `plain` means extras were already dropped after a 400."""
     cap = config.THINK_RETRY_MAX_TOKENS
     if not max_tokens or cap <= 0:
         return None
@@ -289,10 +401,12 @@ def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, 
     return bigger, lighter
 
 
-async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None) -> str:
-    """Return the answer text, or raise _Skip(reason).
-    boost = (max_tokens, extra) handed over by this model's previous key (see _Skip.boost): start with that bigger,
-    lighter request; it already IS the thinking retry, so an empty answer is not retried again here."""
+async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
+                     require_complete: bool = False, strict_options: bool = False,
+                     include_reasoning: bool = False) -> str | dict:
+    """Return answer text, or raise _Skip(reason). The legacy boost state adjusts reasoning planning only; it does not
+    send a provider output ceiling. An empty response is not retried again in the same model attempt."""
+    messages = _messages_for_provider(messages, spec.provider)
     ok, why = health.available(spec)
     if not ok:
         raise _Skip(why)
@@ -300,66 +414,125 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
     extra = dict(spec.extra)
     if boost:
         max_tokens, extra = boost[0], dict(boost[1])
-    else:  # council modes: think as much as the question's weight needs AND the budget allows (thinking.py)
+    elif not strict_options:  # Open Models keeps its explicit model choice without council thinking inflation.
         max_tokens, extra, _lvl = thinking.plan(spec.provider, spec.model, extra, max_tokens, _est_tokens(messages),
                                                 tpm, health.stage())
-    need = _est_tokens(messages) + (max_tokens or 0)
+    # Adarsh does not impose an output-token ceiling. Reserve only the known prompt;
+    # settle provider-reported prompt+completion usage when the call completes.
+    need = _est_tokens(messages)
     if tpm and need > tpm * 0.9:
         raise _Skip(f"request too big for its {tpm} tokens/min limit", retry=False)
     rpm = config.rpm_limit(spec)
 
     prov = PROVIDERS[spec.provider]
     slot = spec.key_slot or ((prov.slots() or [1])[0])
+    account_snapshot = {name: prov._need(name, slot) for name in prov.needs}
     api_key = prov.key(slot)
-    if not api_key:
+    if (not api_key and not getattr(prov, "optional_auth", False)) or any(not account_snapshot[name] for name in prov.needs):
         raise _Skip(f"{config.slot_env(prov.api_key_env, slot)} not set", retry=False)
-    base_url = prov.url_for(slot)
-    headers = {"Authorization": f"Bearer {api_key}"}
+    base_url = prov.base_url
+    for name, value in account_snapshot.items():
+        base_url = base_url.replace("{" + name + "}", value)
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     if spec.provider == "openrouter":
         headers["X-Title"] = "multi-model-ensemble"
+    own_qwen = spec.provider in getattr(config, "OWN_QWEN_PROVIDERS", ())
+    if own_qwen:
+        # loca.lt uses this header to suppress its interstitial page. It is not
+        # an auth header and is safe to send with or without the optional key.
+        headers["Bypass-Tunnel-Reminder"] = "1"
+    accounting_context = health.capture_request_context(spec, api_key, account_snapshot)
 
     msgs = messages
     attempts, recovered, think_retried = 0, False, bool(boost)
-    url = f"{base_url}/chat/completions"
-    stream = spec.provider in config.STREAM_PROVIDERS and hasattr(client, "stream")
+    ollama_chat = (spec.provider == "open_models_server"
+                   and getattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "openai") == "ollama_chat")
+    if ollama_chat:
+        url = base_url
+        headers = {**headers, "Bypass-Tunnel-Reminder": "1", "User-Agent": "curl/8.0"}
+    else:
+        url = f"{base_url}/chat/completions"
+    stream = (not ollama_chat and not own_qwen and spec.provider in config.STREAM_PROVIDERS
+              and hasattr(client, "stream"))
     while True:
         attempts += 1
-        payload = {"model": spec.model, "messages": msgs, **extra}
-        if temperature is not None:
-            payload["temperature"] = temperature
-        if max_tokens is not None:
-            payload["max_tokens"] = max_tokens
+        if ollama_chat:
+            payload = {"messages": msgs, "stream": False,
+                       "options": {"temperature": temperature}}
+            if getattr(config, "OPEN_MODELS_SERVER_SEND_MODEL", False):
+                payload["model"] = spec.model
+        else:
+            payload = {"model": spec.model, "messages": msgs, **extra}
+            if temperature is not None:
+                payload["temperature"] = temperature
+            # Ignore legacy per-role budgets and Controller extras: output length is
+            # left to the selected model/provider, never silently capped by Adarsh.
+            for output_limit in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+                payload.pop(output_limit, None)
+            if own_qwen:
+                # These fixed endpoints are intentionally non-streaming. Do
+                # not let a global stream preference change their wire contract.
+                payload["stream"] = False
 
-        if rpm or tpm:  # our own per-minute window: wait for a free slot or let the chain move on
-            got, wait = health.reserve_slot(health.quota_key(spec), rpm, int(tpm * 0.9), need, config.RL_MAX_WAIT_S)
-            if not got:
-                if think_retried:  # this key's minute is used up: the bigger, lighter request goes to the model's
-                    health.fail(spec, 15)  # next key (own tokens/min window); after the last key, the next model
-                    raise _Skip("empty answer (ran out of tokens while thinking; no tokens/min room on this key for "
-                                "a bigger retry, next key tries it)", retry=False, boost=(max_tokens, extra))
-                raise _Skip("own rate window full" + (f" (free in {int(wait)}s)" if wait else ""), retry_in=wait)
-            if wait > 0:
-                await asyncio.sleep(wait)
-                ok, why = health.available(spec)  # somebody may have hit a 429 for this model meanwhile
-                if not ok:
-                    raise _Skip(why)
-
-        health.note_request(spec)
+        reservation_id = uuid.uuid4().hex if (rpm or tpm) else None
+        reservation_key = health.request_window_key(spec, accounting_context) if reservation_id else None
+        reserved = False
+        request_noted = False
         sent = time.perf_counter()
+
+        def close_reservation(actual_tokens: int | None = None) -> None:
+            """Release planning TPM after this attempt while retaining a sent request's RPM count."""
+            nonlocal reserved
+            if not reserved or not reservation_id:
+                return
+            if request_noted:
+                health.settle_slot(reservation_key, reservation_id, 0 if actual_tokens is None else actual_tokens)
+            else:
+                health.cancel_reservation(reservation_key, reservation_id)
+            health.finish_reservation(reservation_id)
+            reserved = False
+
         try:
+            if reservation_id:
+                got, wait = health.reserve_slot(reservation_key, rpm, int(tpm * 0.9), need, config.RL_MAX_WAIT_S,
+                                                reservation_id=reservation_id,
+                                                accounting_context=accounting_context)
+                if not got:
+                    if think_retried:  # this key's minute is used up: the bigger, lighter request goes to the model's
+                        health.fail(spec, 15)  # next key (own tokens/min window); after the last key, the next model
+                        raise _Skip("empty answer (ran out of tokens while thinking; no tokens/min room on this key for "
+                                    "a bigger retry, next key tries it)", retry=False, boost=(max_tokens, extra))
+                    raise _Skip("own rate window full" + (f" (retry in ~{int(wait)}s)" if wait else ""), retry_in=wait)
+                reserved = True
+                if wait > 0:
+                    await asyncio.sleep(wait)
+                    ok, why = health.available(spec)  # somebody may have hit a 429 for this model meanwhile
+                    if not ok:
+                        raise _Skip(why)
             async with _sem(spec.provider):
+                health.note_request(spec, accounting_context)
+                request_noted = True
                 sent = time.perf_counter()  # the error text shows how long the connection lived, not the queue
                 if stream:
-                    r = await _post_stream(client, url, payload, headers, timeout)
+                    r = await _post_stream(client, url, payload, headers, timeout, include_reasoning=include_reasoning)
                 else:
-                    r = await client.post(url, json=payload, headers=headers, timeout=timeout)
+                    post_kwargs = {"json": payload, "headers": headers, "timeout": timeout}
+                    if own_qwen:
+                        post_kwargs["follow_redirects"] = False
+                    r = await client.post(url, **post_kwargs)
+                    if ollama_chat and r.status_code == 200:
+                        r = _ollama_chat_response(r)
         except httpx.HTTPError as e:
+            close_reservation()
             health.provider_error(spec.provider, slot)
             if attempts <= retries and health.available(spec)[0]:
                 await asyncio.sleep(1.0 * attempts)
                 continue
             health.fail(spec, 30)
             raise _Skip(f"network error: {type(e).__name__} after {time.perf_counter() - sent:.0f}s")
+        except BaseException:
+            close_reservation()
+            raise
 
         data = _json(r)
         code = r.status_code
@@ -368,36 +541,62 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             c = err.get("code") if isinstance(err, dict) else None
             code = c if isinstance(c, int) else 502
 
+        actual_tokens = None
+        if code == 200 and isinstance(data, dict):
+            usage = data.get("usage") or {}
+            value = usage.get("total_tokens") if isinstance(usage, dict) else None
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+                actual_tokens = int(value)
+        close_reservation(actual_tokens)
+
         if code == 200:
             try:
-                text = data["choices"][0]["message"].get("content") or ""
+                message = data["choices"][0]["message"]
+                text = message.get("content") or ""
+                reasoning = message.get("reasoning_content")
+                if not isinstance(reasoning, str):
+                    reasoning = message.get("reasoning")
                 finish = data["choices"][0].get("finish_reason")
             except (KeyError, IndexError, TypeError, AttributeError):
                 health.fail(spec, 30)
                 raise _Skip("malformed response", retry=False)
-            text = _OPEN_THINK_RE.sub("", _THINK_RE.sub("", text)).strip()
+            if not include_reasoning:
+                text = _OPEN_THINK_RE.sub("", _THINK_RE.sub("", text)).strip()
+            token_limited = str(finish or "").strip().lower() in {
+                "length", "max_tokens", "max_tokens_reached", "max_output_tokens", "token_limit"
+            }
+            if require_complete and text and token_limited:
+                health.fail(spec, 15)
+                raise _Skip("incomplete answer (provider/model output limit reached)", retry=False, whole_model=True)
             if not text:
-                if finish == "length" and not think_retried:
+                if finish == "length" and not think_retried and not strict_options:
                     nxt = _think_retry(spec, extra, max_tokens, _est_tokens(msgs), tpm, recovered)
                     if nxt:  # same model, same key: more room for the answer and less thinking, once
                         think_retried = True
                         max_tokens, extra = nxt
-                        need = _est_tokens(msgs) + max_tokens
+                        need = _est_tokens(msgs)
                         continue
                 health.fail(spec, 15)
                 if finish == "length":
                     raise _Skip(
-                        "empty answer (ran out of tokens while thinking"
+                        "empty answer (provider/model stopped during reasoning"
                         + (f", also after a retry with {max_tokens} tokens)" if think_retried else ")"),
                         retry=False, whole_model=True,
                     )
                 raise _Skip(
-                    "empty answer (thinking used the whole token budget?)",
+                    "empty answer (model returned no content)",
                     retry=False,
                 )
             usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
             tokens = usage.get("total_tokens") or (_est_tokens(msgs) + len(text) // 3)
             health.success(spec, int(tokens))
+            if strict_options and token_limited:
+                text += "\n\n[Incomplete: provider/model output limit reached.]"
+            if include_reasoning:
+                result = {"text": text}
+                if isinstance(reasoning, str) and reasoning.strip():
+                    result["reasoning"] = reasoning
+                return result
             return text
 
         if code == 429:
@@ -463,21 +662,50 @@ def balance(chain: list) -> list:
     return [candidate for group in groups.values() for candidate in group]
 
 
+def _enabled_chain(spec: ModelSpec) -> list[ModelSpec]:
+    """spec + fallbacks without models the owner disabled in ADARSH Controller (or deleted from the registry).
+    Hard-coded config.use() chains (fact-check, learning, ...) also pass here, so a disabled model is never called.
+    If nothing is left, the first enabled substitute on the same provider (then any provider) takes over."""
+    disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
+    cands = [spec] + [config.REGISTRY[label] for label in spec.fallbacks if label in config.REGISTRY]
+    if not disabled:
+        return cands
+    kept = [c for c in cands if config.base_label(c.label) not in disabled]
+    if kept:
+        if config.base_label(spec.label) in disabled:  # keep the caller's role/extra on the new primary
+            kept[0] = replace(kept[0], role=spec.role)
+        return kept
+    subs = getattr(config, "DISABLED_SUBSTITUTES", {}) or {}
+    order = [spec.provider] + [p for p in subs if p != spec.provider]
+    for provider in order:
+        for label in subs.get(provider, []):
+            if label in config.REGISTRY and label not in disabled:
+                return [replace(config.REGISTRY[label], role=spec.role)]
+    raise LLMError(f"{spec.role or spec.label}: every model in this chain is disabled in ADARSH Controller")
+
+
 async def chat(
     client: httpx.AsyncClient,
     spec: ModelSpec,
     messages: list[dict],
     *,
     temperature: float | None = 0.4,
-    max_tokens: int | None = 1800,
+    max_tokens: int | None = None,
     timeout: float | None = None,
     retries: int = 1,
     budget: float | None = None,
+    require_complete: bool = False,
+    respect_model_timeout: bool = False,
 ) -> str:
     """budget = most seconds this whole call may take (all models together). None = no limit.
     timeout = seconds per model attempt for every model of the chain; None = each model's own value
-    (config.model_timeout: gemini-3.8-flash 200 s, kimi-k3.1-pro / nemotron-ultra 300 s, others config.LLM_TIMEOUT_S)."""
-    chain = expand_keys(balance([spec] + [config.REGISTRY[label] for label in spec.fallbacks]))
+    (config.model_timeout: every model 301 s by default, config.LLM_TIMEOUT_S). When require_complete is true, a
+    nonempty answer stopped by the token limit is rejected and the next model in the chain is tried.
+    respect_model_timeout also caps an explicit attempt timeout by the owner's model-specific value."""
+    mode_limit = config.active_mode_timeout()
+    if mode_limit is not None:
+        budget = mode_limit if budget is None else min(float(budget), mode_limit)
+    chain = expand_keys(balance(_enabled_chain(spec)))
     reasons: dict[str, str] = {}
     dead: set[str] = set()  # failed for a reason waiting will not fix: not tried again in round 2
     boosts: dict[str, tuple] = {}  # model -> bigger/lighter request its next key starts with (_Skip.boost)
@@ -488,7 +716,7 @@ async def chat(
         for i, cand in enumerate(chain):
             if cand.label in dead:
                 continue
-            if budget and time.perf_counter() - t_start > budget:
+            if budget and time.perf_counter() - t_start >= budget:
                 reasons[cand.label] = "time budget used up"
                 out_of_time = True
                 break
@@ -498,8 +726,35 @@ async def chat(
                 nxt = chain[i + 1] if i + 1 < len(chain) else None
                 same_next = nxt is not None and config.base_label(nxt.label) == config.base_label(cand.label)
                 limit = timeout if timeout is not None else config.model_timeout(cand)
-                text = await _try_model(client, cand, messages, temperature, max_tokens, limit,
-                                        0 if same_next else retries, boosts.get(config.base_label(cand.label)))
+                if respect_model_timeout:
+                    limit = min(float(limit), config.model_timeout(cand))
+                mode_limit = config.active_mode_timeout()
+                if mode_limit is not None:
+                    limit = min(float(limit), mode_limit)
+                attempt_limit = max(0.001, float(limit))
+                if budget:
+                    remaining = float(budget) - (time.perf_counter() - t_start)
+                    if remaining <= 0:
+                        reasons[cand.label] = "time budget used up"
+                        out_of_time = True
+                        break
+                    attempt_limit = min(attempt_limit, remaining)
+                async with asyncio.timeout(attempt_limit):
+                    text = await _try_model(client, cand, messages, temperature, max_tokens, attempt_limit,
+                                            0 if same_next else retries, boosts.get(config.base_label(cand.label)),
+                                            require_complete=require_complete)
+            except TimeoutError:
+                budget_exhausted = bool(budget and time.perf_counter() - t_start >= budget)
+                reason = "time budget used up" if budget_exhausted else f"attempt timed out after {attempt_limit:g}s"
+                reasons[cand.label] = reason
+                health.fail(cand, 30)
+                dead.add(cand.label)
+                config.emit_call({"t": "fail", "stage": health.stage(), "model": cand.label,
+                                  "provider": cand.provider, "why": reason})
+                if budget_exhausted:
+                    out_of_time = True
+                    break
+                continue
             except _Skip as e:
                 reasons[cand.label] = str(e)
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": cand.label,
@@ -533,3 +788,122 @@ async def chat(
     config.emit_call({"t": "dead", "stage": health.stage(), "model": spec.label, "provider": spec.provider,
                       "why": "koi model jawab nahi de paya"})
     raise LLMError(f"{spec.role or spec.label}: no model could answer: {reasons}")
+
+
+async def chat_single(
+    client: httpx.AsyncClient,
+    spec: ModelSpec,
+    messages: list[dict],
+    *,
+    temperature: float | None = 0.4,
+    max_tokens: int | None = None,
+    timeout: float | None = None,
+    retries: int = 1,
+    budget: float | None = None,
+    require_complete: bool = False,
+    respect_model_timeout: bool = False,
+    include_reasoning: bool = False,
+) -> str | dict:
+    """Call exactly ``spec``; only configured keys of that same provider/model may rotate.
+
+    This is intentionally separate from :func:`chat`: the open-models picker has
+    already selected one current registry alias and must fail rather than using
+    ``_enabled_chain``'s disabled-chain substitutes or a cross-provider fallback.
+    The actual attempt still goes through ``_try_model`` so health, quota,
+    accounting, cancellation, keep-alive, and timeout behavior remain shared.
+    """
+    if spec.fallbacks:
+        raise LLMError("strict single-model calls cannot carry fallbacks")
+    alias = config.base_label(spec.label)
+    current = config.REGISTRY.get(alias)
+    disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
+    if current is None or alias in disabled:
+        raise LLMError(f"{alias}: selected model is missing or disabled")
+    if current.provider != spec.provider or current.model != spec.model:
+        raise LLMError(f"{alias}: selected model changed in the current Controller registry")
+    # Rebuild only the exact selected spec, never a replacement from
+    # DISABLED_SUBSTITUTES.  Preserve Controller-provided extras and role.
+    exact = replace(current, label=alias, role=spec.role or "open_models", fallbacks=(), key_slot=spec.key_slot)
+    mode_limit = config.active_mode_timeout()
+    if mode_limit is not None:
+        budget = mode_limit if budget is None else min(float(budget), mode_limit)
+    chain = expand_keys([exact])
+    reasons: dict[str, str] = {}
+    dead: set[str] = set()
+    boosts: dict[str, tuple] = {}
+    started = time.perf_counter()
+    for round_no in range(2):
+        hints: list[float] = []
+        for index, candidate in enumerate(chain):
+            if candidate.label in dead:
+                continue
+            if budget and time.perf_counter() - started > budget:
+                reasons[candidate.label] = "time budget used up"
+                break
+            config.emit_call({"t": "try", "stage": health.stage(), "model": candidate.label,
+                              "provider": candidate.provider})
+            try:
+                next_candidate = chain[index + 1] if index + 1 < len(chain) else None
+                same_model_next = (next_candidate is not None
+                                   and config.base_label(next_candidate.label) == config.base_label(candidate.label)
+                                   and next_candidate.provider == candidate.provider
+                                   and next_candidate.model == candidate.model)
+                limit = timeout if timeout is not None else config.model_timeout(candidate)
+                if respect_model_timeout:
+                    limit = min(float(limit), config.model_timeout(candidate))
+                mode_limit = config.active_mode_timeout()
+                if mode_limit is not None:
+                    limit = min(float(limit), mode_limit)
+                if budget:
+                    limit = min(float(limit), max(0.001, float(budget) - (time.perf_counter() - started)))
+                async with asyncio.timeout(limit):
+                    text = await _try_model(
+                        client, candidate, messages, temperature, max_tokens, limit,
+                        0 if same_model_next else retries, boosts.get(config.base_label(candidate.label)),
+                        require_complete=require_complete, strict_options=True,
+                        include_reasoning=include_reasoning,
+                    )
+            except TimeoutError:
+                reason = f"attempt timed out after {limit:g}s"
+                reasons[candidate.label] = reason
+                dead.add(candidate.label)
+                health.fail(candidate, 30)
+                config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
+                                  "provider": candidate.provider, "why": reason})
+                continue
+            except _Skip as exc:
+                reasons[candidate.label] = str(exc)
+                config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
+                                  "provider": candidate.provider, "why": str(exc)})
+                if not exc.retry:
+                    dead.add(candidate.label)
+                    if exc.whole_model:
+                        dead.update(c.label for c in chain
+                                    if config.base_label(c.label) == config.base_label(candidate.label))
+                    elif exc.boost:
+                        boosts[config.base_label(candidate.label)] = exc.boost
+                elif exc.retry_in is not None:
+                    hints.append(exc.retry_in)
+                continue
+            answer_text = text.get("text", "") if isinstance(text, dict) else text
+            health.trace_add(exact, candidate, True, messages=messages, output=answer_text,
+                             secs=time.perf_counter() - started, skips=reasons)
+            config.emit_call({"t": "ok", "stage": health.stage(), "model": candidate.label,
+                              "provider": candidate.provider, "asked": exact.label,
+                              "secs": round(time.perf_counter() - started, 1)})
+            return text if include_reasoning else answer_text
+        if round_no == 0:
+            waits = [w for w in [health.wait_hint([c for c in chain if c.label not in dead]), *hints]
+                     if w is not None]
+            wait = min(waits) if waits else None
+            if wait is None or wait > config.RL_ROUND_WAIT_S:
+                break
+            if budget and time.perf_counter() - started + wait > budget:
+                break
+            await asyncio.sleep(wait + 0.5)
+    health.trace_add(exact, exact, False, messages=messages, secs=time.perf_counter() - started, skips=reasons)
+    config.emit_call({"t": "dead", "stage": health.stage(), "model": exact.label,
+                      "provider": exact.provider, "why": "selected model could not answer"})
+    if reasons and all("timed out" in reason for reason in reasons.values()):
+        raise LLMError(f"{exact.label}: selected model timed out on its configured keys; no other model was called: {reasons}")
+    raise LLMError(f"{exact.role or exact.label}: selected model could not answer: {reasons}")

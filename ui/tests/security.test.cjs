@@ -34,7 +34,7 @@ function mount({ route } = {}) {
   w.ADARSH_BACKEND = { async send(req, o = {}) { return route ? route(req, o) : { type: 'text', text: 'ok' }; }, async ping() { return { ok: true }; } };
   const ctx = dom.getInternalVMContext();
   for (const file of ORDER) new vm.Script(fs.readFileSync(path.join(UI, 'src', file), 'utf8'), { filename: path.join(UI, 'src', file) }).runInContext(ctx);
-  new vm.Script('globalThis.TEST = { S, Chat, Council, Productivity, Backend, md, safeExternalUrl, load, saveNow };').runInContext(ctx);
+  new vm.Script('globalThis.TEST = { S, Chat, Council, Productivity, Backend, md, safeExternalUrl, safeSourceUrl, load, saveNow };').runInContext(ctx);
   return { dom, window: w, document: w.document, ...w.TEST, close: () => dom.window.close() };
 }
 
@@ -42,6 +42,9 @@ test('backend/model URLs never become unsafe anchors, while absolute HTTPS links
   const app = mount(); t.after(() => app.close());
   for (const bad of ['javascript:alert(1)', 'data:text/html,<svg>', 'vbscript:msgbox(1)', 'blob:https://evil.test/x', 'file:///etc/passwd', '//evil.test/x', 'not a URL']) assert.equal(app.safeExternalUrl(bad), null, bad);
   assert.equal(app.safeExternalUrl('https://example.com/a'), 'https://example.com/a');
+  assert.equal(app.safeExternalUrl('http://example.com/a'), null);
+  assert.equal(app.safeSourceUrl('http://example.com/a'), 'https://example.com/a');
+  assert.equal(app.safeSourceUrl('javascript:alert(1)'), null);
   const root = app.md('[bad](javascript:alert(1)) [data](data:text/html,x) [good](https://example.com/a)');
   assert.equal(root.querySelectorAll('a').length, 1);
   assert.equal(root.querySelector('a').getAttribute('href'), 'https://example.com/a');
@@ -57,8 +60,9 @@ test('research and council source URLs render unsafe values as text, not links',
   return app.Chat.submit('research this').then(async () => {
     await settle();
     const sourceLinks = [...app.document.querySelectorAll('.src a')];
-    assert.equal(sourceLinks.length, 1);
-    assert.equal(sourceLinks[0].getAttribute('href'), 'https://example.com/good');
+    assert.equal(sourceLinks.length, 2);
+    assert(sourceLinks.every(link => link.getAttribute('href') === 'https://example.com/good'));
+    assert(sourceLinks.some(link => link.getAttribute('aria-label') === 'Open source on web'));
     assert.match(text(app.document.querySelector('.src')), /javascript:alert/);
 
     app.Council.put('security-council', { question: 'q', roles: { sources: [
@@ -70,6 +74,23 @@ test('research and council source URLs render unsafe values as text, not links',
     assert.equal(app.document.querySelectorAll('.council a[href="https://example.com/council"]').length, 1);
     assert.match(text(app.document.querySelector('.council')), /javascript:alert\(2\)/);
   });
+});
+
+test('council generated detail above 12,000 characters is not clipped before storage', t => {
+  const app = mount(); t.after(() => app.close());
+  const long = 'Detailed council result. '.repeat(700);
+  app.Council.put('long-council', { question: 'q', final: long, roles: {}, calls: [] });
+  assert.equal(app.Council.get('long-council').final, long);
+});
+
+test('live Thinking block keeps its orbital icon but does not show the Thinking word', t => {
+  const app = mount(); t.after(() => app.close());
+  const live = app.Council.live();
+  app.document.body.append(live.el);
+  assert.ok(live.el.querySelector('.think-orb'));
+  assert.equal(live.el.querySelector('.lab'), null);
+  assert.doesNotMatch(text(live.el), /Thinking/);
+  assert.match(live.el.getAttribute('aria-label'), /Thinking details/);
 });
 
 test('oversized backend replies are bounded and visibly marked as omitted', t => {
@@ -103,4 +124,15 @@ test('browser backend rejects non-local HTTP and never sends bearer tokens over 
   app.S.conn.url = 'http://backend.example/api/chat';
   assert.equal((await app.Backend.ping()).ok, false);
   assert.equal(calls.length, 1);
+});
+
+test('CSP and native token migration keep secrets out of WebView storage', () => {
+  const csp = (INDEX.match(/Content-Security-Policy" content="([^"]+)/) || [])[1] || '';
+  for (const directive of ["default-src 'none'", "script-src 'self'", 'style-src', 'img-src', 'media-src', 'connect-src', 'font-src', "base-uri 'none'", "form-action 'none'", "frame-src 'none'"]) assert.ok(csp.includes(directive), directive);
+  const bridge = fs.readFileSync(path.join(UI, 'src/js/00-android-bridge.js'), 'utf8');
+  const core = fs.readFileSync(path.join(UI, 'src/js/01-core.js'), 'utf8');
+  assert.match(bridge, /saveBackendToken/);
+  assert.match(core, /legacyToken/);
+  assert.match(core, /AdarshConnection\.saveToken/);
+  assert.match(core, /k === 'token' && window\.AdarshConnection/);
 });

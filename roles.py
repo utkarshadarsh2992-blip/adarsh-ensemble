@@ -61,7 +61,7 @@ async def _call(client, stage, spec, messages, errors, *, max_tokens=None, tempe
     try:
         out = await asyncio.wait_for(
             chat(client, spec, messages, temperature=temperature, max_tokens=max_tokens or config.ROLE_MAX_TOKENS),
-            timeout=config.PANEL_TIMEOUT_S,
+            timeout=config.mode_timeout(),
         )
     except (LLMError, asyncio.TimeoutError) as e:
         errors[stage] = str(e) or "timeout"

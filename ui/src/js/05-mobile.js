@@ -33,7 +33,7 @@ const MobileUpdates = (() => {
         b.append(h('button', { class: 'btn ghost', disabled: running, on: { click: () => check(true) } }, 'Check for updates'));
         if (state.state === 'available') b.append(h('button', { class: 'btn pri', on: { click: () => { BackgroundVoice.stop(); Voice.close(); TTS.stop(); call('updateDownload'); } } }, 'Update now'));
         if (['ready', 'permission_required'].includes(state.state)) b.append(h('button', { class: 'btn pri', on: { click: () => { BackgroundVoice.stop(); call('updateInstall'); } } }, 'Install update'));
-        b.append(h('p', { class: 'muted' }, 'Verified builds only · hash aur signature checked'), h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Later'));
+        b.append(h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Later'));
       };
       redraw = draw; draw();
       const observer = new MutationObserver(() => { if (!b.isConnected) { observer.disconnect(); if (redraw === draw) redraw = null; } });
@@ -48,8 +48,12 @@ const MobileUpdates = (() => {
     try { if (native().updateNotify) native().updateNotify(on ? 'on' : 'off'); } catch (e) {}
     return !!on;
   }
-  /* Tapping "Naya update available" opens this screen (warm start: native call; cold start: launchTarget). */
-  window.__adarshOpen = target => { if (target === 'updates' && $('#lock').hidden) open(); };
+  /* Compose update taps with the Briefing/News notification router registered earlier. */
+  const priorOpen = window.__adarshOpen;
+  window.__adarshOpen = target => {
+    if (target === 'updates') { if ($('#lock').hidden) open(); return; }
+    if (typeof priorOpen === 'function') priorOpen(target);
+  };
   function init() {
     if (!supported()) return;
     try { if (native().updateNotify) { const r = JSON.parse(native().updateNotify('')); if (r && typeof r.on === 'boolean') S.settings.updateNotify = r.on; } } catch (e) {}
@@ -161,14 +165,11 @@ const BackgroundVoice = (() => {
     const close = sheet({ title: 'Background live voice', tall: true, build(b) {
       const draw = () => {
         b.textContent = '';
-        b.append(h('p', {}, 'App ke bahar live · notification mein Stop'), h('p', { role: 'status', 'aria-live': 'polite' }, String(state.message || state.state || 'Stopped')),
+        b.append(h('p', { role: 'status', 'aria-live': 'polite' }, String(state.message || state.state || 'Stopped')),
           h('p', {}, 'Session mode: ' + (state.mode || Modes.current().name)));
         if (active()) b.append(h('button', { class: 'btn pri', on: { click: () => { close(); handedOff = false; call('backgroundVoiceStop'); sync(); setTimeout(() => Voice.open({ listen: true }), 500); } } }, 'App mein baat jaari rakho'),
           h('button', { class: 'btn ghost', on: { click: () => stop() } }, 'Stop background voice'));
-        b.append(h('p', { class: 'muted' }, 'Back/Home par apne aap · max 30 min · Auto source'),
-          h('p', { class: 'muted' }, 'Notes, tasks aur memory attach nahi hote.'),
-          h('p', { class: 'muted' }, 'Recognition online ho sakta hai · recording save nahi hoti.'),
-          h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Close controls'));
+        b.append(h('button', { class: 'btn ghost', on: { click: () => close() } }, 'Close controls'));
       };
       redraw = draw; draw();
       const observer = new MutationObserver(() => { if (!b.isConnected) { observer.disconnect(); if (redraw === draw) redraw = null; } });

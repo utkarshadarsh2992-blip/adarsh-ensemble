@@ -59,6 +59,19 @@ app.add_middleware(
     allow_credentials=False,
 )
 
+
+@app.middleware("http")
+async def _reject_oversized_requests(request: Request, call_next):
+    """Reject declared oversized bodies before FastAPI/Pydantic materializes them."""
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_CHAT_BODY_BYTES:
+                return JSONResponse({"error": "Request body is too large"}, status_code=413)
+        except ValueError:
+            return JSONResponse({"error": "Invalid Content-Length"}, status_code=400)
+    return await call_next(request)
+
 UI_PAGE = pathlib.Path(__file__).parent / "ui" / "dist" / "adarsh.html"
 
 
@@ -109,6 +122,36 @@ async def _read_limited_body(request: Request) -> bytes:
             raise HTTPException(status_code=413, detail="Request body is too large")
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def _chat_until_disconnect(request: Request, body: dict):
+    """Cancel queued/in-flight Open Models work when its HTTP client leaves.
+
+    Native Android cancellation is handled separately by android_entry.  Cancelling
+    this task also cancels httpx's selected-provider await and releases the gate.
+    """
+    async def run():
+        async with _INFLIGHT:
+            return await chat_adapter.handle(body)
+
+    async def disconnected():
+        while not await request.is_disconnected():
+            await asyncio.sleep(0.25)
+
+    work = asyncio.create_task(run())
+    watcher = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait({work, watcher}, return_when=asyncio.FIRST_COMPLETED)
+        if work in done:
+            return await work
+        # Observe monitor errors too; never leave a chargeable provider call behind.
+        await watcher
+        raise HTTPException(status_code=499, detail="Client disconnected")
+    finally:
+        for task in (work, watcher):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(work, watcher, return_exceptions=True)
 
 
 class UserAnswer(BaseModel):
@@ -191,10 +234,10 @@ async def ask(req: AskRequest):
                 style=req.style,
             )
     except RuntimeError:
-        _LOG.exception("request %s failed in /ask", cid)
+        _LOG.error("request %s failed in /ask", cid)
         return _server_error(cid, 503)
     except Exception:
-        _LOG.exception("request %s failed in /ask", cid)
+        _LOG.error("request %s failed in /ask", cid)
         return _server_error(cid)
 
 
@@ -210,15 +253,17 @@ async def api_chat(request: Request):
             raise HTTPException(status_code=400, detail="Body must be JSON") from None
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Body must be a JSON object")
+        if body.get("mode") == "open_models" or isinstance(body.get("open_models"), dict):
+            return JSONResponse(await _chat_until_disconnect(request, body))
         async with _INFLIGHT:
             return JSONResponse(await chat_adapter.handle(body))
     except HTTPException:
         raise
     except RuntimeError:
-        _LOG.exception("request %s failed in /api/chat", cid)
+        _LOG.error("request %s failed in /api/chat", cid)
         return _server_error(cid, 503)
     except Exception:
-        _LOG.exception("request %s failed in /api/chat", cid)
+        _LOG.error("request %s failed in /api/chat", cid)
         return _server_error(cid)
 
 

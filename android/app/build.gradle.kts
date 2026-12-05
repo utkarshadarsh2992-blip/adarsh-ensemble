@@ -1,7 +1,6 @@
 
 import java.net.URI
 import java.security.MessageDigest
-import java.util.Base64
 
 plugins {
     id("com.android.application")
@@ -13,22 +12,16 @@ plugins {
 val repoRoot = rootDir.parentFile
 val engineDir = layout.buildDirectory.dir("generated/engine")
 val uiDir = layout.buildDirectory.dir("generated/ui")
-
-// Fixed signing key. Either adarsh-debug.keystore is uploaded as a file, or its base64 text is pasted into
-// adarsh-debug.keystore.b64 (easy from a phone) and decoded here before signing.
-val ksFile = file("adarsh-debug.keystore")
-val ksB64 = file("adarsh-debug.keystore.b64")
-if (!ksFile.exists() && ksB64.exists()) {
-    ksFile.writeBytes(Base64.getMimeDecoder().decode(ksB64.readText().trim()))
-}
+val referenceDir = layout.buildDirectory.dir("generated/appReference")
 
 android {
     namespace = "app.adarsh.ensemble"
     compileSdk = 34
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "app.adarsh.ensemble"
-        minSdk = 26
+        minSdk = 28  // v3 key-rotation signing needs Android 9+; the legacy key is retired
         targetSdk = 34
 
         // GitHub run number; release metadata and the APK must agree exactly.
@@ -39,20 +32,31 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
-    }
-
-    signingConfigs {
-        getByName("debug") {
-            storeFile = file("adarsh-debug.keystore")
-            storePassword = "adarsh123456"
-            keyAlias = "adarsh"
-            keyPassword = "adarsh123456"
+        externalNativeBuild {
+            cmake {
+                arguments += "-DCMAKE_BUILD_TYPE=Release"
+                arguments += "-DBUILD_SHARED_LIBS=ON"
+                arguments += "-DLLAMA_BUILD_COMMON=OFF"
+                arguments += "-DLLAMA_BUILD_EXAMPLES=OFF"
+                arguments += "-DLLAMA_BUILD_TESTS=OFF"
+                arguments += "-DLLAMA_BUILD_TOOLS=OFF"
+                arguments += "-DLLAMA_OPENSSL=OFF"
+                arguments += "-DLLAMA_CURL=OFF"
+                arguments += "-DGGML_NATIVE=OFF"
+                arguments += "-DGGML_OPENMP=OFF"
+                arguments += "-DGGML_LLAMAFILE=OFF"
+            }
         }
     }
 
+    lint {
+        // CI builds assembleRelease; lintVital would otherwise gate the build on unrelated lint findings.
+        checkReleaseBuilds = false
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
+            isDebuggable = false
         }
     }
 
@@ -66,6 +70,14 @@ android {
     }
 
     sourceSets["main"].assets.srcDir(uiDir)
+    sourceSets["main"].assets.srcDir(referenceDir)
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 }
 
 chaquopy {
@@ -128,6 +140,8 @@ if (sha256File(sherpaAar) != sherpaSha256) {
 }
 
 dependencies {
+    implementation(platform("com.google.firebase:firebase-bom:34.19.0"))
+    implementation("com.google.firebase:firebase-messaging")
     implementation(files(sherpaAar))
     implementation("io.grpc:grpc-okhttp:1.67.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")   // Adarsh Live WebSocket
@@ -139,6 +153,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.webkit:webkit:1.11.0")
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
 }
 
@@ -167,8 +184,37 @@ val syncUi = tasks.register<Copy>("syncUi") {
     }
 }
 
+val referenceAsset = File(referenceDir.get().asFile, "offline-app-reference.json")
+val reviewReferenceAsset = File(referenceDir.get().asFile, "app-source-review-reference.json")
+val syncAppReference = tasks.register<Exec>("syncAppReference") {
+    val builder = File(repoRoot, "scripts/build_offline_reference.py")
+    inputs.file(builder)
+    inputs.files(fileTree(repoRoot) {
+        // Match the review builder's source suffixes, including Controller, tests,
+        // config and SecureKeys implementations. The builder remains the policy
+        // authority: actual stores/secrets/runtime/vendor are never packaged.
+        include("**/*.py", "**/*.kt", "**/*.java", "**/*.js", "**/*.jsx")
+        include("**/*.ts", "**/*.tsx", "**/*.css", "**/*.html", "**/*.xml")
+        include("**/*.cpp", "**/*.cc", "**/*.c", "**/*.h", "**/*.hpp")
+        include("**/*.kts", "**/*.gradle", "**/*.sql", "**/*.sh")
+        include("docs/OPEN_MODELS.md", "docs/OFFLINE_SOURCE_ACCESS.md", "docs/QWEN_PRIMARY.md")
+        exclude("**/.env*", "**/.git/**", "**/build/**", "**/generated/**", "**/assets/**")
+        exclude("**/node_modules/**", "**/vendor/**", "**/dist/**", "**/.gradle/**", "**/.cxx/**")
+        exclude("**/libs/**", "**/third_party/**", "**/third-party/**", "**/coverage/**")
+    })
+    outputs.file(referenceAsset)
+    outputs.file(reviewReferenceAsset)
+    doFirst { referenceAsset.parentFile.mkdirs() }
+    commandLine(
+        "python3", builder.absolutePath,
+        "--root", repoRoot.absolutePath,
+        "--output", referenceAsset.absolutePath,
+        "--review-output", reviewReferenceAsset.absolutePath,
+    )
+}
+
 tasks.named("preBuild") {
-    dependsOn(syncEngine, syncUi)
+    dependsOn(syncEngine, syncUi, syncAppReference)
 }
 
 tasks.matching {
@@ -180,5 +226,5 @@ tasks.matching {
 tasks.matching {
     it.name.startsWith("merge") && it.name.endsWith("Assets")
 }.configureEach {
-    dependsOn(syncUi)
+    dependsOn(syncUi, syncAppReference)
 }

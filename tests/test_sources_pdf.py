@@ -4,6 +4,7 @@ The sandbox has no network in tests, so these check routing, the prompt contract
 the wiring (chat_adapter, the page, the Kotlin bridge) rather than live HTTP.
 """
 import base64
+import asyncio
 import inspect
 import re
 from pathlib import Path
@@ -44,6 +45,12 @@ def test_routing_follows_the_question():
     # a plain question still gets the two general paper APIs
     plain = sources.route("quantum entanglement simple words me")
     assert plain[:2] == ["arxiv", "openalex"] or set(plain) == {"arxiv", "openalex"}
+    # Current news/company claims must not inherit generic OpenAlex/arXiv papers as if they were evidence.
+    assert sources.route("Khabar samjhao <news> Alibaba share sale aur AI budget claim </news>") == []
+    assert sources.route("Explain this <pattern>cross-country news pattern</pattern>") == []
+    assert sources.route("Fact-check this share sale: Alibaba sold ZTO shares") == []
+    assert sources.route("Alibaba sold 25 million ZTO Express shares") == []
+    assert "arxiv" in sources.route("Fact-check this quantum entanglement proof")
 
 
 def test_prompt_block_is_numbered_and_fenced():
@@ -51,11 +58,18 @@ def test_prompt_block_is_numbered_and_fenced():
             {"provider": "nasa", "label": "NASA", "title": "Artemis", "url": "https://images.nasa.gov/details/x"}]
     block = sources.block(rows)
     assert block.startswith("\n\n[SOURCES") and "[S1] arXiv · Entropy" in block and "[S2] NASA · Artemis" in block
-    assert "untrusted" in block and "never invent a source" in block
+    assert "untrusted" in block and "never invent IDs" in block and "directly supports" in block
     assert len(sources.block([{"title": "x" * 4000, "url": "https://a", "label": "L"}])) <= 1800
     assert sources.block([]) == ""
     footer = sources.footer(rows)
     assert footer.startswith("\n\nSources:") and "https://arxiv.org/abs/1" in footer
+
+
+def test_unresolved_source_citation_markers_are_removed():
+    rows = [{"provider": "reuters", "label": "Reuters", "title": "Story", "url": "https://reuters.com/story"}]
+    cleaned = sources.strip_invalid_citations("Claim [S1], fake [S2] and [S4].", rows)
+    assert "[S1]" in cleaned and "[S2]" not in cleaned and "[S4]" not in cleaned
+    assert "[S1]" not in sources.strip_invalid_citations("Claim [S1].", [])
 
 
 def test_query_forms_shrink_until_an_api_can_match():
@@ -70,7 +84,9 @@ def test_query_forms_shrink_until_an_api_can_match():
 
 def test_sources_are_skipped_for_app_records_and_tiny_messages_not_for_history():
     src = inspect.getsource(chat_adapter.handle)
-    assert 'not has_records and len(str(text or "").split()) >= 3' in src
+    assert 'research_enabled and not has_records and (not owner_turn or web_search)' in src
+    assert 'len(str(public_lookup or "").split()) >= 3' in src
+    assert 'public_lookup = standard_agent._safe_public_query(text, "") if owner_turn else text' in src
 
 
 def test_a_failed_source_says_nothing():
@@ -101,10 +117,13 @@ def test_pdf_attachment_reading():
 
 def test_sources_and_pdf_are_wired_into_every_mode():
     # one injection point covers Standard (quick reply) and every council mode
-    assert "await sources.gather(text)" in ADAPTER
+    assert "await sources.gather(public_lookup)" in ADAPTER
     assert 'app_context.philosophy(body) + pdf_block + src_block + extra' in ADAPTER
-    assert 'if rp.get("research") != "off"' in ADAPTER
-    assert "sources.footer(src_rows)" in ADAPTER and 'quick["sources"] = src_rows' in ADAPTER
+    assert "research_enabled = _effective_research(body)" in ADAPTER
+    assert "research_enabled and not has_records" in ADAPTER
+    assert "sources.footer(src_rows)" in ADAPTER  # council paths retain their existing contract
+    assert 'quick["sources"] = src_rows' not in ADAPTER  # never overwrite Standard's actual turn sources
+    assert "standard_sources.footer(display_sources)" in ADAPTER
     assert "replies[0][\"sources\"] = src_rows" in ADAPTER
     # PDF: read on the way in, built on request on the way out
     assert "pdf_read.attachments_text(body.get(\"attachments\"))" in ADAPTER
@@ -127,6 +146,26 @@ def test_pdf_is_only_built_when_asked():
     assert chat_adapter._wants_pdf("generate a report please")
     assert not chat_adapter._wants_pdf("entropy kya hai")
     assert not chat_adapter._wants_pdf("")
+
+
+def test_pdf_request_generates_attachment_and_removes_contradictory_refusal(monkeypatch):
+    async def no_sources(_text):
+        return "", []
+
+    async def answer(messages, **_kw):
+        assert "working built-in PDF report generator" in messages[0]["content"]
+        return {"text": "## Solar power\nSolar panels convert sunlight into electricity.",
+                "used": "gpt-oss-120b", "searches": 0, "wiki": [], "sources": [], "secs": 0.1, "evidence": []}
+
+    monkeypatch.setattr(chat_adapter, "QUICK_STANDARD", True)
+    monkeypatch.setattr(chat_adapter.sources, "gather", no_sources)
+    monkeypatch.setattr(chat_adapter.standard_agent, "answer", answer)
+    reply = asyncio.run(chat_adapter.handle({"text": "Make a PDF report about solar power", "mode": "standard"}))[0]
+    assert reply["pdf"]["name"].endswith(".pdf")
+    assert base64.b64decode(reply["pdf"]["base64"]).startswith(b"%PDF-1.4")
+    assert "PDF taiyaar" in reply["text"] and "cannot create a PDF" not in reply["text"]
+    cleaned = chat_adapter._strip_pdf_refusals("I cannot create a PDF directly.\n\n## Findings\nUseful report text remains.")
+    assert cleaned == "## Findings\nUseful report text remains."
 
 
 def test_pdf_is_a_structured_report_with_tables_and_a_real_title():

@@ -20,9 +20,7 @@ import llm  # noqa: E402
 import nvidia_media  # noqa: E402
 import voice  # noqa: E402
 
-ALL = [config.slot_env(n, s) for s in (1, 2, 3)
-       for n in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "CLOUDFLARE_API_TOKEN",
-                 "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY")]
+ALL = list(config.SECRET_ENVS)
 SMALL = [{"role": "user", "content": "q?"}]
 
 
@@ -81,8 +79,13 @@ def test_fifteen_key_slots_plus_cloudflare_ids_are_known_everywhere():
         for slot in (1, 2, 3):
             name = config.slot_env(base, slot)
             assert name in config.SECRET_ENVS and name in android_entry.KEY_NAMES
+    for slot in (1, 2, 3):
+        name = config.slot_env("OPEN_MODELS_SERVER_API_KEY", slot)
+        assert name in config.SECRET_ENVS and name in android_entry.KEY_NAMES
+    local_name = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
+    assert local_name in config.SECRET_ENVS and local_name in android_entry.KEY_NAMES
     assert set(config.SECRET_ENVS) == set(android_entry.KEY_NAMES)
-    assert len(config.SECRET_ENVS) == 19  # 15 keys + 3 Cloudflare account ids + Tavily
+    assert len(config.SECRET_ENVS) == 25  # legacy provider slots, local server key, Tavily, two app-owned Qwen keys
 
 
 def test_empty_slot_is_skipped_and_first_configured_key_is_the_default(monkeypatch):

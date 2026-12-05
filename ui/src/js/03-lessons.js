@@ -14,7 +14,7 @@ const Lessons = (() => {
   function feedbackSheet() {
     sheet({ title: 'Kya galat tha?', build(b, close) {
       const ta = h('textarea', { rows: '3', maxlength: '300', placeholder: 'Ek line me likho, jaise: "Kaise socha me apna andaza mat likho"', 'aria-label': 'Kya galat tha', style: 'width:100%;background:var(--card);border:0;border-radius:14px;padding:12px;color:var(--fg);resize:none' });
-      b.append(h('p', {}, 'Ye line ek rule ban kar agle master answer ke prompt me jaayegi. Khali chhodo to bas 👎 darj hoga.'),
+      b.append(h('p', {}, 'Agle master answer ka rule. Khali = sirf 👎.'),
         h('div', { class: 'chips' }, HINTS.map(([l, t]) => h('button', { class: 'sbtn', on: { click: () => { ta.value = t; ta.focus(); } } }, l))), ta,
         h('div', { class: 'frow' },
           h('button', { class: 'btn ghost', style: 'flex:1', on: { click: close } }, 'Rehne do'),
@@ -42,7 +42,7 @@ const Lessons = (() => {
         if (!r || !r.ok) { wrap.append(h('p', { class: 'warn' }, (r && r.error) || 'Lessons nahi khule.')); return; }
         const items = r.lessons || [];
         if (onChange) onChange(items.length);
-        if (!items.length) { wrap.append(h('p', { class: 'muted' }, 'Abhi koi lesson nahi. Upar khud likh kar jodo, ya Manual master answer par 👎 daba kar "kya galat tha" likho. Jab checks galti pakdenge to yahan apne aap bhi judega.')); return; }
+        if (!items.length) { wrap.append(h('p', { class: 'muted' }, 'Abhi koi lesson nahi.')); return; }
         items.forEach(x => wrap.append(h('div', { class: 'ccard' },
           h('div', { class: 'ch' }, h('b', {}, x.title || 'Tumhara rule'), h('span', { class: 'chips' },
             h('span', { class: 'pill ' + (x.origin === 'user' ? 'info' : 'mute') }, x.origin === 'user' ? 'tumhara' : 'auto'),
@@ -64,8 +64,7 @@ const Lessons = (() => {
         addBtn.disabled = false;
         if (r && r.ok) { ta.value = ''; toast('Lesson jud gaya'); paint(r); } else toast((r && r.error) || 'Save nahi hua');
       } } }, 'Lesson jodo');
-      b.append(h('p', {}, 'Sirf Manual mode ka master answer inhe padhta hai. Auto aur Hybrid inhe nahi dekhte. Model ke weights nahi badalte: ye rules prompt me jaate hain aur jo tootte hain unka wazan badhta hai.'),
-        h('div', { class: 'ccard', style: 'display:flex;flex-direction:column;gap:8px' }, h('b', {}, 'Naya lesson khud likho'), ta, addBtn), wrap);
+      b.append(h('div', { class: 'ccard', style: 'display:flex;flex-direction:column;gap:8px' }, h('b', {}, 'Naya lesson khud likho'), ta, addBtn), wrap);
       wrap.append(h('p', { class: 'muted' }, 'Khul raha hai…'));
       call({ op: 'list' }).then(paint);
     } });

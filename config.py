@@ -7,10 +7,14 @@ How it works: every ROLE has a PRIMARY model plus FALLBACKS (a chain). If the pr
 rate-limited, out of daily quota, has no API key, or is gone, the next model in the chain
 answers (see llm.py / health.py). That is what makes free quotas last longer.
 """
+import contextvars
 import json
 import os
+import re
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from urllib.parse import unquote, urlsplit
 
 from dotenv import load_dotenv
 
@@ -22,6 +26,87 @@ load_dotenv()
 # fails (5xx / network), the SAME model is tried with key 2, then key 3, and only then the next model in the chain.
 # An empty slot is simply skipped (key 1 empty + key 2 set = key 2 is used first).
 KEY_SLOTS = 3
+
+# App-owned local-tunnel providers. These are deliberately outside the legacy
+# Controller provider/model document: the app owns their endpoint, model ID,
+# key name, and Standard default. Keep the aliases stable for native/UI callers.
+OWN_QWEN_LABELS = ("own-qwen27", "own-qwen35")
+OWN_QWEN_PROVIDERS = ("qwen27", "qwen35")
+OWN_QWEN_PROVIDER_BY_LABEL = {"own-qwen27": "qwen27", "own-qwen35": "qwen35"}
+OWN_QWEN_LABEL_BY_PROVIDER = {provider: label for label, provider in OWN_QWEN_PROVIDER_BY_LABEL.items()}
+OWN_QWEN_ENDPOINTS = {
+    "qwen27": "https://adarsh-qwen38-ram37.loca.lt/v1",
+    "qwen35": "https://blue-walls-think.loca.lt/v1",
+}
+OWN_QWEN_MODELS = {
+    "qwen27": "qwen3.8:27b-ud-q5-xl",
+    "qwen35": "qwen3.6:35b-a3b",
+}
+OWN_QWEN_API_KEY_ENVS = {
+    "qwen27": "ADARSH_QWEN27_API_KEY",
+    "qwen35": "ADARSH_QWEN35_API_KEY",
+}
+OWN_QWEN_CATALOG_NAMES = {
+    "own-qwen27": "Qwen 3.8 27B",
+    "own-qwen35": "Qwen 3.6 35B",
+}
+
+OPEN_MODELS_SERVER_DEFAULT_URL = "http://127.0.0.1:11434/v1"
+OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
+OPEN_MODELS_SERVER_PROTOCOL = "openai"
+OPEN_MODELS_SERVER_SEND_MODEL = False
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def validate_open_models_server_url(value: str) -> str:
+    """Validate an owner-supplied OpenAI-compatible self-hosted base URL.
+
+    HTTPS may use a custom hostname, port, and base path. Plain HTTP is limited to
+    literal loopback because an API key must never be sent over LAN plaintext. The
+    returned URL is still a base URL: callers append ``/chat/completions``.
+    """
+    if not isinstance(value, str) or not value or len(value) > 500 or value != value.strip():
+        raise ValueError("provider endpoint is not a valid string")
+    if any(ord(c) < 32 or ord(c) == 127 for c in value) or any(c in value for c in ("%", "\\", "?", "#")):
+        raise ValueError("provider endpoint contains a forbidden URL component")
+    try:
+        parts = urlsplit(value)
+        hostname = parts.hostname
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("provider endpoint URL is malformed") from exc
+    if parts.username is not None or parts.password is not None or not parts.netloc or not hostname:
+        raise ValueError("provider endpoint must not contain credentials or an ambiguous host")
+    if parts.scheme not in {"http", "https"} or parts.query or parts.fragment:
+        raise ValueError("provider endpoint must use HTTP(S) without query or fragment")
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("provider endpoint port is invalid")
+    # Reject parser-ambiguous authorities (userinfo, malformed IPv6, unicode or
+    # alternate numeric spellings) before comparing the parsed hostname.
+    if not re.fullmatch(r"(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?", parts.netloc):
+        raise ValueError("provider endpoint host is ambiguous")
+    host = hostname.lower()
+    if not host or host.startswith(".") or host.endswith(".") or ".." in host:
+        raise ValueError("provider endpoint host is invalid")
+    if parts.scheme == "http" and host not in _LOOPBACK_HOSTS:
+        raise ValueError("HTTP self-hosted endpoints are limited to localhost loopback")
+    decoded_path = unquote(parts.path)
+    if any(piece in {".", ".."} for piece in decoded_path.split("/")) or "%2f" in parts.path.lower() or "%5c" in parts.path.lower():
+        raise ValueError("provider endpoint path traversal is forbidden")
+    if re.search(r"(?:^|/)chat/completions/?$", decoded_path, re.IGNORECASE):
+        raise ValueError("base_url must not include /chat/completions")
+    return value.rstrip("/")
+
+
+def _server_url_from_env() -> tuple[str, bool]:
+    raw = os.getenv("OPEN_MODELS_SERVER_URL", "").strip()
+    if not raw:
+        return OPEN_MODELS_SERVER_DEFAULT_URL, False
+    try:
+        return validate_open_models_server_url(raw), True
+    except ValueError as exc:
+        warnings.warn(f"Ignoring invalid OPEN_MODELS_SERVER_URL: {exc}")
+        return OPEN_MODELS_SERVER_DEFAULT_URL, False
 
 
 def slot_env(name: str, slot: int) -> str:
@@ -35,6 +120,9 @@ class Provider:
     base_url: str  # OpenAI-compatible endpoint; may contain {ENV_NAME} placeholders (see `needs`)
     api_key_env: str
     needs: tuple = ()  # extra env values the endpoint needs besides the key (Cloudflare: account id)
+    optional_auth: bool = False  # self-hosted Ollama-style servers may intentionally have no key
+    endpoint_configured: bool = True  # false only for the disabled bundled self-hosted default
+    preferred_api_key_env: str = ""  # owner-local key used before the legacy slot-1 env
 
     def _need(self, env: str, slot: int) -> str:
         """An extra value (Cloudflare account id) for a slot. Slots 2/3 fall back to slot 1's value when their own
@@ -46,10 +134,21 @@ class Provider:
         """The key in one slot, or "" when that slot is not fully configured (so it is skipped, not called)."""
         if any(not self._need(n, slot) for n in self.needs):
             return ""
+        if not self.api_key_env:
+            return ""
+        if slot == 1 and self.preferred_api_key_env:
+            preferred = os.getenv(self.preferred_api_key_env, "").strip()
+            if preferred:
+                return preferred
         return os.getenv(slot_env(self.api_key_env, slot), "").strip()
 
     def slots(self) -> list[int]:
         """The configured key slots, in the order they are tried."""
+        if self.optional_auth:
+            if not self.endpoint_configured:
+                return []
+            configured = [s for s in range(1, KEY_SLOTS + 1) if self.key(s)]
+            return configured or [1]
         return [s for s in range(1, KEY_SLOTS + 1) if self.key(s)]
 
     def url_for(self, slot: int = 1) -> str:
@@ -93,12 +192,45 @@ PROVIDERS = {
     # NVIDIA NIM hosted API (build.nvidia.com): OpenAI-compatible.
     "nvidia": Provider("nvidia", "https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY"),
 }
+_open_models_server_url, _open_models_server_configured = _server_url_from_env()
+PROVIDERS["open_models_server"] = Provider(
+    "open_models_server",
+    _open_models_server_url,
+    "OPEN_MODELS_SERVER_API_KEY",
+    optional_auth=True,
+    endpoint_configured=_open_models_server_configured,
+    preferred_api_key_env=OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV,
+)
+for _provider in OWN_QWEN_PROVIDERS:
+    # These endpoints are HTTPS localtunnels owned by the app user. Auth is
+    # optional so a blank key omits Authorization, while the fixed endpoint is
+    # still discoverable/ready without claiming a live health check succeeded.
+    PROVIDERS[_provider] = Provider(
+        _provider,
+        OWN_QWEN_ENDPOINTS[_provider],
+        OWN_QWEN_API_KEY_ENVS[_provider],
+        optional_auth=True,
+        endpoint_configured=True,
+    )
 # The fallback plan must always be answerable from these three; the other providers are optional extras.
 CORE_PROVIDERS = ("groq", "openrouter", "gemini")
-# Every env name a key screen / android_entry may set: 3 slots x (5 provider keys + the Cloudflare account id) + Tavily.
+# Personal profile, goals, episodic memory and prior-turn context are only sent to providers
+# whose retention/training policy the app treats as core. This is local configuration only:
+# controller documents cannot change it. Cloudflare remains owner-approved by default;
+# OpenRouter and NVIDIA are intentionally excluded.
+_personal_context_raw = os.getenv("PERSONAL_CONTEXT_PROVIDERS", "groq,cloudflare,gemini,qwen27,qwen35")
+PERSONAL_CONTEXT_PROVIDERS = frozenset(
+    p.strip().lower() for p in _personal_context_raw.split(",")
+    if p.strip() in {"groq", "cloudflare", "gemini", "openrouter", "nvidia", *OWN_QWEN_PROVIDERS}
+)
+# Every env name a key screen / android_entry may set: 3 slots x legacy provider keys + two app-owned Qwen keys + Tavily.
 _SLOTTED_ENVS = ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY",
-                 "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY")
-SECRET_ENVS = tuple(slot_env(n, s) for s in range(1, KEY_SLOTS + 1) for n in _SLOTTED_ENVS) + ("TAVILY_API_KEY",)
+                 "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "NVIDIA_API_KEY",
+                 "OPEN_MODELS_SERVER_API_KEY")
+SECRET_ENVS = tuple(slot_env(n, s) for s in range(1, KEY_SLOTS + 1) for n in _SLOTTED_ENVS) + (
+    OPEN_MODELS_SERVER_LOCAL_API_KEY_ENV,
+    "TAVILY_API_KEY", "ADARSH_QWEN27_API_KEY", "ADARSH_QWEN35_API_KEY",
+)
 
 
 def provider_keys(provider: str) -> list[tuple[int, str]]:
@@ -193,6 +325,14 @@ _reg("minimax-m3.1-flash", "nvidia", "minimaxai/minimax-m3.1-flash")
 _reg("laguna-xs-2.1", "nvidia", "poolside/laguna-xs-2.1")
 _reg("glm-5.3-flash", "nvidia", "z-ai/glm-5.3-flash")
 
+# Fixed app-owned Qwen routes. They have no fallback chain: a failed selected
+# endpoint must be reported rather than silently moving to another provider.
+_reg("own-qwen27", "qwen27", OWN_QWEN_MODELS["qwen27"],
+     {"primary": True, "catalog_name": OWN_QWEN_CATALOG_NAMES["own-qwen27"]})
+_reg("own-qwen35", "qwen35", OWN_QWEN_MODELS["qwen35"],
+     {"primary": True, "catalog_name": OWN_QWEN_CATALOG_NAMES["own-qwen35"]})
+OWN_QWEN_SPECS = {label: REGISTRY[label] for label in OWN_QWEN_LABELS}
+
 # one more OpenRouter free model (ID unverified, same note as above)
 _reg("inkling-2-small", "openrouter", "thinkingmachines/inkling-2-small:free")
 
@@ -212,6 +352,14 @@ def use(label: str, role: str, fallbacks=(), extra: dict | None = None) -> Model
             raise KeyError(f"unknown fallback model label: {f}")
     base = REGISTRY[label]
     return replace(base, role=role, extra={**base.extra, **(extra or {})}, fallbacks=tuple(fallbacks))
+
+
+WEBSITE_BUILDER = use(CODER, "website_builder", ["gemini-3.8-flash", "nemotron-ultra", "gpt-oss-20b", "laguna-xs-2.1"])
+WEBSITE_TEAMS: dict[str, tuple[str, ...]] = {
+    "2d": ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra"),
+    "3d": ("kimi-k3.1-pro", "laguna-xs-2.1", "glm-5.3-flash", "nemotron-ultra",
+           "nemotron-super-vl", "nemotron-lightning", "nemotron-nano-omni"),
+}
 
 
 # ----------------------------------------------------------------------------- role plan
@@ -266,9 +414,20 @@ VERIFIER = use("qwen3.8-27b", "coder_edge", ["gemini-3.8-flash", "particle-1", "
 # final judge / synthesizer: big context (claims + reports + proofs) -> Gemini first, not Groq (8K TPM).
 JUDGE = use("gemini-3.8-flash", "judge", ["nemotron-ultra", "gpt-oss-120b", HEAVY_FALLBACK, "or-free-router"])
 SYNTHESIZER = use("gemini-3.8-flash", "synthesizer", ["nemotron-ultra", "gpt-oss-120b", HEAVY_FALLBACK, "or-free-router"])
-# Standard mode: ONE fast call, no council. Groq first (fastest), then Gemini, then OpenRouter.
+# Standard mode: ONE fixed app-owned Qwen call by default, no council and no
+# model fallback. Explicit main-chat selections may still choose old registry
+# entries; other engines keep their legacy routes below.
 QUICK = use("gpt-oss-120b", "synthesizer", ["gemini-3.1-flash-lite", "nemotron-lightning", "gpt-oss-20b", "gemini-3.8-flash"],
             {"reasoning_effort": "low"})
+# The controller adapter preserves this app-owned primary even when a legacy
+# document omits it from its authoritative model array.
+STANDARD_CHAIN_LABELS = ("own-qwen27",)
+# Standard's fixed primary is intentionally a non-Groq app-owned provider.
+STANDARD_OTHER_PROVIDERS = True
+# Controller quality.standardNoFallback: only the Standard primary is called (no chain), full time budget.
+STANDARD_NO_FALLBACK = True  # always: Standard never falls back to another model
+# Without that switch a non-Groq Standard model that stays silent this long hands over to the next chain model.
+STANDARD_OTHER_ATTEMPT_S = float(os.getenv("STANDARD_OTHER_ATTEMPT_S", "301"))
 # fact auditor: a DIFFERENT model family from the judge (Gemini) so they do not share blind spots. Its input is only the
 # question + final answer, so it fits Groq's 8K tokens/min.
 # The same chain also runs the Manual-mode grounding check, whose input is BIG (pasted answers + claims + master answer):
@@ -336,6 +495,7 @@ def all_roles() -> list[tuple[str, ModelSpec]]:
     for name in ("ARCHITECT", "THEORIST", "EMPIRICIST", "SKEPTIC", "DEBATER", "METHOD_REVIEWER", "EVIDENCE_REVIEWER", "REFINER"):
         rows.append((f"roles:{name.lower()}", globals()[name]))
     rows += [(f"roles:specialist:{m}", s) for m, s in SPECIALISTS.items()]
+    rows.append(("feature:website", WEBSITE_BUILDER))
     return rows
 
 
@@ -427,7 +587,7 @@ AUDIT_ENABLED = os.getenv("AUDIT", "1") == "1"
 AUDIT_MAX_ISSUES = 6
 # Manual mode builds ONE master answer only from the pasted answers (master.py). MASTER=0 restores the old manual flow.
 MASTER_ENABLED = os.getenv("MASTER", "1") == "1"
-LEARNER_PROFILE = os.getenv("LEARNER_PROFILE", "1") == "1"  # teach Utkarsh in his style (see prompts.LEARNER_PROFILE)
+LEARNER_PROFILE = os.getenv("LEARNER_PROFILE", "1") == "1"  # apply the learner style (see prompts.LEARNER_PROFILE)
 GROUND_ENABLED = os.getenv("GROUND", "1") == "1"  # grounding check + rewrite of the master answer
 GROUND_MAX_ISSUES = 6
 GROUND_MAX_TOKENS = int(os.getenv("GROUND_MAX_TOKENS", "3000"))  # reasoning models spend part of it on thinking: 1800 was too little
@@ -443,7 +603,7 @@ GUARD_THRESHOLD = float(os.getenv("GUARD_THRESHOLD", "0.8"))
 GUARD_CHUNK_CHARS = int(os.getenv("GUARD_CHUNK_CHARS", "1400"))
 GUARD_MAX_CHUNKS = int(os.getenv("GUARD_MAX_CHUNKS", "20"))
 
-# Timeouts / token budgets (reasoning models spend part of max_tokens on thinking)
+# Timeouts / legacy reasoning-planner hints (never sent as provider output ceilings)
 # Total time ONE council stage (draft, falsifier, judge, ...) may take, all fallbacks included. 480 s leaves room for
 # a heavy model (300 s attempt) plus one fallback attempt.
 PANEL_TIMEOUT_S = float(os.getenv("PANEL_TIMEOUT_S", "480"))
@@ -451,10 +611,8 @@ MIN_PANEL_SUCCESS = int(os.getenv("MIN_PANEL_SUCCESS", "2"))
 PANEL_MAX_TOKENS = int(os.getenv("PANEL_MAX_TOKENS", "3000"))
 FALSIFIER_MAX_TOKENS = int(os.getenv("FALSIFIER_MAX_TOKENS", "2500"))
 FINAL_MAX_TOKENS = int(os.getenv("FINAL_MAX_TOKENS", "6000"))
-# A thinking model can spend the whole max_tokens on thinking and return an empty answer (finish_reason "length").
-# llm.py then asks the SAME model and key once more with a bigger budget (2x, at least +2048, at most this, and inside
-# the model's tokens/min limit) and lighter thinking, before the chain moves on. If that key has no tokens/min room
-# left this minute, the bigger request goes to the model's next key (each key has its own window). 0 turns it off.
+# Legacy upper bound for the same-model lighter-reasoning retry heuristic. It is not sent to a provider as a
+# completion limit. Provider-reported usage is accounted after each response; local TPM preflight reserves prompt only.
 THINK_RETRY_MAX_TOKENS = int(os.getenv("THINK_RETRY_MAX_TOKENS", "8192"))
 # Slow providers (queued free models, big NVIDIA models) send nothing on a plain request until the whole answer is
 # ready. Some phone networks drop such a silent connection: "network error: ReadError". These providers are asked
@@ -466,12 +624,20 @@ STREAM_PROVIDERS = frozenset(
 # TCP keep-alive probes after this many silent seconds on every model connection (llm.make_client): keeps the
 # phone's / carrier's NAT entry alive while a model is still queued or thinking. 0 = off.
 TCP_KEEPALIVE_S = int(os.getenv("TCP_KEEPALIVE_S", "15"))
-# How long ONE model attempt (one model on one key) may take before the chain moves on. Plain request: until the whole
-# answer arrives. Streamed providers (above): the longest silent gap; the whole stream may take at most 2x.
+# Hard elapsed limit for ONE model attempt (one model on one key), in addition to HTTPX's per-phase idle timeouts.
+# Streamed providers (above) also bound the longest silent gap; the caller's hard deadline caps total stream time.
 # MODEL_TIMEOUT_S overrides the default per registry label (all keys of that model); MODEL_TIMEOUTS="label=secs,..."
 # adds or changes entries. A caller that passes its own short timeout (guard, grounding check, Standard agent,
 # classifier) keeps it: those steps must fail fast. Every stage still has its own total limit (PANEL_TIMEOUT_S).
-LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "120"))
+LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "301"))  # owner: every model attempt may take 301 s
+
+# Website builder budgets are controller-overridable, but remain separate from chat mode and model timeouts.
+# Only the complete build/revision budget may exceed the normal 3600-second call/mode/model cap.
+WEBSITE_TIMEOUTS: dict[str, float] = {
+    "callSeconds": 240.0,
+    "callBudgetSeconds": 420.0,
+    "generationSeconds": 7200.0,
+}
 
 
 def _timeouts(raw: str) -> dict[str, float]:
@@ -492,22 +658,32 @@ def _timeouts(raw: str) -> dict[str, float]:
 #     Providers in DAILY_WAIT_TRUSTED have a rolling day and say exactly when it frees up ("try again in 7m12s").
 #   * model not found / retired (404) -> that model is skipped on every key for MODEL_GONE_SKIP_S.
 # Minute limits, 503 and network errors keep the short cooldowns (next key at once).
-DAILY_RESET_UTC_HOUR = {"gemini": 8, "openrouter": 0, "groq": 0, "cloudflare": 0, "nvidia": 0}
+DAILY_RESET_UTC_HOUR = {"gemini": 8, "openrouter": 0, "groq": 0, "cloudflare": 0, "nvidia": 0, "open_models_server": 0}
 DAILY_WAIT_TRUSTED = ("groq",)
 MODEL_GONE_SKIP_S = float(os.getenv("MODEL_GONE_SKIP_S", str(24 * 3600)))
 
 MODEL_TIMEOUT_S: dict[str, float] = {
-    "gemini-3.8-flash": 200.0,  # long Judge / Synthesizer / Refiner answers: 120 s cut it off while it was still writing
-    "kimi-k3.1-pro": 300.0,  # big NVIDIA reasoning model: long queue + slow writing
-    "nv-nemotron-ultra": 300.0,  # 550B on NVIDIA: same as its OpenRouter twin
-    "nemotron-ultra": 300.0,  # 550B free OpenRouter model: often queued before the first token
+    "gemini-3.8-flash": 301.0,  # long Judge / Synthesizer / Refiner answers: 120 s cut it off while it was still writing
+    "kimi-k3.1-pro": 301.0,  # big NVIDIA reasoning model: long queue + slow writing
+    "nv-nemotron-ultra": 301.0,  # 550B on NVIDIA: same as its OpenRouter twin
+    "nemotron-ultra": 301.0,  # 550B free OpenRouter model: often queued before the first token
     **_timeouts(os.getenv("MODEL_TIMEOUTS", "")),
 }
 
 
 def model_timeout(spec: "ModelSpec") -> float:
-    """Seconds one attempt of this model may take ("gemini-3.8-flash#2" uses the "gemini-3.8-flash" entry)."""
-    return MODEL_TIMEOUT_S.get(base_label(spec.label), LLM_TIMEOUT_S)
+    """Seconds one attempt may take; Controller overrides are keyed by base registry label."""
+    label = base_label(spec.label)
+    if label in REMOTE_MODEL_TIMEOUTS:
+        return float(REMOTE_MODEL_TIMEOUTS[label])
+    if REMOTE_MODEL_TIMEOUT_DEFAULT_S is not None:
+        return float(REMOTE_MODEL_TIMEOUT_DEFAULT_S)
+    return MODEL_TIMEOUT_S.get(label, LLM_TIMEOUT_S)
+
+
+def website_timeout(kind: str, default: float) -> float:
+    """Return a configured Website timeout for one exact wire-contract kind, or the caller default."""
+    return WEBSITE_TIMEOUTS.get(kind, default)
 
 
 APP_API_KEY = os.getenv("APP_API_KEY", "")  # if set, clients must send X-API-Key or Authorization: Bearer <key>
@@ -518,11 +694,23 @@ CHAT_MODE = os.getenv("CHAT_MODE", "deep")  # deep | fast (fast = fewer models, 
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
 
 # Roles engine knobs
-ROLE_MAX_TOKENS = int(os.getenv("ROLE_MAX_TOKENS", "1800"))       # architect, skeptic, debater, reviewers (short output + thinking)
+ROLE_MAX_TOKENS = int(os.getenv("ROLE_MAX_TOKENS", "1800"))       # legacy reasoning-planner hint; not a wire limit
 REVIEW_ENABLED = os.getenv("REVIEW", "1") == "1"                    # methodology + evidence review + refiner after the judge
 DEBATE_ENABLED = os.getenv("DEBATE", "1") == "1"                    # debater runs only when drafts clash on a FACT
 # Research: web lookup before drafting (Wikipedia always, Tavily if TAVILY_API_KEY is set). RESEARCH=0 turns it off.
 RESEARCH_ENABLED = os.getenv("RESEARCH", "1") == "1"
+# Set only by controller_config after complete schema and fallback validation. Missing keys retain local request defaults.
+REMOTE_QUALITY: dict = {}
+REMOTE_LIMITS: dict = {}
+REMOTE_MODEL_EXTRAS: dict = {}
+REMOTE_MODE_TIMEOUTS: dict[str, float] = {}
+REMOTE_MODEL_TIMEOUTS: dict[str, float] = {}
+REMOTE_MODEL_TIMEOUT_DEFAULT_S: float | None = None
+CONTROLLER_CONFIG_ACTIVE = False
+# Models switched off in ADARSH Controller. llm.chat never calls these, even from a hard-coded config.use() chain.
+DISABLED_LABELS: frozenset = frozenset()
+# provider -> enabled replacement labels (most-routed first); used when a whole direct chain is disabled
+DISABLED_SUBSTITUTES: dict = {}
 RESEARCH_TIMEOUT_S = float(os.getenv("RESEARCH_TIMEOUT_S", "8"))
 RESEARCH_PER_QUERY = int(os.getenv("RESEARCH_PER_QUERY", "2"))
 RESEARCH_CHARS = int(os.getenv("RESEARCH_CHARS", "900"))               # per source
@@ -535,8 +723,7 @@ GROQ_RPD = int(os.getenv("GROQ_RPD", "1000"))             # per model
 GROQ_TPD = int(os.getenv("GROQ_TPD", "200000"))           # per model
 GEMINI_RPD = int(os.getenv("GEMINI_RPD", "0"))            # per model; check AI Studio, then set
 
-# Groq tokens-per-minute per model. A request whose (input + max_tokens) would not fit is
-# skipped instead of wasting a call; the next model in the chain takes it.
+# Groq tokens-per-minute per model. Prompt estimates are guarded before sending; completed usage is settled afterward.
 GROQ_TPM_DEFAULT = int(os.getenv("GROQ_TPM", "8000"))
 TPM_LIMIT = {
     "openai/gpt-oss-safeguard-20b": 2000,
@@ -554,6 +741,45 @@ NVIDIA_RPM = int(os.getenv("NVIDIA_RPM", "30"))  # free dev tier is about 40
 RPM_LIMIT = {"openai/gpt-oss-safeguard-20b": 3}  # per-model exceptions (Groq: safeguard is 3 RPM)
 RL_MAX_WAIT_S = float(os.getenv("RL_MAX_WAIT_S", "12"))        # wait this long for a free slot, else try the next model
 RL_ROUND_WAIT_S = float(os.getenv("RL_ROUND_WAIT_S", "45"))    # if EVERY model is only rate-limited, wait up to this long once
+# Standard has no useful provider fallback: wait for a Groq key window rather than failing a healthy request.
+STANDARD_RL_MAX_WAIT_S = float(os.getenv("STANDARD_RL_MAX_WAIT_S", "60"))
+STANDARD_TIMEOUT_S = float(os.getenv("STANDARD_TIMEOUT_S", "300"))  # owner: Standard answer may take 300 s
+
+_ACTIVE_MODE = contextvars.ContextVar("adarsh_active_mode", default=None)
+
+
+def mode_timeout(mode: str | None = None) -> float:
+    """Controller timeout: Standard is an answer budget; other modes use it per AI stage."""
+    active = str(mode or _ACTIVE_MODE.get()).lower()
+    if active == "v":
+        active = "verified"
+    if active not in {"standard", "verified", "physics", "math", "business", "coding"}:
+        active = "standard"
+    configured = REMOTE_MODE_TIMEOUTS.get(active)
+    if configured is not None:
+        return float(configured)
+    return STANDARD_TIMEOUT_S if active == "standard" else PANEL_TIMEOUT_S
+
+
+def active_mode_timeout() -> float | None:
+    """Return a mode cap only inside the corresponding request scope."""
+    active = _ACTIVE_MODE.get()
+    return mode_timeout(active) if active is not None else None
+
+
+@contextmanager
+def mode_timeout_scope(mode: str):
+    """Propagate the selected mode into async stage calls without global cross-request state."""
+    active = str(mode or "standard").lower()
+    if active == "v":
+        active = "verified"
+    if active not in {"standard", "verified", "physics", "math", "business", "coding"}:
+        active = "standard"
+    token = _ACTIVE_MODE.set(active)
+    try:
+        yield
+    finally:
+        _ACTIVE_MODE.reset(token)
 
 # Quota saving (see health.py). Stages that may use the LAST part of a daily quota (QUOTA_RESERVE_MARGIN):
 CRITICAL_STAGES = ("judge", "repair", "refine", "revise", "synth", "single", "classify", "architect")

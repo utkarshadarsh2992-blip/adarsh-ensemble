@@ -133,17 +133,39 @@ const backendHeaders = (url) => {
   if (S.conn.token && backendTokenAllowed(url)) headers.Authorization = 'Bearer ' + S.conn.token;
   return headers;
 };
+const throwApiError = (value, label = 'Open Models API') => {
+  const item = Array.isArray(value) ? value.find(x => x && typeof x === 'object' && x.ok === false) : value;
+  if (!item || typeof item !== 'object' || item.ok !== false) return;
+  const code = typeof item.code === 'string' && item.code.trim() ? item.code.trim().slice(0, 80) : 'request_failed';
+  const detail = typeof item.error === 'string' && item.error.trim() ? item.error.trim().slice(0, 220) : 'The API request was rejected.';
+  throw new Error(label + ' error (' + code + '): ' + detail);
+};
 
 const HttpBackend = {
   async send(req, o) {
     const url = connUrl(); if (!url) throw new Error('Backend URL must use HTTPS (or localhost HTTP for development).');
     const headers = backendHeaders(url);
     o.onProgress('Contacting Adarsh');
-    const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify({ chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', philosophy: req.philosophy || undefined }) });
+    const payload = req.main_models ? { main_models: req.main_models } : req.source_review ? { source_review: req.source_review } : { chat_id: req.chatId, text: req.text, attachments: req.attachments, history: req.history, access: req.access, app_context: req.app_context, architecture: req.architecture, meta: req.meta || null, source: req.source || 'auto', answers: req.answers || [], learn: req.learn || null, briefing: req.briefing || null, truth: req.truth || null, usage: req.usage === true ? true : null, reply: req.reply || null, abilities: req.abilities, lang: req.lang, mode: req.mode || 'standard', open_models: req.open_models || undefined, main_model: req.main_model || undefined, philosophy: req.philosophy || undefined };
+    if (req.mode === 'open_models') ['app_context', 'learn', 'briefing', 'truth', 'philosophy'].forEach(k => delete payload[k]);
+    const r = await fetch(url, { method: 'POST', headers, signal: o.signal, body: JSON.stringify(payload) });
     if (r.status === 401 || r.status === 403) throw new Error('The backend rejected the token (HTTP ' + r.status + '). Check Settings > Connection.');
     if (!r.ok) throw new Error('Backend error: HTTP ' + r.status);
     const ct = r.headers.get('content-type') || ''; if (!ct.includes('json')) return { type: 'text', text: await r.text() };
-    const j = await r.json(); return Array.isArray(j) ? j : j.replies || j.reply || j;
+    const j = await r.json(); const result = Array.isArray(j) ? j : j.replies || j.reply || j;
+    const errorLabel = req.main_models ? 'Provider catalog' : req.source_review ? 'Source review' : (req.mode === 'open_models' ? 'Open Models API' : 'Backend');
+    throwApiError(result, errorLabel);
+    return result;
+  },
+  async openModels(op) {
+    const value = op && typeof op === 'object' ? op : {};
+    if (value.backend !== 'api') return { ok: false, error: 'Offline Open Models run only in the Android app.' };
+    const url = connUrl(); if (!url) throw new Error('Controller API is not configured.');
+    const r = await fetch(url, { method: 'POST', headers: backendHeaders(url), body: JSON.stringify({ open_models: value }) });
+    if (!r.ok) throw new Error('Controller model catalog error: HTTP ' + r.status);
+    const j = await r.json(); const result = Array.isArray(j) ? j[0] : (j.replies ? j.replies[0] : j);
+    throwApiError(result, 'Open Models API');
+    return result;
   },
   async lessons(op) {
     try {
@@ -153,15 +175,22 @@ const HttpBackend = {
       return (x && x.lessonsResult) || (x && x.ok !== undefined ? x : { ok: false, error: 'Backend ne lessons nahi diye.' });
     } catch (e) { return { ok: false, error: 'Lessons server tak nahi pahunche.' }; }
   },
-  async tts(req, ms) {
+  async site() {
+    // Website storage belongs to the phone, never the configured HTTP chat backend.
+    return { ok: false, code: 'local_only', error: 'Open Website Builder in the Android app. Website data is saved on your phone, not on this server.' };
+  },
+  async tts(req, ms, signal) {
     const url = connUrl(); if (!url) return { type: 'error', error: 'Backend URL must use HTTPS.' };
     const headers = backendHeaders(url);
-    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms || 30000);
+    const ctl = new AbortController();
+    const abort = () => ctl.abort();
+    const t = setTimeout(abort, ms || 30000);
+    if (signal) { if (signal.aborted) ctl.abort(); else signal.addEventListener('abort', abort, { once: true }); }
     try {
       const r = await fetch(url, { method: 'POST', headers, signal: ctl.signal, body: JSON.stringify({ tts: req }) });
       if (!r.ok) return { type: 'error', error: 'HTTP ' + r.status };
       const j = await r.json(); return Array.isArray(j) ? j[0] : j;
-    } finally { clearTimeout(t); }
+    } finally { clearTimeout(t); if (signal) signal.removeEventListener('abort', abort); }
   },
   async ping() {
     try {
@@ -178,10 +207,63 @@ const Backend = (() => {
   return {
     isDemo: () => !custom() && !S.conn.url && !connUrl(),
     isNative: () => !!(custom() && custom().native),
+    offlineSearch(query, o) {
+      const b = custom();
+      if (!b || !b.native || typeof b.offlineSearch !== 'function') return Promise.reject(new Error('Offline search tool is unavailable. No query was sent.'));
+      const q = String(query || '').trim();
+      if (q.length > 500) return Promise.reject(new Error('Offline search query must be 2..500 characters. No query was sent.'));
+      if (q.length < 2) return Promise.resolve({ ok: true, status: 'no_results', sources: [] });
+      return b.offlineSearch(q, o || {});
+    },
     /* natural voice from the engine; null when this backend has none (demo, custom without tts) */
     canTts() { const b = impl(); return !!(b && b.tts); },
-    tts(req, ms) { const b = impl(); return b && b.tts ? b.tts(req, ms) : Promise.resolve(null); },
-    send(req, o) { req.abilities = enabledAbilities(); req.lang = S.settings.lang; if (S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000); return impl().send(req, o); },
+    tts(req, ms, signal) { const b = impl(); return b && b.tts ? b.tts(req, ms, signal) : Promise.resolve(null); },
+    send(req, o) {
+      const open = req && req.mode === 'open_models' && req.open_models;
+      if (open && open.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      req.abilities = enabledAbilities(); req.lang = S.settings.lang;
+      if (!open && S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000);
+      if (open) { delete req.app_context; delete req.philosophy; delete req.truth; delete req.learn; delete req.briefing; }
+      return impl().send(req, o);
+    },
+    openModels(op, o) {
+      const value = op && typeof op === 'object' ? op : {};
+      if (value.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      const b = custom();
+      if (b && b.openModels) return b.openModels(value, o);
+      if (value.backend === 'api') return HttpBackend.openModels(value, o);
+      return Promise.reject(new Error('Offline Open Models bridge unavailable.'));
+    },
+    /* Server credentials are configured only through the trusted Android bridge and never enter app settings/localStorage. */
+    openModelsServerStatus() {
+      const b = custom();
+      return b && b.openModelsServerStatus ? b.openModelsServerStatus() : { ok: false, available: false, base_url: '', has_key: false, protocol: 'openai', send_model: false };
+    },
+    openModelsServerSave(endpoint, key, protocol, sendModel) {
+      const b = custom();
+      return b && b.openModelsServerSave ? b.openModelsServerSave(String(endpoint || ''), String(key || ''), String(protocol || 'openai'), sendModel === true) : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
+    },
+    openModelsServerClearKey() {
+      const b = custom();
+      return b && b.openModelsServerClearKey ? b.openModelsServerClearKey() : Promise.resolve({ ok: false, error: 'Secure server-key setup is available in the Android app.' });
+    },
+    qwenKeyStatus() {
+      const b = custom();
+      return b && b.qwenKeyStatus ? b.qwenKeyStatus() : { ok: false, models: {} };
+    },
+    qwenKeySave(model, key) {
+      const b = custom();
+      return b && b.qwenKeySave ? b.qwenKeySave(String(model || ''), String(key || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
+    qwenKeyClear(model) {
+      const b = custom();
+      return b && b.qwenKeyClear ? b.qwenKeyClear(String(model || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
+    async site(op, o) {
+      if (!this.isNative()) return HttpBackend.site();
+      const b = custom();
+      return b && b.site ? b.site(op, o) : { ok: false, code: 'bridge_unavailable', error: 'The phone Website engine is unavailable. Reopen the app and try again.' };
+    },
     async lessons(op) { const b = impl(); return b.lessons ? b.lessons(op) : { ok: false, error: 'Demo mode me lessons nahi hote.' }; },
     missionAction(id, a) { const b = impl(); return b.missionAction ? b.missionAction(id, a) : Promise.resolve(null); },
     suggestions() { const b = impl(); return b.suggestions ? b.suggestions() : []; },
@@ -204,4 +286,61 @@ const Backend = (() => {
     /* a reply that came back from the engine proves it is up, whatever the last ping said */
     markUp() { Bus.emit('backend:status', { label: 'Connected', ok: true }); }
   };
+})();
+
+/* Source review is deliberately text-only and never includes chat/history/private context. The
+   backend owns revision idempotence; this client performs at most one status check and one run
+   attempt per foreground session. */
+const SourceReview = (() => {
+  let checked = false, attempted = false, cached = null, timer = null, active = null;
+  const send = (op, automatic = false, signal) => Backend.send({ source_review: { op, automatic: automatic === true } }, { onProgress: () => {}, signal });
+  const idle = () => !document.hidden && App.view === 'chat' && !Chat.isBusy() &&
+    !Voice.isOpen && !($('#lock') && !$('#lock').hidden);
+  const cancelAutomatic = () => { if (active && active.automatic) active.controller.abort(); };
+  const status = async (force = false) => {
+    if (checked && !force) return cached;
+    checked = true;
+    try { cached = await send('status', false); }
+    catch (e) { cached = { ok: false, status: 'unavailable', error: 'Source review unavailable.' }; }
+    Bus.emit('source-review:changed', cached);
+    return cached;
+  };
+  const run = async (manual = false) => {
+    if (attempted && !manual) return cached;
+    if (active) return { ...(cached || {}), ok: false, status: 'busy',
+      error: 'A review is already running. Wait for it to finish before starting another chunk.' };
+    attempted = true;
+    const request = { controller: new AbortController(), automatic: !manual };
+    active = request;
+    try { cached = await send('run', !manual, request.controller.signal); }
+    catch (e) { cached = { ok: false, status: e && e.name === 'AbortError' ? 'cancelled' : 'unavailable',
+      error: e && e.name === 'AbortError' ? 'Review paused for app activity; progress is resumable.' : 'Source review could not run.' }; }
+    finally { if (active === request) active = null; }
+    Bus.emit('source-review:changed', cached);
+    return cached;
+  };
+  const shouldRun = (r) => {
+    if (!r || r.ok === false || r.needs_run === false) return false;
+    if (r.needs_run === true) return true;
+    const status = String(r.status || '').toLowerCase();
+    return ['ready', 'queued', 'pending', 'stale', 'not_run', 'never', 'partial'].includes(status) ||
+      (Number.isFinite(Number(r.revision)) && Number(r.revision) > Number(r.last_run_revision || 0));
+  };
+  const startup = () => {
+    if (!Backend.isNative() || S.settings.autoCodeReview === false || !idle() || attempted || timer !== null) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      if (!idle() || attempted || S.settings.autoCodeReview === false) return;
+      const r = await status();
+      if (idle() && S.settings.autoCodeReview !== false && shouldRun(r)) await run(false);
+    }, 2200);
+  };
+  if (typeof Bus !== 'undefined') {
+    Bus.on('busy', busy => { if (busy) cancelAutomatic(); else startup(); });
+    Bus.on('lock:unlocked', startup);
+    Bus.on('view:changed', event => { if (event && event.view === 'chat') startup(); else cancelAutomatic(); });
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) cancelAutomatic(); else startup(); });
+  return { status, run, startup, cancelAutomatic, cached: () => cached,
+    resetForTests: () => { cancelAutomatic(); clearTimeout(timer); timer = null; checked = false; attempted = false; cached = null; } };
 })();
