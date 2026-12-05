@@ -231,13 +231,11 @@ std::string generate_locked(JNIEnv * env, const std::string & request_id, const 
         const double n = root[key].get<double>(); if (!std::isfinite(n) || n < low || n > high) { ok = false; return fallback; } return static_cast<float>(n);
     };
     bool settings_ok = true;
-    const int requested_max_out = number_int("max_tokens", 0, 0, MAX_CONTEXT, settings_ok);
     const int requested_ctx = number_int("context", static_cast<int>(g_loaded_context), MIN_CONTEXT, MAX_CONTEXT, settings_ok);
     const float temp = number_float("temperature", 0.7f, 0.0f, 2.0f, settings_ok);
     if (!settings_ok) return result_error("Invalid Offline generation settings").dump();
     if (static_cast<uint32_t>(requested_ctx) != g_loaded_context) return result_error("Context request does not match loaded native context").dump();
-    if (requested_max_out > static_cast<int>(g_loaded_context)) return result_error("Output budget exceeds loaded context").dump();
-    int max_out = requested_max_out;
+    int max_out = 0;
 
     const char * tmpl = llama_model_chat_template(g_model, nullptr);
     if (!tmpl || !*tmpl) return result_error("Is GGUF ka supported chat template nahi mila.").dump();
@@ -278,8 +276,7 @@ std::string generate_locked(JNIEnv * env, const std::string & request_id, const 
         prompt.resize(static_cast<size_t>(count));
         if (prompt.size() < static_cast<size_t>(g_loaded_context)) {
             const size_t available = static_cast<size_t>(g_loaded_context) - prompt.size();
-            const size_t budget = requested_max_out == 0 ? available : std::min(available, static_cast<size_t>(requested_max_out));
-            if (budget > 0) { max_out = static_cast<int>(budget); break; }
+            if (available > 0) { max_out = static_cast<int>(available); break; }
         }
         if (first_history < current_index) { ++first_history; continue; }
         if (!local_context.empty()) {
@@ -350,7 +347,7 @@ std::string generate_locked(JNIEnv * env, const std::string & request_id, const 
     if (on_delta && !callback_failed) callback_failed = callback_delta(env, sink, on_delta, answer);
     if (callback_failed) return result_error("Output callback failed", false, true, answer).dump();
     return json({{"ok", true}, {"text", answer}, {"incomplete", hit_limit},
-                 {"incomplete_reason", hit_limit ? (requested_max_out == 0 ? "context" : "output") : ""}}).dump();
+                 {"incomplete_reason", hit_limit ? "context" : ""}}).dump();
 }
 }
 

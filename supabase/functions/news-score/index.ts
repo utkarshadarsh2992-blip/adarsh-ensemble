@@ -47,7 +47,7 @@ export async function scoreItems(store: Store, fetcher: FetchLike, items: NewsIt
   while (queue.length) {
     const part = queue.shift()!;
     try {
-      const result = await groq(store, fetcher, scoringPrompt(part), 'scoring', now, { maxTokens: Math.min(2400, 350 + 150 * part.length) });
+      const result = await groq(store, fetcher, scoringPrompt(part), 'scoring', now);
       const scores = parseScores(result.text, part);
       const tokens = Number(result.usage?.completion_tokens || 0);
       for (let i = 0; i < part.length; i++) {

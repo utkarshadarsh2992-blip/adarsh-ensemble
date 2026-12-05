@@ -89,7 +89,7 @@ def test_standard_image_uses_groq_qwen_vision_and_image_only_gets_default_prompt
     assert parts[0]["text"] == "Is photo mein kya dikh raha hai?"
     assert parts[1]["image_url"]["url"].endswith(photo)
     assert out[0]["text"].startswith("Photo mein")
-    assert seen["kw"]["max_tokens"] <= config.tpm_limit(seen["spec"]) - llm._est_tokens(seen["messages"])
+    assert "max_tokens" not in seen["kw"]
     assert trace and all("prompt" not in row for row in trace)
     assert photo not in json.dumps(trace)
 

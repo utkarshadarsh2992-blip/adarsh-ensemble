@@ -29,7 +29,7 @@ MAX_CONTEXT_TURNS = 6
 MAX_CONTEXT_CHARS = 2000
 MAX_TEXT_CHARS = 8000
 
-_DEFAULTS = {"context": 2048, "max_tokens": 512, "temperature": 0.7}
+_DEFAULTS = {"context": 2048, "max_tokens": 0, "temperature": 0.7}
 _ALLOWED_OPTIONS = {"backend", "model", "context", "max_tokens", "temperature"}
 SERVER_LIST_TIMEOUT_S = 8.0
 SERVER_LIST_MAX_BYTES = 1024 * 1024
@@ -314,11 +314,11 @@ def _options(raw: dict, *, require_model: bool = True) -> dict:
         if name == "context":
             out[name] = _integer(value, name, 512, 4096)
         elif name == "max_tokens":
-            out[name] = _integer(value, name, 1, 2048)
+            # Accepted only for compatibility with older clients. Never honor a
+            # persisted/requested output ceiling in API mode.
+            out[name] = 0
         else:
             out[name] = _finite_number(value, name, 0.0, 2.0)
-    if out["max_tokens"] > out["context"]:
-        raise OpenModelsError("open_models.max_tokens cannot exceed the context output reserve.")
     return out
 
 
@@ -398,10 +398,10 @@ def _validate_chat(body: dict) -> tuple[dict, str, list[dict]]:
     history = [{"role": "user", "content": text + _history(body, text)}]
     # This is a client-side estimate, not a remote tokenizer or server KV setting.
     # Drop optional prior context as a whole; never silently truncate the question.
-    if llm._est_tokens(history) + options["max_tokens"] > options["context"]:
+    if llm._est_tokens(history) > options["context"]:
         history = [{"role": "user", "content": text}]
-    if llm._est_tokens(history) + options["max_tokens"] > options["context"]:
-        raise OpenModelsError("Question and output reserve exceed the estimated context budget; shorten the question or adjust the limits.")
+    if llm._est_tokens(history) > options["context"]:
+        raise OpenModelsError("Question exceeds the estimated model context; shorten the question and try again.")
     return options, text, history
 
 
@@ -440,7 +440,7 @@ async def _chat(body: dict) -> dict:
                 spec,
                 messages,
                 temperature=options["temperature"],
-                max_tokens=options["max_tokens"],
+                max_tokens=None,
                 budget=config.mode_timeout("standard"),
                 include_reasoning=True,
             )
@@ -480,7 +480,7 @@ async def _chat(body: dict) -> dict:
         "type": "text",
         "text": answer,
         "openModel": {"backend": "api", "model": spec.label, "provider": spec.provider, "remote_model": spec.model},
-        "incomplete": answer.endswith("[Incomplete: output token limit reached.]"),
+        "incomplete": answer.endswith("[Incomplete: provider/model output limit reached.]"),
         "uiMode": "open_models",
         "steps": [f"Open Models · {spec.label} · {time.perf_counter() - started:.1f}s"],
         "calls": [{"stage": "open_models", "model": str(row.get("used", spec.label))[:100],

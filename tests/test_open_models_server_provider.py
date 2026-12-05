@@ -324,7 +324,7 @@ def test_ollama_chat_uses_exact_api_chat_request_and_maps_reasoning_and_usage(mo
     expected_payload = {
         "messages": [{"role": "user", "content": "Hi"}],
         "stream": False,
-        "options": {"num_predict": 128, "temperature": 0.35},
+        "options": {"temperature": 0.35},
     }
     if send_model:
         expected_payload["model"] = model_id

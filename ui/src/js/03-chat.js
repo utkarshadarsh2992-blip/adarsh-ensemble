@@ -18,7 +18,7 @@ const Chat = (() => {
     if (pdfKeep) { reply = Object.assign({}, reply); delete reply.pdf; }
     let omitted = false;
     const copy = (v) => {
-      if (typeof v === 'string') return v.length > 12000 ? (omitted = true, v.slice(0, 12000) + '…') : v;
+      if (typeof v === 'string') return v;
       if (Array.isArray(v)) return v.length > 100 ? (omitted = true, v.slice(0, 100).map(copy)) : v.map(copy);
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)]));
       return v;
@@ -95,9 +95,9 @@ const Chat = (() => {
     return out.length ? out : null;
   }
   function safeOpenReply(reply, localOnly, backend, showThinking = false) {
-    const split = splitOpenReasoning(String(reply.text || speechOf(reply) || '').slice(0, 12000), reply.reasoning);
-    const out = { type: 'text', text: split.answer.slice(0, 12000), localOnly: !!localOnly, openModelsBackend: backend || '' };
-    if (localOnly && backend === 'offline' && showThinking && split.reasoning) out.reasoning = split.reasoning.slice(0, 12000);
+    const split = splitOpenReasoning(String(reply.text || speechOf(reply) || ''), reply.reasoning);
+    const out = { type: 'text', text: split.answer, localOnly: !!localOnly, openModelsBackend: backend || '' };
+    if (localOnly && backend === 'offline' && showThinking && split.reasoning) out.reasoning = split.reasoning;
     const model = safeOpenModelMeta(reply.openModel);
     if (model) out.openModel = model;
     if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));

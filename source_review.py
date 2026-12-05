@@ -531,7 +531,7 @@ async def answer_question(query: str, spec: Any, reply_lang: str = "auto") -> di
                                                          {"role": "user", "content": f"Question: {query}\n\n{excerpts}"}],
                                         temperature=0.2, max_tokens=900, timeout=MODEL_TIMEOUT_S,
                                         retries=0, budget=MODEL_TIMEOUT_S, respect_model_timeout=True)
-        text = _redact(str(raw.get("text") if isinstance(raw, dict) else raw or "").strip())[:5000]
+        text = _redact(str(raw.get("text") if isinstance(raw, dict) else raw or "").strip())
         if not text:
             raise SourceReviewError("empty model answer")
         return {"type": "text", "text": text, "uiMode": "standard",

@@ -983,8 +983,8 @@ def _short_error(e: Exception) -> str:
     text = str(e).lower()
     if "disabled" in text:
         return "The Website model route is disabled in Controller. Enable a Website model there, then try again."
-    if "incomplete answer (output token limit reached)" in text:
-        return "The Website model hit its output limit. Try a simpler site or shorter page; nothing was saved."
+    if "provider/model output limit reached" in text:
+        return "The Website provider/model stopped its response early. Try again or reduce the request; nothing was saved."
     if "time budget used up" in text:
         return "Website generation ran out of time before all files were complete. Nothing was saved; try a smaller site."
     if any(marker in text for marker in ("http 401", "http 403", "unauthorized", "invalid api key")):

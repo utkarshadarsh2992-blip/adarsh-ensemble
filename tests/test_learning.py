@@ -104,7 +104,7 @@ def test_standard_29_is_short_one_concept_with_deeper_button(std):
     assert learning.CHECK_OPEN not in rep["text"] and rep["learn"]["concept"] == "Inertia"
     assert rep["deeper"] == {"q": "Inertia kya hai?"}
     assert rep["steps"][0].startswith("Standard 2.9") and "sirf Groq" in rep["steps"][0]
-    assert std[0][1]["max_tokens"] == 1800 and std[0][1]["effort"] == "low"
+    assert "max_tokens" not in std[0][1] and std[0][1]["effort"] == "low"
 
 
 def test_standard_92_goes_deep_the_discoverer_way(std):
@@ -113,7 +113,7 @@ def test_standard_92_goes_deep_the_discoverer_way(std):
     assert "STANDARD 9.2" in system and "**Trigger**" in system and "[ANDAAZA]" in system
     assert "up to 4" in system  # more questions when the concept is reasoning-heavy
     assert "deeper" not in out[0]
-    assert std[0][1]["max_tokens"] == 3600 and std[0][1]["effort"] == "medium"
+    assert "max_tokens" not in std[0][1] and std[0][1]["effort"] == "medium"
 
 
 def test_deeper_tap_forces_92_and_says_not_to_repeat(std):

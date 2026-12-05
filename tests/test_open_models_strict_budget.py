@@ -49,8 +49,8 @@ def test_strict_does_not_inflate_thinking_or_silently_complete_length_limited_re
     answer = asyncio.run(llm.chat_single(client, spec, [{"role": "user", "content": "q"}],
                                         max_tokens=64, retries=0))
     assert len(client.payloads) == 1
-    assert client.payloads[0]["max_tokens"] == 64
-    assert answer.endswith("[Incomplete: output token limit reached.]")
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & client.payloads[0].keys()
+    assert answer.endswith("[Incomplete: provider/model output limit reached.]")
 
 
 def test_strict_empty_thinking_result_never_retries_with_larger_token_budget(monkeypatch):
@@ -61,7 +61,7 @@ def test_strict_empty_thinking_result_never_retries_with_larger_token_budget(mon
         asyncio.run(llm.chat_single(client, spec, [{"role": "user", "content": "q"}],
                                    max_tokens=64, retries=0))
     assert len(client.payloads) == 1
-    assert client.payloads[0]["max_tokens"] == 64
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & client.payloads[0].keys()
 
 
 def test_strict_outer_deadline_cancels_provider_await(monkeypatch):
@@ -91,6 +91,6 @@ def test_huge_numeric_option_is_a_clear_validation_error():
 def test_client_context_budget_never_truncates_the_current_question():
     body = {"text": "x" * 6000, "open_models": {"backend": "api", "model": "gpt-oss-120b",
             "context": 512, "max_tokens": 64}}
-    with pytest.raises(open_models.OpenModelsError, match="context budget"):
+    with pytest.raises(open_models.OpenModelsError, match="model context"):
         open_models._validate_chat(body)
     assert len(body["text"]) == 6000

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-Oi/10yhFy0HJzpjgquPSmFPevD+HmiXHbTcvPFxBF8k='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-CZz6k/lJ1nL64oYJROl4THDLRym9Kg+SiVRRb3Pzx0A='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -2733,7 +2733,7 @@ const Council = (() => {
   function capRecord(rec) {
     let omitted = false;
     const copy = (v) => {
-      if (typeof v === 'string') return v.length > 12000 ? (omitted = true, v.slice(0, 12000) + '…') : v;
+      if (typeof v === 'string') return v;
       if (Array.isArray(v)) return v.length > 100 ? (omitted = true, v.slice(0, 100).map(copy)) : v.map(copy);
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)]));
       return v;
@@ -3552,7 +3552,7 @@ const Modes = (() => {
 /* 03-open-models.js : Open Models controls and the per-turn model snapshot.
    This module only manages the catalog and configuration. It never starts inference by itself. */
 const OpenModels = (() => {
-  const DEFAULT = { backend: 'offline', context: 2048, max_tokens: 512, temperature: 0.7 };
+  const DEFAULT = { backend: 'offline', context: 2048, max_tokens: 0, temperature: 0.7 };
   let host = null;
   let models = [];
   let device = {};
@@ -3629,8 +3629,8 @@ const OpenModels = (() => {
       backend: b,
       model: selected(b),
       context: Math.round(clamp(setting('openModelsContext', DEFAULT.context), 512, 4096, DEFAULT.context)),
-      // Offline uses 0 as an auto-budget sentinel: generate into all remaining context.
-      max_tokens: b === 'offline' ? 0 : Math.round(clamp(setting('openModelsMaxTokens', DEFAULT.max_tokens), 64, 2048, DEFAULT.max_tokens)),
+      // 0 means no Adarsh output cap; old saved values are intentionally ignored.
+      max_tokens: 0,
       temperature: Math.round(clamp(setting('openModelsTemperature', DEFAULT.temperature), 0, 2, DEFAULT.temperature) * 100) / 100
     };
     if (b === 'offline') result.think = thinkingEnabled();
@@ -3807,7 +3807,6 @@ const OpenModels = (() => {
   }
   function valid(snap = snapshot()) {
     if (!snap.model) return { ok: false, error: 'Choose an Open Model first.' };
-    if (snap.max_tokens > snap.context) return { ok: false, error: 'Output reserve cannot exceed the context size.' };
     if (snap.backend === 'offline') {
       if (!native()) return { ok: false, error: 'Offline Open Models run only in the Android app.' };
       const m = models.find(x => x.id === snap.model);
@@ -3885,7 +3884,7 @@ const OpenModels = (() => {
         if (!ollama) sendModelInput.checked = false;
       }
       protocolHelp.textContent = ollama
-        ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages, stream:false and options.num_predict. The model field is omitted unless enabled above.'
+        ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages and stream:false. Adarsh omits options.num_predict so the server/model controls generation length. The model field is omitted unless enabled above.'
         : 'OpenAI-compatible servers use their standard chat-completions request format and include the selected model.';
       catalogDiscoveryNote.textContent = ollama
         ? 'Ollama /api/chat does not need /models discovery. Manually added entries remain available if catalog discovery fails.'
@@ -3903,7 +3902,7 @@ const OpenModels = (() => {
     const availableModels = catalogModels();
     const hideCatalogFailure = ollama && catalogUnavailable;
     const protocolHelp = note(ollama
-      ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages, stream:false and options.num_predict. The model field is omitted unless enabled above.'
+      ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages and stream:false. Adarsh omits options.num_predict so the server/model controls generation length. The model field is omitted unless enabled above.'
       : 'OpenAI-compatible servers use their standard chat-completions request format and include the selected model.');
     const catalogDiscoveryNote = note(ollama
       ? 'Ollama /api/chat does not need /models discovery. Manually added entries remain available if catalog discovery fails.'
@@ -3963,7 +3962,7 @@ const Chat = (() => {
     if (pdfKeep) { reply = Object.assign({}, reply); delete reply.pdf; }
     let omitted = false;
     const copy = (v) => {
-      if (typeof v === 'string') return v.length > 12000 ? (omitted = true, v.slice(0, 12000) + '…') : v;
+      if (typeof v === 'string') return v;
       if (Array.isArray(v)) return v.length > 100 ? (omitted = true, v.slice(0, 100).map(copy)) : v.map(copy);
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)]));
       return v;
@@ -4040,9 +4039,9 @@ const Chat = (() => {
     return out.length ? out : null;
   }
   function safeOpenReply(reply, localOnly, backend, showThinking = false) {
-    const split = splitOpenReasoning(String(reply.text || speechOf(reply) || '').slice(0, 12000), reply.reasoning);
-    const out = { type: 'text', text: split.answer.slice(0, 12000), localOnly: !!localOnly, openModelsBackend: backend || '' };
-    if (localOnly && backend === 'offline' && showThinking && split.reasoning) out.reasoning = split.reasoning.slice(0, 12000);
+    const split = splitOpenReasoning(String(reply.text || speechOf(reply) || ''), reply.reasoning);
+    const out = { type: 'text', text: split.answer, localOnly: !!localOnly, openModelsBackend: backend || '' };
+    if (localOnly && backend === 'offline' && showThinking && split.reasoning) out.reasoning = split.reasoning;
     const model = safeOpenModelMeta(reply.openModel);
     if (model) out.openModel = model;
     if (Array.isArray(reply.steps)) out.steps = reply.steps.slice(0, 40).filter(x => typeof x === 'string').map(x => x.slice(0, 240));

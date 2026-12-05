@@ -2,7 +2,7 @@
 
 chat(client, spec, messages) tries the primary provider's models and keys before another provider,
 preserving each provider's model order from spec.fallbacks. A candidate is SKIPPED when its key is missing, it is cooling
-down after a 429/error, its local daily quota is used up, or the request would not fit its
+down after a 429/error, its local daily quota is used up, or the prompt estimate would not fit its
 tokens-per-minute limit. Before every call it reserves a slot in our own per-minute window
 (health.reserve_slot), so parallel requests are spaced out instead of fired together and 429s become rare.
 A real 429 is read properly (Retry-After, the provider's "retry in 34s", per-minute vs per-DAY).
@@ -10,10 +10,10 @@ Every outcome feeds health.py so later calls skip bad models faster.
 Several API keys per provider (config.KEY_SLOTS): each model of the chain is tried with key 1, then key 2, then key 3
 (only the configured ones) before the chain moves to the next model. A key that hits its limit (429), needs credits
 (402), is rejected (401/403) or meets a server error (5xx / network) hands over to the next key at once.
-Thinking models: when the whole max_tokens went into thinking (empty answer, finish_reason "length"), the SAME model
-and key is asked once more with a bigger budget and lighter thinking (see _think_retry). If that is empty too, the
-model's other keys are skipped (a token budget is not a key problem) and the chain moves to the next model.
-If the key has no tokens/min room for the bigger request, the model's next key starts with it (_Skip.boost).
+Thinking models may stop at their own/provider output boundary. When one returns an empty length-stopped answer, the
+same model/key can be retried once with lighter reasoning. Historical max_tokens arguments are compatibility hints
+for the reasoning/quota planner only: no output-token field is sent to providers, and TPM preflight reserves the
+known prompt only. Completion usage is accounted from the provider response.
 Network: slow providers (config.STREAM_PROVIDERS) are asked with stream=true so the connection never sits silent while
 the model is queued or thinking (some phone networks drop silent connections: httpx ReadError); _post_stream turns the
 events back into one normal response. make_client() adds TCP keep-alive probes for the same reason.
@@ -52,8 +52,7 @@ class _Skip(Exception):
                  does not come back to it in the second round.
     retry_in:    seconds after which it may work again (rate limit); lets chat() decide to wait for it.
     whole_model: the failure belongs to the MODEL, not to this key (its other keys would fail the same way).
-    boost:       (max_tokens, extra) for the model's NEXT key: this key ran out of tokens while thinking and had no
-                 tokens/min room left for the bigger, lighter retry; the next key has its own window."""
+    boost:       legacy reasoning-planner state for the model's NEXT key; no output limit is put on the wire."""
     def __init__(self, reason: str, retry: bool = True, retry_in: float | None = None, whole_model: bool = False,
                  boost: tuple | None = None):
         super().__init__(reason)
@@ -380,12 +379,10 @@ def _model_gone(data, r) -> bool:
 
 
 def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, plain: bool):
-    """One more try after an empty answer cut off by the token limit: (bigger max_tokens, lighter extra), or None.
+    """Optionally retry a length-stopped empty answer with lighter reasoning options.
 
-    Bigger: 2x the budget, at least +2048, at most config.THINK_RETRY_MAX_TOKENS, and never past the model's own
-    tokens-per-minute limit. Lighter: reasoning_effort "medium"/"high" -> "low"; Gemini models without an effort get
-    "low" too (Gemini 3 cannot switch thinking off, but "low" leaves room for the answer). Gemma and other models
-    without an effort setting only get the bigger budget. `plain` = the extras were already dropped after a 400."""
+    The returned legacy planner hint is not sent as an output limit; the retry only changes reasoning options.
+    Provider quotas are considered when choosing effort. `plain` means extras were already dropped after a 400."""
     cap = config.THINK_RETRY_MAX_TOKENS
     if not max_tokens or cap <= 0:
         return None
@@ -407,9 +404,8 @@ def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, 
 async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
                      require_complete: bool = False, strict_options: bool = False,
                      include_reasoning: bool = False) -> str | dict:
-    """Return the answer text, or raise _Skip(reason).
-    boost = (max_tokens, extra) handed over by this model's previous key (see _Skip.boost): start with that bigger,
-    lighter request; it already IS the thinking retry, so an empty answer is not retried again here."""
+    """Return answer text, or raise _Skip(reason). The legacy boost state adjusts reasoning planning only; it does not
+    send a provider output ceiling. An empty response is not retried again in the same model attempt."""
     messages = _messages_for_provider(messages, spec.provider)
     ok, why = health.available(spec)
     if not ok:
@@ -418,10 +414,12 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
     extra = dict(spec.extra)
     if boost:
         max_tokens, extra = boost[0], dict(boost[1])
-    elif not strict_options:  # Open Models preserves the explicit output budget without council thinking inflation.
+    elif not strict_options:  # Open Models keeps its explicit model choice without council thinking inflation.
         max_tokens, extra, _lvl = thinking.plan(spec.provider, spec.model, extra, max_tokens, _est_tokens(messages),
                                                 tpm, health.stage())
-    need = _est_tokens(messages) + (max_tokens or 0)
+    # Adarsh does not impose an output-token ceiling. Reserve only the known prompt;
+    # settle provider-reported prompt+completion usage when the call completes.
+    need = _est_tokens(messages)
     if tpm and need > tpm * 0.9:
         raise _Skip(f"request too big for its {tpm} tokens/min limit", retry=False)
     rpm = config.rpm_limit(spec)
@@ -460,15 +458,17 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
         attempts += 1
         if ollama_chat:
             payload = {"messages": msgs, "stream": False,
-                       "options": {"num_predict": max_tokens, "temperature": temperature}}
+                       "options": {"temperature": temperature}}
             if getattr(config, "OPEN_MODELS_SERVER_SEND_MODEL", False):
                 payload["model"] = spec.model
         else:
             payload = {"model": spec.model, "messages": msgs, **extra}
             if temperature is not None:
                 payload["temperature"] = temperature
-            if max_tokens is not None:
-                payload["max_tokens"] = max_tokens
+            # Ignore legacy per-role budgets and Controller extras: output length is
+            # left to the selected model/provider, never silently capped by Adarsh.
+            for output_limit in ("max_tokens", "max_completion_tokens", "max_output_tokens"):
+                payload.pop(output_limit, None)
             if own_qwen:
                 # These fixed endpoints are intentionally non-streaming. Do
                 # not let a global stream preference change their wire contract.
@@ -567,31 +567,31 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             }
             if require_complete and text and token_limited:
                 health.fail(spec, 15)
-                raise _Skip("incomplete answer (output token limit reached)", retry=False, whole_model=True)
+                raise _Skip("incomplete answer (provider/model output limit reached)", retry=False, whole_model=True)
             if not text:
                 if finish == "length" and not think_retried and not strict_options:
                     nxt = _think_retry(spec, extra, max_tokens, _est_tokens(msgs), tpm, recovered)
                     if nxt:  # same model, same key: more room for the answer and less thinking, once
                         think_retried = True
                         max_tokens, extra = nxt
-                        need = _est_tokens(msgs) + max_tokens
+                        need = _est_tokens(msgs)
                         continue
                 health.fail(spec, 15)
                 if finish == "length":
                     raise _Skip(
-                        "empty answer (ran out of tokens while thinking"
+                        "empty answer (provider/model stopped during reasoning"
                         + (f", also after a retry with {max_tokens} tokens)" if think_retried else ")"),
                         retry=False, whole_model=True,
                     )
                 raise _Skip(
-                    "empty answer (thinking used the whole token budget?)",
+                    "empty answer (model returned no content)",
                     retry=False,
                 )
             usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
             tokens = usage.get("total_tokens") or (_est_tokens(msgs) + len(text) // 3)
             health.success(spec, int(tokens))
             if strict_options and token_limited:
-                text += "\n\n[Incomplete: output token limit reached.]"
+                text += "\n\n[Incomplete: provider/model output limit reached.]"
             if include_reasoning:
                 result = {"text": text}
                 if isinstance(reasoning, str) and reasoning.strip():
@@ -690,7 +690,7 @@ async def chat(
     messages: list[dict],
     *,
     temperature: float | None = 0.4,
-    max_tokens: int | None = 1800,
+    max_tokens: int | None = None,
     timeout: float | None = None,
     retries: int = 1,
     budget: float | None = None,
@@ -796,7 +796,7 @@ async def chat_single(
     messages: list[dict],
     *,
     temperature: float | None = 0.4,
-    max_tokens: int | None = 1800,
+    max_tokens: int | None = None,
     timeout: float | None = None,
     retries: int = 1,
     budget: float | None = None,

@@ -53,7 +53,7 @@ def test_generation_contract_resets_kv_and_prefills_in_bounded_batches():
     assert "busy = true" in kotlin and "activeRequests" in kotlin
     load_code = kotlin.split("private fun load(requestId:", 1)[1].split("private fun unload()", 1)[0]
     assert load_code.index("OpenModelsNative.unload()") < load_code.index("val memory = ActivityManager.MemoryInfo()")
-    assert "if (maxTokens > contextSize)" in kotlin
+    assert "loadContext != contextSize" in kotlin and 'req.intBound("max_tokens"' not in kotlin
 
 
 def test_jni_unicode_and_history_are_not_modified_utf8_or_content_only():
@@ -108,7 +108,8 @@ def test_single_shard_gguf_name_is_not_mistaken_for_a_split_model():
 def test_strict_bounds_and_async_lifecycle_cleanup():
     kotlin = KOTLIN.read_text()
     assert "MIN_CONTEXT = 512" in kotlin and "MAX_CONTEXT = 4096" in kotlin
-    assert 'cfg.intBound("max_tokens", 0, 0, MAX_CONTEXT)' in kotlin and "0.0, 2.0" in kotlin
+    assert 'req.intBound("context", cfg.intBound("context", 2048' in kotlin and 'req.doubleBound("temperature"' in kotlin
+    assert 'req.intBound("max_tokens"' not in kotlin and 'put("max_tokens"' not in kotlin
     assert "worker.execute { OpenModelsNative.init() }" in kotlin
     assert "worker.execute {" in kotlin and "OpenModelsNative.release()" in kotlin
     assert "OpenModelsNative.cancel(it, activeModels[it].orEmpty())" in kotlin
@@ -131,9 +132,9 @@ def test_qwen3_keeps_model_thinking_enabled_and_does_not_reject_partial_unicode_
     assert 'if (hit_limit && !valid_utf8(answer))' in cpp
     assert '"Incomplete: output token limit reached."' not in cpp, "runtime status must remain out of sampled model text"
     assert '{"incomplete", hit_limit}' in cpp
-    assert 'number_int("max_tokens", 0, 0, MAX_CONTEXT, settings_ok)' in cpp
-    assert 'requested_max_out == 0 ? available' in cpp, "automatic generation is bounded only by context tokens remaining after the prompt"
-    assert '{"incomplete_reason", hit_limit ? (requested_max_out == 0 ? "context" : "output")' in cpp
+    assert 'number_int("max_tokens"' not in cpp
+    assert 'if (available > 0) { max_out = static_cast<int>(available); break; }' in cpp, "generation uses only context tokens remaining after the prompt"
+    assert '{"incomplete_reason", hit_limit ? "context"' in cpp
     assert 'llama_sampler_accept(sampler.value, token)' not in cpp  # sample() accepts in the pinned API
 
 

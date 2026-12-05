@@ -2,7 +2,7 @@
 /* 03-open-models.js : Open Models controls and the per-turn model snapshot.
    This module only manages the catalog and configuration. It never starts inference by itself. */
 const OpenModels = (() => {
-  const DEFAULT = { backend: 'offline', context: 2048, max_tokens: 512, temperature: 0.7 };
+  const DEFAULT = { backend: 'offline', context: 2048, max_tokens: 0, temperature: 0.7 };
   let host = null;
   let models = [];
   let device = {};
@@ -79,8 +79,8 @@ const OpenModels = (() => {
       backend: b,
       model: selected(b),
       context: Math.round(clamp(setting('openModelsContext', DEFAULT.context), 512, 4096, DEFAULT.context)),
-      // Offline uses 0 as an auto-budget sentinel: generate into all remaining context.
-      max_tokens: b === 'offline' ? 0 : Math.round(clamp(setting('openModelsMaxTokens', DEFAULT.max_tokens), 64, 2048, DEFAULT.max_tokens)),
+      // 0 means no Adarsh output cap; old saved values are intentionally ignored.
+      max_tokens: 0,
       temperature: Math.round(clamp(setting('openModelsTemperature', DEFAULT.temperature), 0, 2, DEFAULT.temperature) * 100) / 100
     };
     if (b === 'offline') result.think = thinkingEnabled();
@@ -257,7 +257,6 @@ const OpenModels = (() => {
   }
   function valid(snap = snapshot()) {
     if (!snap.model) return { ok: false, error: 'Choose an Open Model first.' };
-    if (snap.max_tokens > snap.context) return { ok: false, error: 'Output reserve cannot exceed the context size.' };
     if (snap.backend === 'offline') {
       if (!native()) return { ok: false, error: 'Offline Open Models run only in the Android app.' };
       const m = models.find(x => x.id === snap.model);
@@ -335,7 +334,7 @@ const OpenModels = (() => {
         if (!ollama) sendModelInput.checked = false;
       }
       protocolHelp.textContent = ollama
-        ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages, stream:false and options.num_predict. The model field is omitted unless enabled above.'
+        ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages and stream:false. Adarsh omits options.num_predict so the server/model controls generation length. The model field is omitted unless enabled above.'
         : 'OpenAI-compatible servers use their standard chat-completions request format and include the selected model.';
       catalogDiscoveryNote.textContent = ollama
         ? 'Ollama /api/chat does not need /models discovery. Manually added entries remain available if catalog discovery fails.'
@@ -353,7 +352,7 @@ const OpenModels = (() => {
     const availableModels = catalogModels();
     const hideCatalogFailure = ollama && catalogUnavailable;
     const protocolHelp = note(ollama
-      ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages, stream:false and options.num_predict. The model field is omitted unless enabled above.'
+      ? 'Ollama /api/chat uses Bearer auth, Bypass-Tunnel-Reminder: 1, User-Agent: curl/8.0, JSON messages and stream:false. Adarsh omits options.num_predict so the server/model controls generation length. The model field is omitted unless enabled above.'
       : 'OpenAI-compatible servers use their standard chat-completions request format and include the selected model.');
     const catalogDiscoveryNote = note(ollama
       ? 'Ollama /api/chat does not need /models discovery. Manually added entries remain available if catalog discovery fails.'

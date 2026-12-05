@@ -132,7 +132,7 @@ def test_selected_model_uses_exact_provider_args_and_no_fallback(monkeypatch):
     assert seen["spec"].provider == "groq"
     assert seen["spec"].model == "openai/gpt-oss-120b"
     assert seen["spec"].fallbacks == ()
-    assert seen["kwargs"] == {"temperature": 0.7, "max_tokens": 512, "budget": 42.0, "include_reasoning": True}
+    assert seen["kwargs"] == {"temperature": 0.7, "max_tokens": None, "budget": 42.0, "include_reasoning": True}
 
 
 def test_history_is_bounded_and_respects_current_chat_local_only_and_private_flags(monkeypatch):
@@ -174,9 +174,6 @@ def test_history_is_bounded_and_respects_current_chat_local_only_and_private_fla
     ("context", True),
     ("context", 511),
     ("context", 4097),
-    ("max_tokens", False),
-    ("max_tokens", 0),
-    ("max_tokens", 2049),
     ("temperature", "0.7"),
     ("temperature", -0.1),
     ("temperature", 2.1),
@@ -189,6 +186,14 @@ def test_options_are_strict_and_finite(field, value):
     result = _run(chat_adapter.handle(_api_body(open_models=options)))
     assert result["ok"] is False
     assert result["code"] == "invalid_request"
+
+
+def test_legacy_open_models_output_caps_are_ignored():
+    options = open_models._options({
+        "backend": "api", "model": "gpt-oss-120b", "context": 2048,
+        "max_tokens": 999999, "temperature": 0.7,
+    })
+    assert options["max_tokens"] == 0
 
 
 @pytest.mark.parametrize("body", [
@@ -401,7 +406,7 @@ def test_manual_server_model_routes_without_models_probe_and_binds_only_during_c
     assert payload == {
         "messages": [{"role": "user", "content": "Explain one honest fact."}],
         "stream": False,
-        "options": {"num_predict": 128, "temperature": 0.4},
+        "options": {"temperature": 0.4},
     }
     assert "model" not in payload
     assert headers["Bypass-Tunnel-Reminder"] == "1"

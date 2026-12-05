@@ -11,7 +11,6 @@ import { blockNewsKey, newsKeyBlocked, providerKeys } from "./news-keys.ts";
 export type GroqStage = "scoring" | "review" | "patterns";
 export interface GroqOptions {
   model?: string;
-  maxTokens?: number;
   fallbackModel?: string;
 }
 
@@ -58,7 +57,6 @@ export async function groq(
   options: GroqOptions = {},
 ): Promise<{ text: string; usage: any; model: string; finish?: string }> {
   const primary = options.model || "openai/gpt-oss-20b";
-  const maxTokens = options.maxTokens || 700;
   const models = [
     primary,
     ...(options.fallbackModel && options.fallbackModel !== primary
@@ -96,7 +94,6 @@ export async function groq(
               model,
               messages: [{ role: "user", content: prompt }],
               reasoning_effort: "low",
-              max_completion_tokens: maxTokens,
               temperature: .2,
             }),
           },

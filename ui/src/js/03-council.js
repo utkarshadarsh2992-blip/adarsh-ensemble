@@ -17,7 +17,7 @@ const Council = (() => {
   function capRecord(rec) {
     let omitted = false;
     const copy = (v) => {
-      if (typeof v === 'string') return v.length > 12000 ? (omitted = true, v.slice(0, 12000) + '…') : v;
+      if (typeof v === 'string') return v;
       if (Array.isArray(v)) return v.length > 100 ? (omitted = true, v.slice(0, 100).map(copy)) : v.map(copy);
       if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, copy(x)]));
       return v;

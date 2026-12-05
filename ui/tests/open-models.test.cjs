@@ -58,8 +58,8 @@ test('API chat forwards an explicit Open Models snapshot and does not add online
     return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ type: 'text', text: 'ok' }) };
   } });
   a.S.philosophy = 'private philosophy';
-  await a.Backend.send({ mode: 'open_models', text: 'question', open_models: { backend: 'api', model: 'controller-alias', context: 2048, max_tokens: 512, temperature: .7 }, history: [], app_context: { private: true }, learn: { private: true }, truth: { private: true }, briefing: { private: true } }, { onProgress() {} });
-  assert.deepEqual(body.open_models, { backend: 'api', model: 'controller-alias', context: 2048, max_tokens: 512, temperature: .7 });
+  await a.Backend.send({ mode: 'open_models', text: 'question', open_models: { backend: 'api', model: 'controller-alias', context: 2048, max_tokens: 0, temperature: .7 }, history: [], app_context: { private: true }, learn: { private: true }, truth: { private: true }, briefing: { private: true } }, { onProgress() {} });
+  assert.deepEqual(body.open_models, { backend: 'api', model: 'controller-alias', context: 2048, max_tokens: 0, temperature: .7 });
   assert.equal(body.mode, 'open_models');
   assert.equal(body.app_context, undefined);
   assert.equal(body.learn, undefined);
@@ -129,6 +129,19 @@ test('Open Models retains only bounded safe metadata and displays the actual rou
   assert.match(text(app.document.querySelector('.open-model-actual')), /API \/ server/);
   assert.match(text(app.document.querySelector('.open-model-actual')), /alias-1/);
   assert.match(text(app.document.querySelector('.open-model-actual')), /qwen-real/);
+});
+
+test('Open Models answer text above 12,000 characters is not clipped by mode normalization', async t => {
+  const long = 'Detailed model answer. '.repeat(800);
+  const app = mountApp(t, {
+    settings: { mode: 'open_models', openModelsBackend: 'api', openModelsApiModel: 'alias-1' },
+    custom: { send: async () => ({ type: 'text', text: long, openModel: { backend: 'api', model: 'alias-1' } }) }
+  });
+  app.Modes.set('open_models');
+  app.Chat.setDraft('Explain this in detail');
+  await app.Chat.submit();
+  const reply = app.S.chats[0].msgs.at(-1).reply;
+  assert.equal(reply.text, long);
 });
 
 test('a stale API catalog response cannot normalize after switching to Offline', async t => {
@@ -438,7 +451,7 @@ test('Open Models box opens import controls, mode arrow stays accessible, and Th
 
 test('Open Models selection snapshot is bounded, stored separately, and Controller readiness is enforced', t => {
   const app = mountApp(t, { settings: { openModelsBackend: 'api', openModelsApiModel: 'alias-1', openModelsContext: 99999, openModelsMaxTokens: -4, openModelsTemperature: 3 } });
-  assert.equal(JSON.stringify(app.OpenModels.snapshot()), JSON.stringify({ backend: 'api', model: 'alias-1', context: 4096, max_tokens: 64, temperature: 2 }));
+  assert.equal(JSON.stringify(app.OpenModels.snapshot()), JSON.stringify({ backend: 'api', model: 'alias-1', context: 4096, max_tokens: 0, temperature: 2 }));
   assert.equal(app.OpenModels.valid().ok, true, 'unlisted persisted alias is allowed until an explicit catalog is loaded');
   app.OpenModels.setBackend('offline');
   app.OpenModels.setModel('local-1');
@@ -456,18 +469,18 @@ test('Open Models selection snapshot is bounded, stored separately, and Controll
   assert.equal(app.OpenModels.snapshot().model, 'alias-1');
 });
 
-test('Open Models rejects an output reserve larger than its context before transport', t => {
+test('Open Models ignores saved output caps and preserves the selected model context', t => {
   const app = mountApp(t, { settings: { openModelsBackend: 'api', openModelsApiModel: 'alias-1', openModelsContext: 512, openModelsMaxTokens: 2048 } });
   const check = app.OpenModels.valid();
-  assert.equal(check.ok, false);
-  assert.match(check.error, /cannot exceed the context/i);
+  assert.equal(check.ok, true);
+  assert.equal(app.OpenModels.snapshot().max_tokens, 0);
 });
 
-test('Offline auto output budgeting leaves the API output-token default unchanged', t => {
+test('Open Models ignores stored output budgets in both API and offline modes', t => {
   const app = mountApp(t, { settings: { openModelsBackend: 'offline', openModelsMaxTokens: 512 } });
   assert.equal(app.OpenModels.snapshot().max_tokens, 0);
   app.OpenModels.setBackend('api');
-  assert.equal(app.OpenModels.snapshot().max_tokens, 512);
+  assert.equal(app.OpenModels.snapshot().max_tokens, 0);
 });
 
 test('Open Models composer textarea grows, caps to its computed viewport limit, and shrinks again', t => {

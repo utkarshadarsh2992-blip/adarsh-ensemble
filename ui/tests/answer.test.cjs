@@ -99,6 +99,16 @@ test('long answer primitives stay contained while code, tables, and display math
   assert.match(APP_CSS, /:is\(\.math,\.mathblock\) \.sqrt\{[^}]*white-space:normal[^}]*overflow-wrap:anywhere/);
 });
 
+test('assistant answer text above 12,000 characters is not clipped by chat normalization', t => {
+  const app = mount(); t.after(() => app.close());
+  const long = 'Answer line. '.repeat(1200);
+  app.S.chats = [{ id: 'long-answer', title: 'Long answer', ts: 1, msgs: [] }];
+  app.S.cur = 'long-answer';
+  app.Chat.push({ type: 'text', text: long }, { chatId: 'long-answer' });
+  const saved = app.S.chats[0].msgs.find(m => m.role === 'ai')?.reply?.text;
+  assert.equal(saved, long);
+});
+
 test('Sources blocks collapse into a counted card with clickable links', t => {
   const app = mount(); t.after(() => app.close());
   const root = app.md('Answer.\n\n**Sources**\n- [One](https://one.example/a)\n- [Two](https://two.example/b)');

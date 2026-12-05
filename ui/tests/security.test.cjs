@@ -76,6 +76,13 @@ test('research and council source URLs render unsafe values as text, not links',
   });
 });
 
+test('council generated detail above 12,000 characters is not clipped before storage', t => {
+  const app = mount(); t.after(() => app.close());
+  const long = 'Detailed council result. '.repeat(700);
+  app.Council.put('long-council', { question: 'q', final: long, roles: {}, calls: [] });
+  assert.equal(app.Council.get('long-council').final, long);
+});
+
 test('live Thinking block keeps its orbital icon but does not show the Thinking word', t => {
   const app = mount(); t.after(() => app.close());
   const live = app.Council.live();

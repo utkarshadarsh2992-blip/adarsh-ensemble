@@ -34,7 +34,7 @@ from standard_sources import TurnSources
 MODEL_LABEL = "gpt-oss-120b"
 MAX_TOOL_ROUNDS = 3
 MAX_RESPONSE_PARTS = 4
-PARTIAL_NOTE = "*Sir, jawab adhura hai: agla hissa current token/time budget mein fit nahi hua. Continue karke baaki hissa le sakte hain.*"
+PARTIAL_NOTE = "*Sir, jawab adhura raha. Continue karke baaki hissa le sakte hain.*"
 WIKI_RESULTS = 3
 WIKI_CHARS = 1200
 EVIDENCE_CHARS = 900   # per source: snippet kept for the fact-check (truth.py)
@@ -300,7 +300,7 @@ def _split_evidence(sources: list[dict]) -> tuple[list[dict], list[dict]]:
 
 async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, selected_model: bool = False,
                       tools: bool = True, web: bool = True,
-                      max_tokens: int = 1500, effort: str = "low", temperature: float = 0.6,
+                      max_tokens: int | None = None, effort: str = "low", temperature: float = 0.6,
                       budget: float | None = None, supplied_sources: list[dict] | None = None,
                       source_pool: TurnSources | None = None, public_question: str = "") -> dict:
     """Run the Groq-only agent. Returns {"text", "used", "searches", "wiki", "sources", "evidence", "secs"};
@@ -366,7 +366,7 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, s
                 remote_extra = (getattr(config, "REMOTE_MODEL_EXTRAS", {}) or {}).get(spec.label, {})
                 payload = {"model": spec.model, "messages": msgs,
                            "reasoning_effort": remote_extra.get("reasoning_effort", effort),
-                           "max_completion_tokens": max_tokens, "temperature": temperature}
+                           "temperature": temperature}
                 if remote_extra.get("reasoning_format") in ("hidden", "raw", "parsed"):
                     payload["reasoning_format"] = remote_extra["reasoning_format"]
                 tool_list = tool_sets[tool_idx] if rounds < MAX_TOOL_ROUNDS else []
@@ -398,8 +398,9 @@ async def _answer_one(messages: list[dict], *, model_label: str = MODEL_LABEL, s
                         reasons[spec.label] = (f"single request too big (prompt ~{prompt_tokens} tokens, "
                                                f"Groq guard {guard}/{tpm} tokens/min)")
                         break
-                    planned_output = min(max_tokens, max(0, int(getattr(config, "STANDARD_OUTPUT_RESERVE", 1200))))
-                    need = prompt_tokens + planned_output
+                    # TPM preflight reserves known prompt usage only; actual completion
+                    # usage is recorded from the provider response after the request.
+                    need = prompt_tokens
                     if tpm:
                         need = min(need, guard)
                     got, wait = health.reserve_slot(reservation_key, rpm, int(tpm * 0.9), need,
@@ -687,7 +688,7 @@ async def _answer_qwen(base: config.ModelSpec, messages: list[dict], *, max_toke
     async with _client() as client:
         while time.monotonic() < deadline and model_calls < QWEN_TOOL_ROUNDS + 3:
             tool_list = [QWEN_SEARCH_TOOL] if tools and web and question and research_enabled and rounds < QWEN_TOOL_ROUNDS else []
-            payload = {"model": base.model, "messages": msgs, "max_tokens": max_tokens,
+            payload = {"model": base.model, "messages": msgs,
                        "temperature": temperature, "stream": False}
             if tool_list:
                 payload["tools"] = tool_list
@@ -903,12 +904,12 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
             remaining = max(0.001, budget - (time.monotonic() - t0))
             if strict_single:
                 result = await llm.chat_single(client, replace(base, fallbacks=()), msgs,
-                                               temperature=temperature, max_tokens=max_tokens,
+                                               temperature=temperature, max_tokens=None,
                                                budget=remaining, include_reasoning=False)
                 text = result.get("text", "") if isinstance(result, dict) else result
             else:
                 text = await llm.chat(client, replace(base, fallbacks=()), msgs, temperature=temperature,
-                                      max_tokens=max_tokens, budget=max(5.0, remaining), timeout=None)
+                                      max_tokens=None, budget=max(5.0, remaining), timeout=None)
         except llm.LLMError as exc:
             raise StandardError(f"{base.label} ({base.provider}) se jawab nahi aaya: {str(exc)[:200]}") from exc
     text = clean(text)
@@ -923,7 +924,7 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
                           else ("unavailable" if live_required else "not-requested")}}
 
 
-async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, max_tokens: int = 1500,
+async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, max_tokens: int | None = None,
                  effort: str = "low", temperature: float = 0.6, budget: float | None = None,
                  question: str | None = None, candidate_sources: list[dict] | None = None,
                  model_label: str | None = None) -> dict:

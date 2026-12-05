@@ -667,7 +667,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
                     gptBusy.set(false)
                     if (closed.get() || socket !== ws) return@submit
                     val parsed = parseGptResult(result, error)
-                    val answer = parsed.optString("text").take(5000)
+                    val answer = parsed.optString("text")
                     val sources = parsed.optJSONArray("sources") ?: JSONArray()
                     if (sources.length() > 0) say(JSONObject().put("type", "sources").put("sources", sources))
                     sendToolResponse(socket, callId, name, answer, sources,
@@ -704,7 +704,7 @@ class AdarshLive(private val ctx: Context, private val emit: (JSONObject) -> Uni
                 if (!seen.add(url)) continue
                 cleanSources.put(JSONObject().put("title", source.optString("title").take(160)).put("url", url))
             }
-            JSONObject().put("text", picked.optString("text").take(5000)).put("sources", cleanSources)
+            JSONObject().put("text", picked.optString("text")).put("sources", cleanSources)
         } catch (_: Exception) { JSONObject().put("text", "") }
     }
 

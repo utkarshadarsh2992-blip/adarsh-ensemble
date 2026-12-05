@@ -202,7 +202,7 @@ def test_empty_answer_is_not_retried_in_the_second_round():
     # every model: the first try plus at most ONE bigger-budget retry, and nothing again in round two
     assert all(c.calls.count(m) <= 2 for m in set(c.calls))
     assert len(set(c.calls)) == len(config.chain_of(config.AUDITOR))
-    assert "ran out of tokens while thinking" in str(e.value)
+    assert "provider/model stopped during reasoning" in str(e.value)
 
 
 def test_budget_stops_the_chain_instead_of_trying_every_model():

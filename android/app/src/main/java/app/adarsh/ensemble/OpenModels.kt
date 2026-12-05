@@ -158,24 +158,17 @@ class OpenModels(
         val (evidenceText, sourceRows) = cleanOfflineEvidence(req.optJSONArray("offline_evidence"))
         val effectiveSearchStatus = if (searchStatus == "found" && sourceRows.length() == 0) "no_results" else searchStatus
         val contextValue = req.intBound("context", cfg.intBound("context", 2048, MIN_CONTEXT, MAX_CONTEXT), MIN_CONTEXT, MAX_CONTEXT)
-        // Zero means automatic: native generation may use only tokens left in the loaded context.
-        val maxValue = req.intBound("max_tokens", cfg.intBound("max_tokens", 0, 0, MAX_CONTEXT), 0, MAX_CONTEXT)
         val temperatureValue = req.doubleBound("temperature", cfg.doubleBound("temperature", 0.7, 0.0, 2.0), 0.0, 2.0)
-        if (contextValue == null || maxValue == null || temperatureValue == null) {
-            deliver(id, null, "Offline model settings invalid (context 512..4096, max_tokens 0..context, temperature 0..2)"); return
+        if (contextValue == null || temperatureValue == null) {
+            deliver(id, null, "Offline model settings invalid (context 512..4096, temperature 0..2)"); return
         }
         val contextSize = contextValue
-        val maxTokens = maxValue
         val temperature = temperatureValue
-        if (maxTokens > contextSize) {
-            deliver(id, null, "Offline model settings invalid (max_tokens cannot exceed context)"); return
-        }
         if (loadedId != model) { deliver(id, null, "Load this offline model before chatting"); return }
         if (loadContext != contextSize) { deliver(id, null, "Context changed; reload the loaded offline model first"); return }
 
         val normalized = JSONObject(requestJson).apply {
             put("context", contextSize)
-            put("max_tokens", maxTokens)
             put("temperature", temperature)
             put("text", text)
             put("local_context", localContext)

@@ -210,6 +210,32 @@ def test_malformed_model_response_is_rejected_not_treated_as_empty_findings(monk
     assert source_review._parse_model_json('{"findings": []}') == []
 
 
+def test_source_review_answer_is_not_clipped_at_5000_characters(tmp_path, monkeypatch):
+    _configure(tmp_path, [_row("main.py", "needle = True")])
+
+    class FakeSpec:
+        label = "own-qwen27"
+        provider = "qwen27"
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    answer = "Detailed grounded answer. " * 249 + "Final sentence."
+
+    async def fake_chat(*args, **kwargs):
+        return answer
+
+    import llm
+    monkeypatch.setattr(llm, "make_client", lambda: FakeClient())
+    monkeypatch.setattr(llm, "chat_single", fake_chat)
+    result = run(source_review.answer_question("needle", FakeSpec()))
+    assert result["text"] == answer
+
+
 def test_pathological_long_line_has_unique_complete_chunks_and_real_ranges(tmp_path):
     long_line = "x" * (source_review.MAX_CHUNK_CHARS * 2 + 17)
     _configure(tmp_path, [_row("long.py", long_line)])

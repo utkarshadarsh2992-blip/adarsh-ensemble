@@ -603,7 +603,7 @@ GUARD_THRESHOLD = float(os.getenv("GUARD_THRESHOLD", "0.8"))
 GUARD_CHUNK_CHARS = int(os.getenv("GUARD_CHUNK_CHARS", "1400"))
 GUARD_MAX_CHUNKS = int(os.getenv("GUARD_MAX_CHUNKS", "20"))
 
-# Timeouts / token budgets (reasoning models spend part of max_tokens on thinking)
+# Timeouts / legacy reasoning-planner hints (never sent as provider output ceilings)
 # Total time ONE council stage (draft, falsifier, judge, ...) may take, all fallbacks included. 480 s leaves room for
 # a heavy model (300 s attempt) plus one fallback attempt.
 PANEL_TIMEOUT_S = float(os.getenv("PANEL_TIMEOUT_S", "480"))
@@ -611,10 +611,8 @@ MIN_PANEL_SUCCESS = int(os.getenv("MIN_PANEL_SUCCESS", "2"))
 PANEL_MAX_TOKENS = int(os.getenv("PANEL_MAX_TOKENS", "3000"))
 FALSIFIER_MAX_TOKENS = int(os.getenv("FALSIFIER_MAX_TOKENS", "2500"))
 FINAL_MAX_TOKENS = int(os.getenv("FINAL_MAX_TOKENS", "6000"))
-# A thinking model can spend the whole max_tokens on thinking and return an empty answer (finish_reason "length").
-# llm.py then asks the SAME model and key once more with a bigger budget (2x, at least +2048, at most this, and inside
-# the model's tokens/min limit) and lighter thinking, before the chain moves on. If that key has no tokens/min room
-# left this minute, the bigger request goes to the model's next key (each key has its own window). 0 turns it off.
+# Legacy upper bound for the same-model lighter-reasoning retry heuristic. It is not sent to a provider as a
+# completion limit. Provider-reported usage is accounted after each response; local TPM preflight reserves prompt only.
 THINK_RETRY_MAX_TOKENS = int(os.getenv("THINK_RETRY_MAX_TOKENS", "8192"))
 # Slow providers (queued free models, big NVIDIA models) send nothing on a plain request until the whole answer is
 # ready. Some phone networks drop such a silent connection: "network error: ReadError". These providers are asked
@@ -696,7 +694,7 @@ CHAT_MODE = os.getenv("CHAT_MODE", "deep")  # deep | fast (fast = fewer models, 
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "*").split(",") if o.strip()]
 
 # Roles engine knobs
-ROLE_MAX_TOKENS = int(os.getenv("ROLE_MAX_TOKENS", "1800"))       # architect, skeptic, debater, reviewers (short output + thinking)
+ROLE_MAX_TOKENS = int(os.getenv("ROLE_MAX_TOKENS", "1800"))       # legacy reasoning-planner hint; not a wire limit
 REVIEW_ENABLED = os.getenv("REVIEW", "1") == "1"                    # methodology + evidence review + refiner after the judge
 DEBATE_ENABLED = os.getenv("DEBATE", "1") == "1"                    # debater runs only when drafts clash on a FACT
 # Research: web lookup before drafting (Wikipedia always, Tavily if TAVILY_API_KEY is set). RESEARCH=0 turns it off.
@@ -725,8 +723,7 @@ GROQ_RPD = int(os.getenv("GROQ_RPD", "1000"))             # per model
 GROQ_TPD = int(os.getenv("GROQ_TPD", "200000"))           # per model
 GEMINI_RPD = int(os.getenv("GEMINI_RPD", "0"))            # per model; check AI Studio, then set
 
-# Groq tokens-per-minute per model. A request whose (input + max_tokens) would not fit is
-# skipped instead of wasting a call; the next model in the chain takes it.
+# Groq tokens-per-minute per model. Prompt estimates are guarded before sending; completed usage is settled afterward.
 GROQ_TPM_DEFAULT = int(os.getenv("GROQ_TPM", "8000"))
 TPM_LIMIT = {
     "openai/gpt-oss-safeguard-20b": 2000,
@@ -747,7 +744,6 @@ RL_ROUND_WAIT_S = float(os.getenv("RL_ROUND_WAIT_S", "45"))    # if EVERY model 
 # Standard has no useful provider fallback: wait for a Groq key window rather than failing a healthy request.
 STANDARD_RL_MAX_WAIT_S = float(os.getenv("STANDARD_RL_MAX_WAIT_S", "60"))
 STANDARD_TIMEOUT_S = float(os.getenv("STANDARD_TIMEOUT_S", "300"))  # owner: Standard answer may take 300 s
-STANDARD_OUTPUT_RESERVE = int(os.getenv("STANDARD_OUTPUT_RESERVE", "1200"))
 
 _ACTIVE_MODE = contextvars.ContextVar("adarsh_active_mode", default=None)
 

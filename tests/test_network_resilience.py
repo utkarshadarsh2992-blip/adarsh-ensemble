@@ -114,7 +114,8 @@ def test_openrouter_is_streamed_and_the_deltas_become_one_answer():
     s = Server({(NEMO, k("openrouter", 1)): [sse(delta(reasoning="soch raha hu"), delta("Ji "), delta("Sir"),
                                                  delta(finish="stop"), {"choices": [], "usage": {"total_tokens": 40}})]})
     assert run(ask(s, config.use("nemotron-lightning", "judge", ["gpt-oss-20b"]))) == "Ji Sir"
-    assert s.calls[0]["body"]["stream"] is True and s.calls[0]["body"]["max_tokens"] == 3000
+    assert s.calls[0]["body"]["stream"] is True
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & s.calls[0]["body"].keys()
 
 
 def test_nvidia_mistral_is_streamed_and_thinking_deltas_are_dropped():
@@ -169,8 +170,10 @@ def test_streamed_empty_thinking_answer_gets_the_bigger_retry_on_the_same_key():
     s = Server({(NEMO, k("openrouter", 1)): [sse(delta(reasoning="bahut soch"), delta(finish="length")),
                                              sse(delta("ab jawab"), delta(finish="stop"))]})
     assert run(ask(s, config.use("nemotron-lightning", "judge", ["gpt-oss-20b"]))) == "ab jawab"
-    assert [(x["model"], x["key"], x["body"]["max_tokens"]) for x in s.calls] == [
-        (NEMO, k("openrouter", 1), 3000), (NEMO, k("openrouter", 1), 6000)]
+    assert [(x["model"], x["key"]) for x in s.calls] == [
+        (NEMO, k("openrouter", 1)), (NEMO, k("openrouter", 1))]
+    assert all(not ({"max_tokens", "max_completion_tokens", "max_output_tokens"} & x["body"].keys())
+               for x in s.calls)
 
 
 # ---------------------------------------------------------------- failures move on, never a half answer

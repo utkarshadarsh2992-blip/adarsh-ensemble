@@ -14,7 +14,6 @@ export const PATTERN_MIN_SCORE = 3;
 /** An empty result is retried sooner than a real one (news changes; don't show "no pattern" for 6 h). */
 export const PATTERN_EMPTY_CACHE_MS = 60 * 60 * 1000;
 const freshFor = (cache: PatternCache): number => cache.patterns.length ? PATTERN_CACHE_H * 3600e3 : PATTERN_EMPTY_CACHE_MS;
-export const PATTERN_MAX_TOKENS = 3200;
 
 const TYPES = ['ai-race', 'compute/datacentre buildout', 'capital flow', 'policy wave', 'supply chain', 'space race', 'talent', 'other'] as const;
 const SIGNALS = ['strong', 'medium', 'weak'] as const;
@@ -470,7 +469,6 @@ export async function getPatterns(
   try {
     const result = await groq(store, fetcher, patternPrompt(items), 'patterns', now, {
       model: 'openai/gpt-oss-120b',
-      maxTokens: PATTERN_MAX_TOKENS,
       fallbackModel: 'openai/gpt-oss-20b',
     });
     const raw = extractJson(result.text);

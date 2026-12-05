@@ -247,7 +247,7 @@ async def _casual_reply(text: str, reply_lang: str = "auto", depth: str = "norma
         out = await standard_agent.answer(
             [{"role": "system", "content": CASUAL_SYSTEM + " " + pipeline._language_hint(text, reply_lang) + app_context.philosophy(body or {})},
              {"role": "user", "content": text}],
-            tools=False, max_tokens=500, temperature=0.7, budget=30,
+            tools=False, temperature=0.7, budget=30,
         )
     except standard_agent.StandardError:
         return None
@@ -402,7 +402,6 @@ async def _quick_reply(text: str, extra: str, reply_lang: str, depth: str, voice
         out = await standard_agent.answer(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             tools=research, web=web,
-            max_tokens=3600 if long_answer else (3000 if (depth == "detailed" or deep) else 1800),
             effort="medium" if (deep or long_answer) else "low", temperature=truth.temperature(truth_opts),
             budget=config.mode_timeout("standard"),
             question=text, candidate_sources=candidate_sources or [],
@@ -495,16 +494,17 @@ async def _vision_reply(text: str, images: list[dict], extra: str, reply_lang: s
     parts = [{"type": "text", "text": text + (extra or "")}]
     parts.extend({"type": "image_url", "image_url": {"url": item["data_url"]}} for item in images)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": parts}]
-    available = config.tpm_limit(spec) - llm._est_tokens(messages)
-    if available < 256:
+    prompt_tokens = llm._est_tokens(messages)
+    tpm = config.tpm_limit(spec)
+    guard = int(tpm * 0.9) if tpm else 0
+    if tpm and prompt_tokens >= guard:
         return {"type": "text", "text": "Photo prompt Groq ki tokens/min limit se bada hai. Kam photos ya chhota sawaal bhejo.",
                 "uiMode": "standard", "std": std}
-    output_tokens = min(1800, available)
     trace = health.start_trace(False)  # image data URLs must never enter diagnostic prompt traces
     health.set_stage("standard:camera")
     try:
         async with make_client() as client:
-            answer = await chat(client, spec, messages, temperature=0.2, max_tokens=output_tokens, budget=75)
+            answer = await chat(client, spec, messages, temperature=0.2, budget=75)
     except LLMError as e:
         return {"type": "text", "text": "Camera analysis nahi ho paaya: " + str(e), "uiMode": "standard", "std": std}
     except Exception:
