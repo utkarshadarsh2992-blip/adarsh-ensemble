@@ -60,11 +60,8 @@ details[open]>summary svg.i.chev{transform:rotate(90deg)}
 @media (min-width:520px){.phone{border-inline:1px solid var(--line)}}
 .view{position:absolute;inset:0;display:none;flex-direction:column;min-height:0}
 .view.on{display:flex}
-/* screen change: the new screen glides in (forward from the right, back from the left) instead of popping */
-.view.nav-in{animation:view-fwd .34s var(--ease) both}
+/* screen change: direction toggle only — the animation + keyframes live in the premium motion layer at the end of this file */
 [data-nav="back"] .view.nav-in{animation-name:view-back}
-@keyframes view-fwd{from{opacity:0;transform:translateX(22px) scale(.992)}to{opacity:1;transform:none}}
-@keyframes view-back{from{opacity:0;transform:translateX(-22px) scale(.992)}to{opacity:1;transform:none}}
 /* theme / grade switch: colours cross-fade for a moment instead of flashing */
 .theme-anim,.theme-anim *{transition:background-color .38s ease,border-color .38s ease,color .38s ease,fill .38s ease,box-shadow .38s ease!important}
 .scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
@@ -182,6 +179,12 @@ table.md th{background:var(--card);font-weight:600;font-size:12.5px;text-align:l
 table.md th,table.md td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
 table.md thead th{border-top:0}
 table.md td:first-child{font-weight:500}
+/* Table cells must never break inside a word: overflow-wrap:anywhere (inherited from .msg/.prose) lets columns
+   collapse to one letter. Words stay whole, long headers may wrap, and the table scrolls sideways when it is wider than the screen. */
+table.md,table.md th,table.md td{overflow-wrap:normal;word-break:normal;hyphens:none}
+table.md th{white-space:normal}
+table.md th,table.md td{min-width:56px}
+table.md th:last-child{padding-right:40px}   /* room for the copy button in the corner */
 
 .source-fold{margin:.2em 0 .95em;border:1px solid var(--line);border-radius:var(--r-m);background:var(--card);font-family:var(--sans);font-size:13.5px}
 .source-fold>summary{display:flex;align-items:center;gap:8px;padding:10px 12px;color:var(--muted);cursor:pointer}
@@ -309,6 +312,9 @@ table.md td:first-child{font-weight:500}
 .sec>.k{margin-bottom:6px}
 .sec p{margin:0}
 .note{display:flex;gap:9px;padding:10px 12px;border-radius:12px;font-size:13.5px;line-height:1.5;margin-top:10px;background:color-mix(in srgb,var(--warn) 12%,transparent)}
+.note.info{background:color-mix(in srgb,var(--info) 12%,transparent)}
+.note.bad{background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.note.good{background:color-mix(in srgb,var(--good) 12%,transparent)}
 .kvr{display:flex;gap:12px;padding:10px 18px;border-top:1px solid var(--line);font-size:14px}
 .kvr b{font:500 12px var(--mono);color:var(--muted);width:72px;flex:none;padding-top:2px}
 .kvr span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -430,7 +436,6 @@ table.roles .arrow{color:var(--muted);margin:0 4px}
 .grp{display:flex;flex-direction:column;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .item{background:var(--card);border-radius:0;padding:0 16px;min-height:56px;display:flex;align-items:center;gap:14px;width:100%;transition:background .16s ease}
 .item:active{background:var(--card2)}
-:not(.grp)>.item{border-radius:12px}
 button.item:active{background:var(--card2)}
 :not(.grp)>.item{border-radius:12px}
 .item>.t{flex:1;min-width:0;display:flex;flex-direction:column;padding:12px 0}
@@ -697,10 +702,11 @@ button.item:active{background:var(--card2)}
 .ccard p{margin:0}
 .ccard .ml{font:400 12.5px var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .ccard .skips{font:400 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
-.fold{background:var(--card2);border-radius:10px}
-.fold>summary{display:flex;gap:8px;align-items:center;padding:8px 10px;font-size:13px;color:var(--muted);cursor:pointer;list-style:none}
-.fold>summary::-webkit-details-marker{display:none}.fold[open]>summary .chev{transform:rotate(90deg)}
-.fold .fb{padding:2px 12px 12px;font-size:14px;overflow-x:auto}
+.council .fold{background:var(--card2);border-radius:10px}
+.council .fold>summary{display:flex;gap:8px;align-items:center;padding:8px 10px;font-size:13px;color:var(--muted);cursor:pointer;list-style:none}
+.council .fold>summary::-webkit-details-marker{display:none}
+.council .fold[open]>summary .chev{transform:rotate(90deg)}
+.council .fold .fb{padding:2px 12px 12px;font-size:14px;overflow-x:auto}
 pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5px/1.5 var(--mono);color:var(--fg)}
 .cn .conf{background:var(--card);border-radius:12px;padding:10px 12px;font-size:13.5px;display:flex;flex-direction:column;gap:4px}
 .cn .bars{display:flex;flex-direction:column;gap:6px}
@@ -812,6 +818,7 @@ pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5
 /* ---- Premium motion layer: spring-eased screen changes, staggered content, soft sheets, tactile presses ---- */
 :root{--spring:cubic-bezier(.22,1.12,.36,1);--glide:cubic-bezier(.16,1,.3,1)}
 .view.nav-in{animation:view-fwd .46s var(--glide) both}
+[data-nav="back"] .view.nav-in{animation-name:view-back}
 @keyframes view-fwd{0%{opacity:0;transform:translateX(34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
 @keyframes view-back{0%{opacity:0;transform:translateX(-34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
 /* only on navigation (.nav-in is added by Views.show and removed when it ends) so a redraw never replays it */
