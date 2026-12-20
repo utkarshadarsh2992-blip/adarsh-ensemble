@@ -1,0 +1,25 @@
+--- a/android_entry.py
++++ b/android_entry.py
+@@ -417,6 +417,22 @@
+         except Exception as e:
+             return json.dumps({"type": "error", "error": _scrub(f"{type(e).__name__}: {e}")[:300]})
+ 
++    # Optional Research Engine (separate package; inert unless RESEARCH_ENGINE=1; falls through when absent or disabled).
++    if isinstance(body.get("deep_research"), (dict, str)):
++        try:
++            from research_engine import integrations as _research_engine
++        except ImportError:
++            _research_engine = None
++        if _research_engine is not None and _research_engine.enabled():
++            try:
++                limit = float(os.getenv("ANDROID_DEEP_RESEARCH_TIMEOUT_S", "300"))
++                out = _run_cancellable(lambda: _research_engine.handle_async(body), limit, request_id)
++                return json.dumps(_research_engine.as_chat_reply(out) if out is not None else {"type": "error", "error": "disabled"})
++            except asyncio.CancelledError:
++                return json.dumps({"type": "error", "error": "cancelled"})
++            except asyncio.TimeoutError:
++                return json.dumps({"type": "error", "error": "Deep research timed out."})
++
+     # Read-only source status/search work without generic provider keys. Review is a
+     # bounded foreground operation; cancellation reaches both strict owner-Qwen calls.
+     if isinstance(body.get("source_review"), dict):

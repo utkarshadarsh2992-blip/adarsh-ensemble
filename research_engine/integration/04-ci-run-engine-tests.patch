@@ -1,0 +1,10 @@
+--- a/.github/workflows/android-apk.yml
++++ b/.github/workflows/android-apk.yml
+@@ -57,6 +57,7 @@
+         run: |
+           python -m pip install -r requirements-android.txt pytest fastapi==0.162.0
+           python -m pytest tests -q
++          python -m pytest research_engine/tests -q
+ 
+       - name: Frontend syntax check
+         run: for f in ui/src/js/*.js; do node --check "$f"; done

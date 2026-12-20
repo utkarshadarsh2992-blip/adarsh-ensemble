@@ -1,0 +1,8 @@
+# The Research Engine core is standard-library only: nothing here is required to run it.
+# Optional extras (each one only unlocks a capability; missing ones are reported, never fatal):
+starlette>=0.40          # HTTP API (research_engine.api). Already installed with FastAPI in the ADARSH server.
+uvicorn>=0.30            # only to serve research_engine.asgi:app
+trafilatura>=1.12        # better main-content extraction
+yt-dlp                   # YouTube search + subtitles without the YouTube API
+youtube-transcript-api>=1.0   # YouTube transcripts without the YouTube API
+playwright>=1.45         # JavaScript pages; also run: python -m playwright install chromium ; enable with RESEARCH_ENGINE_BROWSER=1

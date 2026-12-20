@@ -1,0 +1,20 @@
+--- a/chat_adapter.py
++++ b/chat_adapter.py
+@@ -605,6 +605,17 @@
+         # This route is read-only and deliberately independent of Standard/council,
+         # web research, personal context, and all non-owner model pipelines.
+         return await source_review.handle(body["source_review"])
++    if isinstance(body.get("deep_research"), (dict, str)):
++        # Optional Research Engine: a separate package, inert unless RESEARCH_ENGINE=1. When the package is absent or
++        # disabled this falls through to the existing behaviour unchanged.
++        try:
++            from research_engine import integrations as _research_engine
++        except ImportError:
++            _research_engine = None
++        if _research_engine is not None:
++            _research_out = await _research_engine.handle_async(body)
++            if _research_out is not None:
++                return _research_engine.as_chat_reply(_research_out)
+     # Open Models is an explicit, text-only route.  Keep it ahead of tts,
+     # local actions, Standard, council, research, and source handling: this
+     # mode must never inherit those paths or their model fallbacks.
