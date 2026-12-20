@@ -1,0 +1,11 @@
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -164,6 +164,8 @@
+         include("*.py")
+         include("voice_v6/**/*.py")   // V6 voice layer (package)
+         include("actions/**/*.py")    // Standard-mode action parser (local rules, no model)
++        include("research_engine/**/*.py")   // optional Research Engine (stdlib only; inert unless RESEARCH_ENGINE=1)
++        exclude("research_engine/tests/**", "research_engine/api.py", "research_engine/asgi.py")
+         exclude("main.py")
+     }
+     into(engineDir)
