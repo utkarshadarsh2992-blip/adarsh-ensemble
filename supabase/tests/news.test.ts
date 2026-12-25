@@ -1,5 +1,5 @@
 import {assert,assertEquals,assertFalse,assertMatch} from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import {parseFeed,decodeEntities,normalizeUrl,sha256,jaccard,relevant,isStateMedia,fetchFeed} from '../functions/_shared/parser.ts';
+import {parseFeed,decodeEntities,normalizeUrl,sha256,jaccard,relevant,isStateMedia,fetchFeed,findCluster} from '../functions/_shared/parser.ts';
 import {extractJson,parseScores,reviewerResult} from '../functions/_shared/scoring.ts';
 import {MemoryStore,SupabaseStore,managedBriefingTime} from '../functions/_shared/store.ts';
 import {budgetState, digestDue, localDay} from '../functions/_shared/budget.ts';
@@ -395,6 +395,68 @@ Deno.test('ingest dedupes normalized article URLs, not shared RSS publisher sour
     'https://publisher.test/story-two',
   ]);
   assert(store.items.every((item) => item.n_sources === 1 && item.sources.length === 1));
+});
+
+Deno.test('ingest snapshots bounded cluster candidates once and clusters later articles in the same run', async () => {
+  const store = new MemoryStore();
+  store.feeds = [{
+    id: 'cluster-feed', url: 'https://cluster-feed.test/rss', kind: 'rss', grp: 'test', region: 'US', tag_hint: 'AI',
+    state_media: false, every_min: 5, active: true, fail_count: 0, name: 'Cluster feed',
+  } as any];
+  let candidateReads = 0;
+  const originalCandidates = store.listClusterCandidates!.bind(store);
+  store.listClusterCandidates = async (since, limit = 500) => {
+    candidateReads++;
+    assertEquals(limit, 500);
+    const rows = await originalCandidates(since, limit);
+    assert(rows.length <= 500);
+    return rows;
+  };
+  const rss = '<rss><channel>' +
+    '<item><title>OpenAI launches a frontier model</title><link>https://publisher.test/one</link><description>AI model release</description></item>' +
+    '<item><title>OpenAI launches a new frontier model</title><link>https://publisher.test/two</link><description>AI model follow-up</description></item>' +
+    '</channel></rss>';
+  const summary = await ingest(store, async (input) => {
+    assertEquals(String(input), 'https://cluster-feed.test/rss');
+    return new Response(rss, { status: 200 });
+  }, new Date('2026-11-29T12:00:00.000Z'));
+  assertEquals(candidateReads, 1);
+  assertEquals(summary.items, 1);
+  assertEquals(store.items.length, 1);
+  assertEquals(store.items[0].n_sources, 2);
+  assertEquals(store.items[0].sources.length, 2);
+});
+
+Deno.test('ingest does not scan cluster candidates when all articles were already seen', async () => {
+  const store = new MemoryStore();
+  store.feeds = [{
+    id: 'idle-feed', url: 'https://idle-feed.test/rss', kind: 'rss', grp: 'test', region: 'US', tag_hint: 'AI',
+    state_media: false, every_min: 5, active: true, fail_count: 0, name: 'Idle feed',
+  } as any];
+  await store.claimSeen(await sha256(normalizeUrl('https://publisher.test/already-seen')));
+  store.listClusterCandidates = async () => { throw new Error('repeated articles must not scan candidates'); };
+  const rss = '<rss><channel><item><title>OpenAI launches a frontier model</title>' +
+    '<link>https://publisher.test/already-seen</link><description>AI model release</description></item></channel></rss>';
+  const summary = await ingest(store, async () => new Response(rss, { status: 200 }), new Date('2026-11-29T12:00:00.000Z'));
+  assertEquals(summary.items, 0);
+  assertEquals(store.items.length, 0);
+});
+
+Deno.test('findCluster uses the narrow candidate projection instead of a broad news row scan', async () => {
+  let narrowReads = 0;
+  let broadReads = 0;
+  const store: any = {
+    listClusterCandidates: async (since: string, limit: number) => {
+      narrowReads++;
+      assert(since.length > 0);
+      assertEquals(limit, 500);
+      return [{ id: 'existing', title: 'Nvidia launches a new AI chip', cluster_key: null }];
+    },
+    listItems: async () => { broadReads++; throw new Error('broad scan should not run'); },
+  };
+  assertEquals(await findCluster('Nvidia launches a new AI chip today', store, Date.parse('2026-11-29T12:00:00.000Z')), 'existing');
+  assertEquals(narrowReads, 1);
+  assertEquals(broadReads, 0);
 });
 
 Deno.test('Telegram requires HTTP success and the JSON ok acknowledgement', async () => {

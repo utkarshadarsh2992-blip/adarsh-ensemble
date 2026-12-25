@@ -189,11 +189,13 @@ def test_legacy_counters_stay_unknown_and_utc_roll_keeps_generation_history(monk
     # Simulate one pre-rollout counter pair: it belongs in an identity-free unknown row.
     health._usage["req"]["groq:openai/gpt-oss-20b"] = 3
     health._usage["tok"]["groq:openai/gpt-oss-20b"] = 90
-    health._usage["day"] = "2026-11-25"
+    # This tests yesterday's rollover, not expiry beyond the history-retention window.
+    rollback_day = (dt.date.fromisoformat(health._today()) - dt.timedelta(days=1)).isoformat()
+    health._usage["day"] = rollback_day
     health._roll()
 
     history = health._usage["hist"][-1]
-    assert history["day"] == "2026-11-25"
+    assert history["day"] == rollback_day
     assert sum(history["req"].values()) == 4 and sum(history["tok"].values()) == 124
     slot_record = history["key_usage"]["slots"]["groq#1"]
     assert slot_record["unknown"]["req"]["openai/gpt-oss-20b"] == 3
@@ -203,7 +205,7 @@ def test_legacy_counters_stay_unknown_and_utc_roll_keeps_generation_history(monk
     today = health.report()
     assert today["totals"] == {"req": 0, "tok": 0}
     reports = health.controller_reports()
-    yesterday = next(r for r in reports if r["day_utc"] == "2026-11-25")
+    yesterday = next(r for r in reports if r["day_utc"] == rollback_day)
     groq = next(p for p in yesterday["providers"] if p["id"] == "groq")
     assert sum(k["req"] for k in groq["keys"]) == 4
     assert sum(k["tok"] for k in groq["keys"]) == 124

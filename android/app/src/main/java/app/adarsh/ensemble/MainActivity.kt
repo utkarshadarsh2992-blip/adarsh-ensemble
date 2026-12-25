@@ -1450,7 +1450,7 @@ class MainActivity : AppCompatActivity() {
         fun newsCall(id: String, json: String) {
             val c = appCtx ?: return
             NewsFcm.newsCall(c, id, json) { result ->
-                ui { a -> a.js("window.__adarshNews&&window.__adarshNews(${JSONObject.quote(id)},$result)") }
+                ui { a -> if (pageTrusted()) a.js("window.__adarshNews&&window.__adarshNews(${JSONObject.quote(id)},$result)") }
             }
         }
         fun setNotify(on: Boolean): String {

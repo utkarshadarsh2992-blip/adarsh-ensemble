@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.google.firebase.FirebaseApp
@@ -32,12 +33,17 @@ object NewsFcm {
     private const val MAX_RESPONSE = 64 * 1024
     private const val MAX_CALL_RESPONSE = 512 * 1024
     private const val MAX_RETRIES = 5
+    private const val MAX_COALESCED_WAITERS = 16
+    private const val MAX_READ_CACHE_ENTRIES = 8
+    private const val DETAIL_CACHE_MS = 30_000L
     private const val TAG = "NewsFcm"
     private val API_ACTIONS = setOf(
         "ping", "list", "get", "top", "mark", "register", "unregister", "budget",
         "settings_get", "settings_set", "patterns", "telegram_link", "telegram_test", "fcm_test",
         "telegram_copy", "digest_now"
     )
+    private val COALESCED_READ_ACTIONS = setOf("ping", "list", "get", "top", "budget", "settings_get", "patterns")
+    private val CACHED_READ_ACTIONS = setOf("get")
     private val pool: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, TAG).apply { isDaemon = true }
     }
@@ -47,6 +53,13 @@ object NewsFcm {
     @Volatile private var lastError = ""
     @Volatile private var pendingToken: String? = null
     @Volatile private var configGeneration = 0L
+    private val readLock = Any()
+    private val readInFlight = HashMap<String, MutableList<(String) -> Unit>>()
+    private val readCache = HashMap<String, CachedRead>()
+    private var readGeneration = 0L
+
+    private data class CachedRead(val response: String, val expiresAt: Long)
+    private enum class RegistrationOutcome { SUCCESS, RETRY, STOP }
 
     /** Called from Application.onCreate; all work, including encrypted-store access, is deferred. */
     fun start(ctx: Context) {
@@ -82,6 +95,7 @@ object NewsFcm {
             p.edit().putString("news_url", url).putString("news_secret", secret).apply()
             if (changed) {
                 configGeneration++
+                invalidateReadCache()
                 p.edit().putBoolean("registered", false).apply()
                 scheduleUnregister(ctx, oldUrl, oldSecret, oldDevice)
             }
@@ -108,6 +122,7 @@ object NewsFcm {
                 .remove("fcm_sender_id").remove("fcm_token").putBoolean("registered", false).apply()
             initialized = false
             configGeneration++
+            invalidateReadCache()
             scheduleUnregister(ctx, oldUrl, oldSecret, oldDevice)
             lastError = ""
             return JSONObject().put("ok", true).toString()
@@ -141,6 +156,7 @@ object NewsFcm {
                 .putString("fcm_sender_id", values.getValue("senderId"))
                 .remove("fcm_token").putBoolean("registered", false).apply()
             configGeneration++
+            invalidateReadCache()
             scheduleUnregister(ctx, oldUrl, oldSecret, oldDevice)
             lastError = ""
             pool.execute { runUnitGuarded { ensureInitInternal(ctx.applicationContext) } }
@@ -178,6 +194,32 @@ object NewsFcm {
         }
         val action = request.optString("action", "")
         if (action !in API_ACTIONS) { callback(failure("action allowed nahi hai")); return }
+        if (action == "mark") invalidateReadCache()
+        var deliveryKey: String? = null
+        var deliveryGeneration = 0L
+        val cacheable = action in CACHED_READ_ACTIONS
+        if (action in COALESCED_READ_ACTIONS) {
+            val requestKey = request.toString()
+            var cached: String? = null
+            synchronized(readLock) {
+                deliveryGeneration = readGeneration
+                // Include the config generation so a request made after endpoint rotation never
+                // joins, or reuses, a response that belongs to the old endpoint.
+                val key = "$deliveryGeneration:$requestKey"
+                if (cacheable) cached = cachedReadLocked(key)
+                if (cached != null) return@synchronized
+                val waiters = readInFlight[key]
+                if (waiters != null && waiters.size < MAX_COALESCED_WAITERS) {
+                    waiters += callback
+                    return
+                }
+                if (waiters == null) {
+                    readInFlight[key] = mutableListOf(callback)
+                    deliveryKey = key
+                }
+            }
+            if (cached != null) { callback(cached!!); return }
+        }
         val app = ctx.applicationContext
         try {
             pool.execute {
@@ -185,13 +227,48 @@ object NewsFcm {
                 val url = p?.getString("news_url", "").orEmpty()
                 val secret = p?.getString("news_secret", "").orEmpty()
                 val result = if (!isHttps(url) || secret.isBlank()) failure("news configured nahi")
-                else callNewsApi(url, secret, request.toString(), MAX_CALL_RESPONSE)
-                callback(result)
+                    else callNewsApi(url, secret, request.toString(), MAX_CALL_RESPONSE)
+                val key = deliveryKey
+                if (key == null) callback(result)
+                else finishRead(key, cacheable, deliveryGeneration, result)
             }
         } catch (_: Throwable) {
-            callback(failure("request start nahi hua"))
+            val result = failure("request start nahi hua")
+            val key = deliveryKey
+            if (key == null) callback(result) else finishRead(key, cacheable, deliveryGeneration, result)
         }
     }
+
+    private fun cachedRead(key: String): String? = synchronized(readLock) { cachedReadLocked(key) }
+
+    private fun cachedReadLocked(key: String): String? {
+        val cached = readCache[key] ?: return null
+        if (cached.expiresAt <= SystemClock.elapsedRealtime()) {
+            readCache.remove(key)
+            null
+        } else cached.response
+    }
+
+    private fun finishRead(key: String, cacheable: Boolean, generation: Long, result: String) {
+        val waiters = synchronized(readLock) {
+            val current = readInFlight.remove(key)?.toList().orEmpty()
+            if (cacheable && generation == readGeneration && isSuccessful(result)) {
+                if (readCache.size >= MAX_READ_CACHE_ENTRIES) {
+                    readCache.entries.minByOrNull { it.value.expiresAt }?.key?.let { readCache.remove(it) }
+                }
+                readCache[key] = CachedRead(result, SystemClock.elapsedRealtime() + DETAIL_CACHE_MS)
+            }
+            current
+        }
+        waiters.forEach { waiter -> try { waiter(result) } catch (_: Throwable) {} }
+    }
+
+    private fun invalidateReadCache() = synchronized(readLock) {
+        readGeneration++
+        readCache.clear()
+    }
+
+    private fun isSuccessful(result: String): Boolean = try { JSONObject(result).optBoolean("ok") } catch (_: Exception) { false }
 
     fun onToken(ctx: Context, token: String) {
         if (token.isBlank() || token.length > 4096) return
@@ -272,8 +349,8 @@ object NewsFcm {
         try {
             pool.schedule({
                 registrationScheduled.set(false)
-                val ok = tryGuarded { registerOnce(ctx.applicationContext) } ?: false
-                if (!ok && attempt < MAX_RETRIES) {
+                val outcome = tryGuarded { registerOnce(ctx.applicationContext) } ?: RegistrationOutcome.RETRY
+                if (outcome == RegistrationOutcome.RETRY && attempt < MAX_RETRIES) {
                     val next = (5_000L shl attempt).coerceAtMost(15 * 60_000L)
                     scheduleRegistration(ctx, next, attempt + 1)
                 }
@@ -283,14 +360,14 @@ object NewsFcm {
         }
     }
 
-    private fun registerOnce(ctx: Context): Boolean {
-        val p = prefs(ctx) ?: return false
+    private fun registerOnce(ctx: Context): RegistrationOutcome {
+        val p = prefs(ctx) ?: return RegistrationOutcome.RETRY
         val generation = configGeneration
         val url = p.getString("news_url", "").orEmpty()
         val secret = p.getString("news_secret", "").orEmpty()
         val token = p.getString("fcm_token", "").orEmpty()
-        if (!isHttps(url) || secret.isBlank() || token.isBlank()) return false
-        val device = getOrCreateDeviceId(p) ?: return false
+        if (!isHttps(url) || secret.isBlank() || token.isBlank()) return RegistrationOutcome.RETRY
+        val device = getOrCreateDeviceId(p) ?: return RegistrationOutcome.RETRY
         val version = try {
             @Suppress("DEPRECATION")
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName.orEmpty()
@@ -299,8 +376,8 @@ object NewsFcm {
             .put("fcm_token", token).put("platform", "android").put("app_version", version).toString()
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(url).openConnection() as? HttpURLConnection) ?: return false
-            if (!exactHttpsHost(connection.url, url)) return false
+            connection = (URL(url).openConnection() as? HttpURLConnection) ?: return RegistrationOutcome.RETRY
+            if (!exactHttpsHost(connection.url, url)) return RegistrationOutcome.RETRY
             connection.instanceFollowRedirects = false
             connection.requestMethod = "POST"
             connection.connectTimeout = 10_000
@@ -312,16 +389,25 @@ object NewsFcm {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.use { readBounded(it.bufferedReader(), MAX_RESPONSE) }.orEmpty()
+            if (code == 402) {
+                // Supabase quota restrictions are not transient. Retrying the same registration
+                // multiplies egress without changing the server's answer.
+                lastError = "Supabase quota restricted"
+                return RegistrationOutcome.STOP
+            }
             val ok = code in 200..299 && JSONObject(response).optBoolean("ok", false)
             if (ok && generation == configGeneration && p.getString("news_url", "").orEmpty() == url &&
                 p.getString("news_secret", "").orEmpty() == secret) {
                 p.edit().putBoolean("registered", true).apply()
                 lastError = ""
-            } else lastError = "registration failed"
-            ok
+                RegistrationOutcome.SUCCESS
+            } else {
+                lastError = "registration failed"
+                RegistrationOutcome.RETRY
+            }
         } catch (_: Throwable) {
             lastError = "registration failed"
-            false
+            RegistrationOutcome.RETRY
         } finally {
             connection?.disconnect()
         }

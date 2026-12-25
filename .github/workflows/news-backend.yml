@@ -23,12 +23,13 @@ on:
         required: true
         default: true
       function_scope:
-        description: "Deploy all functions, or only Controller config functions"
+        description: "Deploy all functions, only News ingestion, or only Controller config functions"
         type: choice
         required: true
         default: all
         options:
           - all
+          - news-ingest
           - controller
       apply_migrations:
         description: "Apply pending SQL migrations. Leave off if the migration was already run manually in the Dashboard."
@@ -135,6 +136,8 @@ jobs:
             for function in controller-admin controller-device; do
               supabase functions deploy "$function" --yes --remote="$SUPABASE_PROJECT_REF"
             done
+          elif [[ "$FUNCTION_SCOPE" == "news-ingest" ]]; then
+            supabase functions deploy news-ingest --yes --remote="$SUPABASE_PROJECT_REF"
           else
             supabase functions deploy --yes --remote="$SUPABASE_PROJECT_REF"
           fi

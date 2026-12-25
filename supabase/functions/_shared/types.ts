@@ -35,6 +35,10 @@ export interface Store {
   listFeeds():Promise<Feed[]>; updateFeed(id:string, patch:Partial<Feed>):Promise<void>; seen(hash:string):Promise<boolean>; markSeen(hash:string):Promise<void>; claimSeen(hash:string):Promise<boolean>;
   insertItem(item:Partial<NewsItem>):Promise<NewsItem>; updateItem(id:string, patch:Partial<NewsItem>):Promise<void>; getItem(id:string):Promise<NewsItem|null>;
   listItems(filter?:NewsListFilter):Promise<NewsItem[]>; claimBatch(limit:number):Promise<NewsItem[]>;
+  /** Narrow, bounded reads for ingestion clustering; avoids transferring full news rows. */
+  listClusterCandidates?(since:string, limit?:number):Promise<Array<Pick<NewsItem,'id'|'title'|'cluster_key'>>>;
+  /** Narrow watchlist read for ingestion relevance matching. */
+  listWatchKeywords?():Promise<string[]>;
   listWatch():Promise<Watch[]>; getSettings():Promise<Settings>; setSettings(patch:Partial<Settings>):Promise<Settings>;
   bumpUsage(u:Omit<Usage,'calls'|'tokens_in'|'tokens_out'> & Partial<Pick<Usage,'calls'|'tokens_in'|'tokens_out'>>):Promise<Usage>;
   getUsage(day:string, provider:string, model:string, stage:string):Promise<Usage>;

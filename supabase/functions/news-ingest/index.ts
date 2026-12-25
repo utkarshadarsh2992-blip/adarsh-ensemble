@@ -2,6 +2,7 @@ import { supabaseStore } from '../_shared/store.ts';
 import { json } from '../_shared/types.ts';
 import { fetchFeed, sha256, normalizeUrl, findCluster, relevant, sourceFor, feedTag, isStateMedia } from '../_shared/parser.ts';
 import type { Feed, FetchLike, Store } from '../_shared/types.ts';
+import type { ClusterCandidate } from '../_shared/parser.ts';
 import { safeFunctionError } from '../_shared/diagnostics.ts';
 
 export function auth(req: Request): boolean {
@@ -46,7 +47,8 @@ export function selectDueFeeds(feeds: Feed[], now = new Date()): Feed[] {
 
 export async function run(store: Store, fetcher: FetchLike = fetch, now = new Date()) {
   const feeds = selectDueFeeds(await store.listFeeds(), now);
-  const watch = (await store.listWatch()).map((x) => x.keyword);
+  const watch = store.listWatchKeywords ? await store.listWatchKeywords() : (await store.listWatch()).map((x) => x.keyword);
+  let clusterCandidates: ClusterCandidate[] | undefined;
   const summary: any = { feeds: 0, items: 0, skipped: 0, errors: 0, per_feed: [] };
   const started = Date.now();
 
@@ -82,7 +84,11 @@ export async function run(store: Store, fetcher: FetchLike = fetch, now = new Da
 
       const state = isStateMedia(canonical, feed.state_media);
       const source = sourceFor(parsed, feed.url, state);
-      const cluster = await findCluster(parsed.title, store, now.getTime());
+      // Empty/repeated feeds must not download a candidate set just because cron ran.
+      if (!clusterCandidates && store.listClusterCandidates) {
+        clusterCandidates = await store.listClusterCandidates(new Date(now.getTime() - 48 * 3600e3).toISOString(), 500);
+      }
+      const cluster = await findCluster(parsed.title, store, now.getTime(), clusterCandidates);
       if (cluster) {
         const old = await store.getItem(cluster);
         if (old) {
@@ -98,7 +104,7 @@ export async function run(store: Store, fetcher: FetchLike = fetch, now = new Da
         }
       }
 
-      try { await store.insertItem({
+      try { const inserted = await store.insertItem({
         title: parsed.title,
         title_norm: parsed.title.toLowerCase(),
         url: parsed.url,
@@ -116,6 +122,10 @@ export async function run(store: Store, fetcher: FetchLike = fetch, now = new Da
         sources: [source],
         status: 'new',
       });
+        if (clusterCandidates) {
+          clusterCandidates.unshift({id: inserted.id, title: inserted.title, cluster_key: inserted.cluster_key});
+          if (clusterCandidates.length > 500) clusterCandidates.length = 500;
+        }
       summary.items++; } catch (error) { if (!(error && typeof error === 'object' && (error as any).code === '23505')) throw error; }
     }
   }

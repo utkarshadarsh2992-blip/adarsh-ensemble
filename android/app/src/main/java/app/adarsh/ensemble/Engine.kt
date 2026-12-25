@@ -68,7 +68,9 @@ object Engine {
                         applyControllerBundleLocked()
                     }
                 }
-                pool.execute { syncControllerReports(force = true) }
+                // refreshBeforePython() already completed the authenticated startup sync and staged
+                // the config needed before imports. Do not immediately download the same full config
+                // and credential bundle a second time; later model calls upload usage snapshots.
             } catch (t: Throwable) {
                 startError = t.javaClass.simpleName + ": " + (t.message ?: "")
             } finally {
