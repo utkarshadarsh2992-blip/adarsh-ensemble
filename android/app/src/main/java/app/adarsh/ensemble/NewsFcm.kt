@@ -243,7 +243,7 @@ object NewsFcm {
 
     private fun cachedReadLocked(key: String): String? {
         val cached = readCache[key] ?: return null
-        if (cached.expiresAt <= SystemClock.elapsedRealtime()) {
+        return if (cached.expiresAt <= SystemClock.elapsedRealtime()) {
             readCache.remove(key)
             null
         } else cached.response

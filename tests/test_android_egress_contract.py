@@ -51,6 +51,13 @@ def test_identical_news_reads_are_coalesced_and_detail_cache_is_bounded():
     assert "invalidateReadCache()" in news.split("fun configureNews", 1)[1].split("fun configureFcm", 1)[0]
 
 
+def test_kotlin_cache_helper_explicitly_returns_its_result():
+    news = source("NewsFcm.kt")
+    helper = news.split("private fun cachedReadLocked", 1)[1].split("private fun finishRead", 1)[0]
+    assert "return if (cached.expiresAt <= SystemClock.elapsedRealtime())" in helper
+    assert "} else cached.response" in helper
+
+
 def test_delayed_news_callback_requires_the_current_trusted_page():
     activity = source("MainActivity.kt")
     bridge = activity.split("fun newsCall(id: String, json: String)", 1)[1].split("fun setNotify", 1)[0]
