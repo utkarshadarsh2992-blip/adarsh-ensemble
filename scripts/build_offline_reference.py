@@ -88,7 +88,10 @@ REVIEW_DENIED_PARTS = (DENIED_PARTS - {"tests", "test"}) | {
 }
 REVIEW_DENIED_NAMES = DENIED_NAMES - {"securekeys.kt", "config.py", "controller_config.py", "main.py"}
 MAX_REVIEW_FILES = 512
-MAX_REVIEW_TOTAL_BYTES = 4 * 1024 * 1024
+# The complete tracked source now includes the bundled content agents and KQE.
+# Keep its own finite budget; never truncate it to the legacy curated budget.
+MAX_REVIEW_TOTAL_BYTES = 8 * 1024 * 1024
+MAX_REVIEW_OUTPUT_BYTES = MAX_REVIEW_TOTAL_BYTES + 1024 * 1024
 REVIEW_EXACT_ALLOWLIST = EXACT_ALLOWLIST | {"docs/QWEN_PRIMARY.md", "source_review.py"}
 
 
@@ -265,9 +268,10 @@ def main() -> None:
     if args.review_output and args.review_output.resolve() == args.output.resolve():
         raise SystemExit("--review-output must be different from --output")
 
-    def write_index(index: dict, output: Path, label: str) -> None:
+    def write_index(index: dict, output: Path, label: str, *,
+                    max_output_bytes: int = MAX_TOTAL_BYTES + 512 * 1024) -> None:
         payload = json.dumps(index, ensure_ascii=False, separators=(",", ":"))
-        if len(payload.encode("utf-8")) > MAX_TOTAL_BYTES + 512 * 1024:
+        if len(payload.encode("utf-8")) > max_output_bytes:
             raise SystemExit(f"Serialized {label} exceeds its output limit")
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(payload, encoding="utf-8")
@@ -277,7 +281,8 @@ def main() -> None:
     # review snapshot is intentionally a separate asset consumed only by source_review.py.
     write_index(build_index(args.root), args.output, "curated read-only source index")
     if args.review_output:
-        write_index(build_review_index(args.root), args.review_output, "full read-only source review index")
+        write_index(build_review_index(args.root), args.review_output, "full read-only source review index",
+                    max_output_bytes=MAX_REVIEW_OUTPUT_BYTES)
 
 
 if __name__ == "__main__":

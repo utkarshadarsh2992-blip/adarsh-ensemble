@@ -711,7 +711,8 @@ object Engine {
     private const val LOCAL_OPEN_MODELS_SERVER_KEY = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
     private const val MAX_LOCAL_SERVER_KEY_LENGTH = 8192
     private const val MAX_QWEN_KEY_LENGTH = 4096
-    private const val MAX_REFERENCE_BYTES = 4_500_000L
+    // Match build_offline_reference.MAX_REVIEW_OUTPUT_BYTES; legacy Offline's bound is unchanged.
+    private const val MAX_REFERENCE_BYTES = 9L * 1024L * 1024L
     private const val REFERENCE_ASSET = "app-source-review-reference.json"
     private const val REFERENCE_FILENAME = "app-source-reference.json"
 
