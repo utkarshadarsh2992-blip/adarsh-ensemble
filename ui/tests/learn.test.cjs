@@ -142,11 +142,12 @@ test('no "Gehrai mein jao" / "Samajh gaya" buttons under a Standard 2.9 answer',
   } finally { app.close(); }
 });
 
-test('main chat picker shows both primary Qwens, keeps legacy models in Settings and Open Models separate', async () => {
+test('main chat picker shows both primary Qwens, hosted content agents, and no Open Models route', async () => {
   const app = mount({ reply: req => req.main_models
     ? { ok: true, models: [
       { id: 'own-qwen27', name: 'Qwen 3.8 27B', provider: 'qwen27', ready: true, primary: true },
       { id: 'own-qwen35', name: 'Qwen 3.6 35B', provider: 'qwen35', ready: true, primary: true },
+      { id: 'kimi-k3.1-pro', name: 'kimi-k3.1-pro', provider: 'kimi', ready: true },
       { id: 'gpt-oss-120b', name: 'gpt-oss-120b', provider: 'groq', ready: true },
       { id: 'gemini-3.8-flash', name: 'gemini-3.8-flash', provider: 'gemini', ready: true }
     ] }
@@ -158,9 +159,11 @@ test('main chat picker shows both primary Qwens, keeps legacy models in Settings
     await until(() => app.document.querySelector('.main-model-item'));
     const popup = app.document.querySelector('.main-model-pop');
     assert.match(text(popup), /Primary models/);
-    assert.match(text(popup), /Open Models.*Separate local GGUF or manual server setup/);
-    assert.doesNotMatch(text(popup), /Physics|Business|Standard 9\.2|Standard 2\.9|gemini-3.8-flash|gpt-oss-120b/);
-    assert.equal(app.Modes.list().map(m => m.id).join(','), 'standard,open_models');
+    assert.doesNotMatch(text(popup), /Open Models|Physics|Business|Standard 9\.2|Standard 2\.9|gpt-oss-120b/);
+    assert.match(text(popup), /Content agents/);
+    assert.match(text(popup), /Script writer · Kimi/);
+    assert.match(text(popup), /Channel manager · Gemini/);
+    assert.equal(app.Modes.list().map(m => m.id).join(','), 'standard');
     const qwen35 = [...popup.querySelectorAll('.main-model-item')].find(el => text(el).includes('Qwen 3.6 35B'));
     qwen35.click();
     assert.equal(app.S.settings.mainModel, 'own-qwen35');
@@ -175,7 +178,41 @@ test('main chat picker shows both primary Qwens, keeps legacy models in Settings
     await until(() => [...app.document.querySelectorAll('.sheet button')].some(b => text(b).includes('gemini-3.8-flash')));
     [...app.document.querySelectorAll('.sheet button')].find(b => text(b).includes('gemini-3.8-flash')).click();
     assert.equal(app.S.settings.mainModel, 'gemini-3.8-flash');
-    assert.equal(app.Modes.current().id, 'standard', 'Settings selection leaves separate Open Models mode');
+    assert.equal(app.Modes.current().id, 'standard', 'legacy mode selection stays Standard');
+  } finally { app.close(); }
+});
+
+test('removed Open Models/offline selections migrate to Standard without deleting local model settings', async () => {
+  const app = mount({ settings: { mode: 'open_models', openModelsBackend: 'offline', openModelsOfflineModel: 'local-gguf-keep' } });
+  try {
+    assert.equal(app.S.settings.mode, 'standard');
+    assert.equal(app.S.settings.openModelsBackend, 'offline');
+    assert.equal(app.S.settings.openModelsOfflineModel, 'local-gguf-keep');
+    assert.equal(app.Modes.current().id, 'standard');
+    app.Modes.set('open_models');
+    assert.equal(app.Modes.current().id, 'standard');
+  } finally { app.close(); }
+});
+
+test('content-agent picker rows are disabled until the registry marks them ready', async () => {
+  const app = mount({ reply: req => req.main_models
+    ? { ok: true, models: [
+      { id: 'kimi-k3.1-pro', provider: 'kimi', ready: false, reason: 'disabled' },
+      { id: 'gemini-3.8-flash', provider: 'gemini', ready: true }
+    ] }
+    : { type: 'text', text: 'ok' } });
+  try {
+    app.Modes.open(app.document.querySelector('.modebtn'));
+    await until(() => app.document.querySelectorAll('.main-model-item').length === 2);
+    const kimi = [...app.document.querySelectorAll('.main-model-item')].find(x => text(x).includes('Script writer · Kimi'));
+    const gemini = [...app.document.querySelectorAll('.main-model-item')].find(x => text(x).includes('Channel manager · Gemini'));
+    assert.equal(kimi.disabled, true);
+    assert.equal(gemini.disabled, false);
+    kimi.click();
+    assert.equal(app.S.settings.mainModel, 'own-qwen27');
+    gemini.click();
+    assert.equal(app.S.settings.mainModel, 'gemini-3.8-flash');
+    assert.equal(app.Modes.current().id, 'standard');
   } finally { app.close(); }
 });
 

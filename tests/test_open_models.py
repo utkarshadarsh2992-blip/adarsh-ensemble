@@ -99,9 +99,9 @@ def test_catalog_marks_disabled_and_missing_credentials_unready(monkeypatch):
     assert row["ready"] is False
 
 
-def test_offline_is_explicit_local_only_and_never_falls_back():
+def test_offline_is_explicitly_removed_and_never_falls_back():
     result = _run(chat_adapter.handle(_api_body(open_models={"backend": "offline", "model": "local-id"})))
-    assert result["ok"] is False and result["code"] == "local_only"
+    assert result["ok"] is False and result["code"] == "offline_removed"
     assert "model" not in result
 
 

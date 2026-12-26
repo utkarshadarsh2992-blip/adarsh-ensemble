@@ -63,17 +63,10 @@ const Modes = (() => {
         { t: 'Write a Python script', p: 'Write a Python script that ' },
         { t: 'Optimise a slow SQL query', p: 'Optimise this SQL query:\n' }
       ] },
-    { id: 'open_models', how: 'Phone-local GGUF or a user-selected Controller model · no automatic downloads', name: 'Open Models', ic: 'server', desc: 'Choose an imported local model or a ready Controller API model.',
-      placeholder: 'Ask the selected Open Model…',
-      starters: [
-        { t: 'Explain a concept', p: 'Explain this concept clearly: ' },
-        { t: 'Summarise my note', p: 'Summarise this note: ' },
-        { t: 'Draft a short plan', p: 'Draft a short plan for ' }
-      ] }
   ];
 
   /* Old mode IDs remain readable by internal legacy screens, but are no longer offered in main chat. */
-  if (S.settings.mode && !['standard', 'open_models'].includes(S.settings.mode)) {
+  if (S.settings.mode && S.settings.mode !== 'standard') {
     S.settings.mode = 'standard'; save();
   }
   const get = (id) => MODES.find(m => m.id === id) || MODES[0];
@@ -122,38 +115,38 @@ const Modes = (() => {
         h('span', { class: 'pi-ck' }, on ? icon('check', 's') : null));
     };
     const primaryMeta = typeof PRIMARY_QWEN_MODELS !== 'undefined' ? PRIMARY_QWEN_MODELS : [{ id: 'own-qwen27', name: 'Qwen 3.8 27B' }, { id: 'own-qwen35', name: 'Qwen 3.6 35B' }];
+    const contentMeta = [
+      { id: 'kimi-k3.1-pro', name: 'Script writer · Kimi' },
+      { id: 'gemini-3.8-flash', name: 'Channel manager · Gemini' }
+    ];
     const primaryIds = new Set(primaryMeta.map(x => x.id));
+    const contentIds = new Set(contentMeta.map(x => x.id));
     const fillModels = (allModels) => {
       list.replaceChildren();
       /* The compact composer is intentionally policy-scoped. Other registered providers,
          including a saved legacy choice, remain available from Settings > Other models. */
-      const models = allModels.filter(m => m && m.primary === true && primaryIds.has(String(m.id || '')))
-        .map(m => ({ ...m, name: m.name || (primaryMeta.find(x => x.id === m.id) || {}).name || m.id }));
+      const models = allModels.filter(m => m && ((m.primary === true && primaryIds.has(String(m.id || ''))) || contentIds.has(String(m.id || ''))))
+        .map(m => ({ ...m, name: (contentMeta.find(x => x.id === m.id) || {}).name || m.name || (primaryMeta.find(x => x.id === m.id) || {}).name || m.id }));
       if (!models.length) list.append(h('p', { class: 'muted main-model-loading' }, 'No registry models were returned. Connect the Controller backend and try again.'));
-      if (models.length) list.append(h('div', { class: 'main-model-group' }, 'Qwen'));
-      models.forEach(m => list.append(modelItem(m)));
+      const primary = models.filter(m => primaryIds.has(String(m.id || '')));
+      const content = models.filter(m => contentIds.has(String(m.id || '')));
+      if (primary.length) list.append(h('div', { class: 'main-model-group' }, 'Qwen'));
+      primary.forEach(m => list.append(modelItem(m)));
+      if (content.length) list.append(h('div', { class: 'main-model-group' }, 'Content agents'));
+      content.forEach(m => list.append(modelItem(m)));
       if (models.length && !models.some(m => m.ready === true)) list.append(h('p', { class: 'muted main-model-loading' }, 'No models are ready. Add or enable a provider key in Controller.'));
     };
     const website = Site.isEnabled() ? h('button', { class: 'pop-item', role: 'menuitem', on: { click: () => { close(); App.show('site'); } } },
       h('span', { class: 'pi-ic' }, icon('globe')),
       h('span', { class: 'pi-t' }, h('b', {}, 'Website'), h('small', {}, 'Build, preview and export a website.')),
       h('span', { class: 'pi-ck' })) : null;
-    const openModels = h('button', { class: 'pop-item open-model-entry', role: 'menuitem', on: { click: () => { set('open_models'); close(); } } },
-      h('span', { class: 'pi-ic' }, icon('server')),
-      h('span', { class: 'pi-t' }, h('b', {}, 'Open Models'), h('small', {}, 'Separate local GGUF or manual server setup.')),
-      h('span', { class: 'pi-ck' }, now === 'open_models' ? icon('check', 's') : null));
-    const manageModels = now === 'open_models' ? h('button', { class: 'pop-item open-model-manage-item', role: 'menuitem', on: { click: () => {
-      OpenModels.setExpanded(!OpenModels.isExpanded()); close();
-    } } }, h('span', { class: 'pi-ic' }, icon('sliders')),
-      h('span', { class: 'pi-t' }, h('b', {}, OpenModels.isExpanded() ? 'Hide model controls' : 'Manage Open Models'), h('small', {}, 'Import or switch models.')),
-      h('span', { class: 'pi-ck' })) : null;
     const menu = h('div', { class: 'pop main-model-pop', role: 'menu', 'aria-label': 'Choose a provider and model', style: 'bottom:' + bottom + 'px' },
-      h('div', { class: 'pop-h' }, 'Primary models'), list, openModels, manageModels, ...(website ? [website] : []));
+      h('div', { class: 'pop-h' }, 'Primary models'), list, ...(website ? [website] : []));
     layer = h('div', { class: 'pop-scrim', on: { click: (e) => { if (e.target === layer) close(); } } }, menu);
     phone.appendChild(layer);
     btn.setAttribute('aria-expanded', 'true');
     document.addEventListener('keydown', onKey, true);
-    openModels.focus({ preventScroll: true });
+    btn.focus({ preventScroll: true });
     const requestLayer = layer;
     Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} }).then((result) => {
       if (layer !== requestLayer) return;
@@ -167,5 +160,5 @@ const Modes = (() => {
     });
   }
 
-  return { list: () => MODES.filter(m => ['standard', 'open_models'].includes(m.id)), get, current, variant, label, set, open, close, isOpen: () => !!layer };
+  return { list: () => MODES.filter(m => m.id === 'standard'), get, current, variant, label, set, open, close, isOpen: () => !!layer };
 })();

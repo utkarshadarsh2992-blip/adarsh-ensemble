@@ -55,6 +55,13 @@ object Engine {
                 controller.noteConfigApply(initState)
                 for (n in SecureKeys.NAMES) keys.get(n)?.let { mod.callAttr("set_key", n, it) }
                 applyQwenKeysLocked(mod)
+                // A damaged social store must not reset other credentials or prevent app startup.
+                try {
+                    val store = SocialAccountStore(application)
+                    for (platform in SocialAccountStore.PLATFORMS) {
+                        store.get(platform)?.let { mod.callAttr("set_social_token", platform, it) }
+                    }
+                } catch (_: Throwable) { }
                 entry = mod
                 applyOpenModelsServerLocalConfigLocked()
                 ready = true
@@ -91,6 +98,73 @@ object Engine {
     fun setKey(name: String, value: String) {
         started.await()
         entry?.callAttr("set_key", name, value)
+    }
+
+    /** Read/draft account operations only. Publishing has a separate native confirmation path. */
+    fun socialCall(json: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                entry?.callAttr("social_account", json)?.toString()
+                    ?: """{"ok":false,"error":"Engine is not ready."}"""
+            } catch (_: Throwable) { """{"ok":false,"error":"Account operation unavailable."}""" }
+            onDone(result, null)
+        }
+    }
+
+    /** Called only by the native password dialog; token never passes through WebView state. */
+    fun socialConnect(platform: String, token: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            var result = """{"ok":false,"error":"Account connection failed."}"""
+            var old: String? = null
+            var applied = false
+            var committed = false
+            try {
+                started.await()
+                if (platform in SocialAccountStore.PLATFORMS) {
+                    val store = SocialAccountStore(app)
+                    old = store.get(platform).orEmpty()
+                    val e = entry
+                    if (e != null && e.callAttr("set_social_token", platform, token).toString() == "True") {
+                        applied = true
+                        val verified = e.callAttr("social_account", JSONObject().put("op", "verify").put("platform", platform).toString()).toString()
+                        if (JSONObject(verified).optBoolean("ok") && store.save(platform, token)) { result = verified; committed = true }
+                        else {
+                            result = if (!JSONObject(verified).optBoolean("ok")) verified
+                                else """{"ok":false,"error":"Secure account storage failed."}"""
+                        }
+                    }
+                }
+            } catch (_: Throwable) { }
+            finally {
+                if (applied && !committed) try { entry?.callAttr("set_social_token", platform, old.orEmpty()) } catch (_: Throwable) { }
+            }
+            onDone(result, null)
+        }
+    }
+
+    fun socialDisconnect(platform: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                val ok = SocialAccountStore(app).clear(platform) &&
+                    entry?.callAttr("set_social_token", platform, "")?.toString() == "True"
+                JSONObject().put("ok", ok).put("platform", platform).put("connected", false).toString()
+            } catch (_: Throwable) { """{"ok":false,"error":"Account disconnect failed."}""" }
+            onDone(result, null)
+        }
+    }
+
+    /** Not a JavascriptInterface: only SocialAccountUi's actual affirmative native dialog calls this. */
+    internal fun socialPublish(actionId: String, actionDigest: String, packetDigest: String, onDone: (String?, String?) -> Unit) {
+        pool.execute {
+            val result = try {
+                started.await()
+                entry?.callAttr("publish_social_action", actionId, actionDigest, packetDigest)?.toString()
+                    ?: """{"ok":false,"error":"Engine is not ready."}"""
+            } catch (_: Throwable) { """{"ok":false,"error":"Publication was blocked."}""" }
+            onDone(result, null)
+        }
     }
 
     /** JS receives only presence bits; Qwen secrets remain in the separate native encrypted store. */

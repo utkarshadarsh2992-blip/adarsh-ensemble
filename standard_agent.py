@@ -595,7 +595,8 @@ def _evidence_rows(result: dict) -> list[dict]:
     return rows
 
 
-async def _groq_research_helper(query: str, *, source_pool: TurnSources, budget: float | None) -> list[dict]:
+async def _groq_research_helper(query: str, *, source_pool: TurnSources, budget: float | None,
+                                require_browser: bool = False) -> list[dict]:
     """Use pinned Groq gpt-oss-120b only as a browser-search evidence retriever.
 
     The returned rows are source excerpts, never the helper's prose answer.  The explicit model label and
@@ -618,6 +619,8 @@ async def _groq_research_helper(query: str, *, source_pool: TurnSources, budget:
                                    source_pool=helper_pool, public_question=query)
     except (StandardError, asyncio.TimeoutError, httpx.HTTPError):
         return []
+    if require_browser and not result.get("searches"):
+        return []  # A remembered answer or Wikipedia-only lookup is not a browser-search result.
     return _evidence_rows(result)
 
 
@@ -869,6 +872,11 @@ async def _answer_other(base: config.ModelSpec, messages: list[dict], *, max_tok
                         web: bool = True, source_pool: TurnSources | None = None, public_question: str = "",
                         strict_single: bool = False) -> dict:
     """Owner-managed non-Groq Standard models; Qwen gets function tools, other providers retain the old path."""
+    import content_agent
+    if content_agent.supports(base.label):
+        return await content_agent.answer(base, messages, tools=tools, web=web, temperature=temperature,
+                                          budget=budget, source_pool=source_pool,
+                                          public_question=public_question)
     if _is_qwen_spec(base):
         return await _answer_qwen(base, messages, max_tokens=max_tokens, temperature=temperature, budget=budget,
                                   supplied_sources=supplied_sources, tools=tools, web=web,
@@ -933,7 +941,8 @@ async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, 
     user_text = str(question) if question is not None else _public_question(turn_messages)
     source_pool = TurnSources(user_text)
     labels = (model_label,) if model_label is not None else (_standard_chain_labels() or (MODEL_LABEL,))
-    owner_turn = labels[0] in config.OWN_QWEN_LABELS
+    import content_agent
+    owner_turn = labels[0] in config.OWN_QWEN_LABELS or content_agent.supports(labels[0])
     permit_fetch = tools and (not owner_turn or (web and getattr(config, "RESEARCH_ENABLED", True)
                                                  and bool(_safe_public_query(user_text, ""))))
     if tools:
@@ -963,7 +972,8 @@ async def answer(messages: list[dict], *, tools: bool = True, web: bool = True, 
                                      source_pool=source_pool, public_question=user_text)
         except StandardError as exc:
             failures.append(f"{label}: {str(exc)[:220]}")
-    lead = "Standard model se jawab nahi aaya (fallback band hai). "
+    lead = ("Content model se jawab nahi aaya; primary/allowed reciprocal keys unavailable. "
+            if content_agent.supports(labels[0]) else "Standard model se jawab nahi aaya (fallback band hai). ")
     raise StandardError(lead + "; ".join(failures)[:700])
 
 

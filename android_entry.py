@@ -23,6 +23,8 @@ LOCAL_OPEN_MODELS_SERVER_KEY = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
 OWN_QWEN_KEY_NAMES = ("ADARSH_QWEN27_API_KEY", "ADARSH_QWEN35_API_KEY")
 KEY_NAMES = (tuple(n if s == 1 else f"{n}_{s}" for s in (1, 2, 3) for n in _SLOTTED)
              + ("TAVILY_API_KEY", LOCAL_OPEN_MODELS_SERVER_KEY) + OWN_QWEN_KEY_NAMES)
+SOCIAL_KEY_NAMES = {"youtube": "ADARSH_YOUTUBE_ACCESS_TOKEN",
+                    "instagram": "ADARSH_INSTAGRAM_ACCESS_TOKEN"}
 _ready = False
 _controller_state = {"ok": True, "source": "bundled", "active": False}
 _open_models_server_base: tuple[str, bool] | None = None
@@ -45,6 +47,10 @@ def init(files_dir: str, controller_cache: str = "", controller_pending: str = "
     os.environ["SITES_DIR"] = os.path.join(files_dir, "sites")  # Website Builder projects (app-private)
     os.environ["TTS_DIR"] = os.path.join(files_dir, "tts")  # natural-voice clips (MediaPlayer plays the file)
     os.environ["GENERATED_MEDIA_DIR"] = os.path.join(files_dir, "generated_media")
+    # Runtime state belongs to app-private storage, never extracted bundled skill assets.
+    workspace = os.path.join(files_dir, "content_agents")
+    os.makedirs(workspace, mode=0o700, exist_ok=True)
+    os.environ["ADARSH_AGENT_WORKSPACE"] = os.path.abspath(workspace)
     os.environ.setdefault("CHAT_MODE", "fast")  # phone default: fewer models, less quota
     # Kotlin fetches over pinned-to-project HTTPS before Python starts and leaves only a candidate config file.
     # The adapter validates it, promotes it atomically as last-known-good, then loads config/mode_plans.
@@ -171,8 +177,43 @@ def lessons(op_json: str) -> str:
     return json.dumps(store.handle_op(op))
 
 
+def set_social_token(platform: str, token: str) -> bool:
+    """Native-only OAuth token injection; never read from a chat request or Controller bundle."""
+    name = SOCIAL_KEY_NAMES.get(platform)
+    if not name or not isinstance(token, str) or len(token) > 8192:
+        return False
+    token = re.sub(r"(?i)^Bearer\s+", "", token.strip())
+    if token and any(ord(ch) < 33 or ord(ch) == 127 for ch in token):
+        return False
+    if token:
+        os.environ[name] = token
+    else:
+        os.environ.pop(name, None)
+    return True
+
+
+def social_account(request_json: str) -> str:
+    """Separate native account management; generic chat/HTTP never dispatches these operations."""
+    try:
+        import agent_runtime
+        request = json.loads(request_json)
+        return json.dumps(agent_runtime.host_account_op(request), ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"ok": False, "status": "BLOCKED", "error": getattr(exc, "code", type(exc).__name__)})
+
+
+def publish_social_action(action_id: str, action_digest: str, packet_digest: str) -> str:
+    """Called only after the native exact-packet dialog's affirmative user gesture."""
+    try:
+        import agent_runtime
+        value = _run_cancellable(lambda: agent_runtime.host_publish(action_id, action_digest, packet_digest), None, None)
+        return json.dumps({"ok": True, **value}, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({"ok": False, "status": "BLOCKED", "error": getattr(exc, "code", type(exc).__name__)})
+
+
 def _scrub(text: str) -> str:
-    for n in KEY_NAMES:
+    for n in (*KEY_NAMES, *SOCIAL_KEY_NAMES.values()):
         v = os.environ.get(n)
         if v and (n == LOCAL_OPEN_MODELS_SERVER_KEY or len(v) > 6):
             text = text.replace(v, "***")
@@ -303,8 +344,8 @@ _finished = collections.deque(maxlen=128)  # recently completed IDs; stale Stop 
 _cancel_lock = threading.Lock()
 
 
-def _run_cancellable(make_coro, timeout: float, request_id):
-    """asyncio.run(wait_for(make_coro(), timeout)) that cancel(request_id) can stop from another thread.
+def _run_cancellable(make_coro, timeout: float | None, request_id):
+    """Run with an optional deadline; cancel(request_id) still stops unlimited content turns.
     Cancelling the main task cancels everything under it: gather children, httpx requests, backoff sleeps."""
     request_id = str(request_id) if request_id else None
 
@@ -394,13 +435,12 @@ def handle(request_json: str, progress=None, request_id=None, phone_bridge=None)
             return json.dumps({"ok": False, "type": "text", "status": "unavailable",
                                "text": _scrub(f"Phone control error ({type(exc).__name__}).")})
 
-    if isinstance(body.get("offline_search"), dict):
-        try:
-            return json.dumps(_run_cancellable(lambda: _offline_search_request(body["offline_search"]), 30, request_id))
-        except asyncio.CancelledError:
-            return json.dumps({"ok": False, "status": "cancelled", "sources": []})
-        except Exception as exc:
-            return json.dumps({"ok": False, "status": "unavailable", "sources": [], "error": f"Search unavailable ({type(exc).__name__})."})
+    open_request = body.get("open_models")
+    if (isinstance(body.get("offline_search"), dict) or body.get("mode") == "offline"
+            or (isinstance(open_request, dict) and open_request.get("backend", "offline") == "offline")):
+        return json.dumps({"ok": False, "code": "offline_removed", "status": "unavailable", "sources": [],
+                           "error": "Offline model mode has been removed. Choose an API model in Standard chat.",
+                           "type": "text", "text": "Offline model mode hata diya hai. Standard mein API model select karo."})
 
     if body.get("diagnose"):
         return diagnose()
@@ -491,12 +531,16 @@ def handle(request_json: str, progress=None, request_id=None, phone_bridge=None)
         return _text("Is route ke liye API key set nahi hai. Controller > Keys & settings mein selected provider configure karo.")
 
     cb = (lambda m: progress.accept(m)) if progress is not None else None
-    limit = float(os.getenv("ANDROID_TIMEOUT_S", "10000"))
+    content_chat = (body.get("mode", "standard") == "standard" and isinstance(selected, str)
+                    and selected in {"kimi-k3.1-pro", "gemini-3.8-flash"})
+    limit = None if content_chat else float(os.getenv("ANDROID_TIMEOUT_S", "10000"))
     try:
         return json.dumps(_run_cancellable(lambda: _run(body, cb), limit, request_id))
     except asyncio.CancelledError:
         return _text("Rok diya gaya.")
     except asyncio.TimeoutError:
+        if limit is None:
+            return _text("Provider/network ne request rok di. App content-agent response timer nahi lagata.")
         return _text(
             f"{int(limit)} second me jawab nahi aaya, isliye rok diya. Models ya network bahut slow hain. "
             "Settings > API keys > **Test connection** chalao, wahan se pata chalega ki key, network ya model ID me kya galat hai."

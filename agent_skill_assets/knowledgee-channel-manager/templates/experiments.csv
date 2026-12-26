@@ -1,0 +1,1 @@
+test_id,platform,account_id,reference_video_id,test_video_id,format,observed_interval,evidence,hypothesis,alternative,one_change,held_constant,primary_metric,denominator,checkpoint_hours,baseline,decision_rule,guardrail,owner,check_at,observed_result,confounders,decision,next_action

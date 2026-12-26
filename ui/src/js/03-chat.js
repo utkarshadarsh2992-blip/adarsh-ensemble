@@ -2,7 +2,7 @@
 /* 03-chat.js : chat screen, composer, send pipeline, side-effects of structured replies */
 
 const Chat = (() => {
-  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, openModelsEl, titleEl, statusEl, hdrEl, modeBtn, modeMenuBtn, modeTop, composerRow, thinkBtn, jump, callsBtn, callsEl;
+  let thread, col, ta, sendBtn, voiceBtn, micBtn, atts, titleEl, statusEl, hdrEl, modeBtn, composerRow, jump, callsBtn, callsEl;
   let callRows = [];   // this answer's model calls: {stage, model, state: run|ok|fail|dead|stop, why, secs, asked}
   let busy = false, ctl = null, pending = [], thinkEl = null, openDeltaFollow = false, lastRenderNear = true;
   let requestSeq = 0;
@@ -146,33 +146,24 @@ const Chat = (() => {
     ['wheel', 'touchstart', 'pointerdown', 'keydown'].forEach(t => thread.addEventListener(t, stopFollowing, { passive: true }));
     ta = h('textarea', { rows: 1, placeholder: Modes.current().placeholder, 'aria-label': 'Message', on: { input: onInput, keydown: onKey, paste: onPaste } });
     atts = h('div', { class: 'atts' });
-    openModelsEl = h('div', { class: 'open-model-host', hidden: true });
-    if (typeof OpenModels !== 'undefined') OpenModels.mount(openModelsEl);
     drawAtts();
     micBtn = h('button', { class: 'circ mic', 'aria-label': 'Dictate', on: { click: dictate } }, icon('mic'));
     sendBtn = h('button', { class: 'circ send', 'aria-label': 'Send', hidden: true, on: { click: () => (busy ? stop() : submit()) } }, icon('send'));
-    voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => { if (Modes.current().id === 'open_models') return toast('Voice mode is unavailable for Open Models.'); Voice.open(); } } }, icon('voice'));
+    voiceBtn = h('button', { class: 'circ voicebtn', 'aria-label': 'Voice mode', on: { click: () => Voice.open() } }, icon('voice'));
     const plus = h('button', { class: 'circ plus', 'aria-label': 'Add', on: { click: addSheet } }, icon('plus'));
-    modeBtn = h('button', { class: 'modebtn', 'aria-expanded': 'false', on: { click: () => {
-      if (Modes.current().id === 'open_models') OpenModels.setExpanded(!OpenModels.isExpanded());
-      else Modes.open(modeBtn);
-    } } });
-    modeMenuBtn = h('button', { class: 'mode-switch-btn', type: 'button', hidden: true, 'aria-label': 'Change mode', 'aria-haspopup': 'menu', 'aria-expanded': 'false', on: { click: () => Modes.open(modeMenuBtn) } }, icon('caret', 's'));
-    thinkBtn = h('button', { class: 'composer-tool think-tool', type: 'button', hidden: true, 'aria-label': 'Show local model reasoning', on: { click: () => OpenModels.setThinking(!OpenModels.thinkingEnabled()) } }, icon('brain', 's'), h('span', {}, 'Think'));
-    modeTop = h('div', { class: 'box-top', hidden: true }, modeBtn, modeMenuBtn);
-    composerRow = h('div', { class: 'row' }, plus, thinkBtn, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
+    modeBtn = h('button', { class: 'modebtn', 'aria-expanded': 'false', on: { click: () => Modes.open(modeBtn) } });
+    composerRow = h('div', { class: 'row' }, plus, h('span', { class: 'sp' }), modeBtn, micBtn, sendBtn, voiceBtn);
     drawMode();
     jump = h('button', { class: 'jump', 'aria-label': 'Scroll to latest', on: { click: () => thread.scrollTo({ top: thread.scrollHeight, behavior: 'smooth' }) } }, icon('arrowdown', 's'));
     callsEl = h('div', { class: 'mcalls', hidden: true });
     root.append(hdrEl, thread,
       h('div', { class: 'dock pad' }, jump, callsEl,
-        h('div', { class: 'box' }, modeTop, openModelsEl, atts, ta, composerRow)));
+        h('div', { class: 'box' }, atts, ta, composerRow)));
     Bus.on('ask:answer', onAsk); Bus.on('approve:decide', onApprove);
     Bus.on('memory:undo', ({ msg }) => { const r = msg.reply; S.memories = S.memories.filter(m => m.id !== r.memId); r.gone = true; save(); });
     Bus.on('task:undo', ({ msg }) => { const r = msg.reply; S.tasks = S.tasks.filter(t => t.id !== r.taskId); r.gone = true; save(); });
     Bus.on('mission:action', onMission);
     Bus.on('backend:status', setStatus);
-    Bus.on('open-models:changed', drawMode);
     Bus.on('calls:changed', () => { drawCalls(); renderThread(); });
     Bus.on('mode:changed', onMode);
     Bus.on('std:changed', drawMode);
@@ -181,36 +172,14 @@ const Chat = (() => {
   }
   function drawMode() {
     const m = Modes.current();
-    const openConfig = m.id === 'open_models' ? OpenModels.snapshot() : null;
-    const openLabel = openConfig ? 'Open Models · ' + (openConfig.backend === 'offline' ? 'Offline' : 'API / server') : '';
-    const openModelsMode = m.id === 'open_models';
-    modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, openLabel || Modes.label(m)), openModelsMode ? null : icon('caret', 's'));
+    modeBtn.replaceChildren(icon(m.ic, 's'), h('span', { class: 'mn' }, Modes.label(m)), icon('caret', 's'));
     modeBtn.classList.toggle('on', m.id !== 'standard');
-    modeBtn.classList.toggle('open-model-mode', openModelsMode);
-    if (modeTop && composerRow) {
-      if (openModelsMode) {
-        modeTop.hidden = false; modeTop.append(modeBtn, modeMenuBtn); modeMenuBtn.hidden = false;
-        modeBtn.setAttribute('aria-label', 'Open or close Open Models controls');
-        modeBtn.setAttribute('aria-expanded', String(OpenModels.isExpanded()));
-        modeMenuBtn.setAttribute('aria-label', 'Change mode');
-      } else {
-        modeTop.hidden = true; modeMenuBtn.hidden = true; modeBtn.setAttribute('aria-label', 'Model: ' + Modes.label(m) + '. Change provider or model');
-        modeBtn.setAttribute('aria-expanded', 'false'); composerRow.insertBefore(modeBtn, micBtn);
-      }
-    }
-    const localOpen = !!(openConfig && openConfig.backend === 'offline');
-    if (localOpen) OpenModels.ensureThinkingSearch();
-    if (thinkBtn) {
-      thinkBtn.hidden = !localOpen;
-      thinkBtn.setAttribute('aria-pressed', String(localOpen && OpenModels.thinkingEnabled()));
-      thinkBtn.title = localOpen ? (OpenModels.thinkingEnabled() ? 'Local reasoning is visible' : 'Local reasoning is hidden') : '';
-    }
-    if (typeof OpenModels !== 'undefined') OpenModels.render();
+    modeBtn.setAttribute('aria-label', 'Model: ' + Modes.label(m) + '. Change provider or model');
+    modeBtn.setAttribute('aria-expanded', 'false');
     if (voiceBtn) {
-      const localVoice = m.id === 'open_models' && OpenModels.snapshot().backend === 'offline';
-      voiceBtn.hidden = m.id === 'open_models' && !localVoice;
-      voiceBtn.disabled = m.id === 'open_models' && !OpenModels.voiceReady();
-      voiceBtn.title = m.id === 'open_models' ? (OpenModels.voiceReady() ? 'Talk to the loaded Offline model' : 'Load the selected Offline model first') : 'Voice mode';
+      voiceBtn.hidden = false;
+      voiceBtn.disabled = false;
+      voiceBtn.title = 'Voice mode';
     }
     if (ta) ta.placeholder = m.placeholder;
   }
@@ -669,7 +638,6 @@ const Chat = (() => {
     const fs = [...(e.clipboardData ? e.clipboardData.files : [])]; if (fs.length) { e.preventDefault(); fs.forEach(addFile); }
   }
   function addSheet() {
-    if (Modes.current().id === 'open_models') return toast('Open Models is text-only; attachments and pasted answer sources are unavailable.');
     sheet({ title: 'Add', build(b, close) {
       const row = (ic, t, s, fn) => h('button', { class: 'opt-row', on: { click: () => { close(); fn(); } } }, icon(ic), h('span', { class: 't' }, h('b', {}, t), h('small', {}, s)));
       const rows = [];
@@ -876,15 +844,19 @@ const Chat = (() => {
     const night = !!(meta && meta.briefing), open0 = cur();
     /* Gehrai mein jao = Standard 9.2. The night briefing and every follow-up in its chat stay in Standard (Groq only), as promised in the briefing consent. */
     const localVoice = !!(meta && meta.localVoice === true);
-    const source = night || localVoice ? 'auto' : srcMode(), modeId = localVoice ? 'open_models' : (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
+    if (localVoice) {
+      S.settings.mode = 'standard'; save();
+      toast('Offline model voice is no longer available. Switched to Standard.');
+      return;
+    }
+    const source = night ? 'auto' : srcMode(), modeId = (meta && meta.deeper) || night || (open0 && open0.briefing) ? 'standard' : Modes.current().id;
     const mainModel = modeId === 'standard' && !night ? (S.settings.mainModel || 'own-qwen27') : null;
-    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? (localVoice ? OpenModels.offlineSnapshot() : OpenModels.snapshot()) : null;
+    const openSnapshot = modeId === 'open_models' && typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null;
     if (modeId === 'open_models') {
       if (files.length) { toast('Open Models is text-only; remove attachments before sending.'); return; }
       if (source !== 'auto' || validAnswers().length) { toast('Open Models cannot mix manual or pasted answer sources; choose Auto.'); return; }
       const check = OpenModels.valid(openSnapshot);
       if (!check.ok) { toast(check.error); return; }
-      if (localVoice && !OpenModels.voiceReady(openSnapshot)) { toast('Loaded Offline model ready nahi hai. Open Models mein model load karke dobara baat karein.'); return; }
     }
     const answers = source !== 'auto' ? validAnswers() : [];
     if (source !== 'auto' && !answers.length) { toast('Manual/Hybrid source selected hai. Answer paste karo; source Auto nahi kiya.'); sourceSheet(); return; }
@@ -906,6 +878,11 @@ const Chat = (() => {
     c.msgs.push(um); c.ts = Date.now(); save(); Bus.emit('chats:changed'); renderThread();
   }
   async function runBackend(c, { text, attachments = [], meta, source = 'auto', answers = [], modeId = Modes.current().id, openModels = null, mainModel = null }) {
+    if (openModels && openModels.backend === 'offline') {
+      S.settings.mode = 'standard'; save();
+      toast('Offline model mode is no longer available. Switched to Standard.');
+      return;
+    }
     if (modeId === 'open_models') {
       openModels = openModels || (typeof OpenModels !== 'undefined' ? OpenModels.snapshot() : null);
       const check = typeof OpenModels !== 'undefined' ? OpenModels.valid(openModels) : { ok: false, error: 'Open Models is unavailable.' };

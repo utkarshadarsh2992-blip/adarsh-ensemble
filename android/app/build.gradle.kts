@@ -87,6 +87,8 @@ chaquopy {
         pip {
             install("httpx==0.28.1")
             install("python-dotenv==1.2.4")
+            // Verified Chaquopy cp312 Android arm64/x86_64 wheels; needed by KQE's image checks.
+            install("Pillow==11.0.0")
         }
     }
 
@@ -164,6 +166,7 @@ val syncEngine = tasks.register<Copy>("syncEngine") {
         include("*.py")
         include("voice_v6/**/*.py")   // V6 voice layer (package)
         include("actions/**/*.py")    // Standard-mode action parser (local rules, no model)
+        include("agent_skill_assets/**") // User-provided read-only skills, references and KQE resources.
         exclude("main.py")
     }
     into(engineDir)

@@ -38,19 +38,33 @@ def test_search_only_keeps_only_bounded_https_sources_and_deduplicates():
     assert sum(len(row["text"]) for row in rows) <= 3000
 
 
-def test_android_search_dispatch_uses_raw_retrieval_before_provider_checks_or_answer_routing():
+def test_removed_offline_search_dispatch_never_reaches_provider_or_model():
     entry = (ROOT / "android_entry.py").read_text()
     research_source = (ROOT / "research.py").read_text()
-    start = entry.index('if isinstance(body.get("offline_search"), dict):')
+    start = entry.index('open_request = body.get("open_models")')
     end = entry.index('if body.get("diagnose"):', start)
     route = entry[start:end]
-    assert "_offline_search_request" in route
-    assert "research.search_only" in entry
+    assert '"offline_removed"' in route
+    assert "_offline_search_request" not in route
     assert "config.PROVIDERS" not in route
     assert "offline_search" in route
     assert '"include_answer": False' in research_source
     assert "def search_only" in research_source
     assert "generate(" not in route and "chat.completions" not in route
+
+
+def test_removed_native_offline_requests_are_rejected_before_any_async_work(monkeypatch):
+    import android_entry
+    import json
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Removed offline route attempted async/provider/model work")
+
+    monkeypatch.setattr(android_entry, "_run_cancellable", forbidden)
+    for request in ({"offline_search": {"query": "NASA"}}, {"mode": "offline", "text": "Hi"},
+                    {"mode": "open_models", "open_models": {"backend": "offline", "op": "generate"}}):
+        out = json.loads(android_entry.handle(json.dumps(request)))
+        assert out["code"] == "offline_removed" and out["ok"] is False
 
 
 def test_evidence_is_capped_and_marked_untrusted_before_native_local_inference():

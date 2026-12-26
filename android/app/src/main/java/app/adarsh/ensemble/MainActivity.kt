@@ -560,7 +560,6 @@ class MainActivity : AppCompatActivity() {
         UpdateCheckJob.schedule(this)
         updater = UpdateManager(this) { value -> runOnUiThread { js("window.__adarshUpdate&&window.__adarshUpdate($value)") } }
         val adarshApp = application as AdarshApp
-        openModels = OpenModels(this, Companion::progress, Companion::deliver) { intent -> openModelsPicker.launch(intent) }
         web.addJavascriptInterface(AdarshBridge(adarshApp.keys, Companion::progress, Companion::deliver), "AdarshNative")
 
         // Back never closes the app mid-request: it sends it to the background.
@@ -988,9 +987,11 @@ class MainActivity : AppCompatActivity() {
         fun updateDownload(): String = onMain { current!!.updater!!.download().toString() }
         fun updateInstall(): String = onMain { current!!.updater!!.install().toString() }
         fun bootBars(dark: Boolean) = ui { a -> a.setBootBars(dark) }
-        fun openModels(id: String, json: String) = ui { it.openModels?.request(id, json) }
-        fun openModelsChat(id: String, json: String) = ui { it.openModels?.chat(id, json) }
-        fun openModelsCancel(id: String) { current?.openModels?.cancel(id) }
+        private const val REMOVED_OPEN_MODELS_ERROR = "Open Models/offline model mode has been removed; switch to Standard."
+        /** Legacy bridge compatibility: OpenModels was offline-only and is no longer initialized or callable. */
+        fun openModels(id: String, json: String) = deliver(id, null, REMOVED_OPEN_MODELS_ERROR)
+        fun openModelsChat(id: String, json: String) = deliver(id, null, REMOVED_OPEN_MODELS_ERROR)
+        fun openModelsCancel(id: String) { Engine.undelivered.remove(id) }
         /** Installed build for the Settings footer; empty when the package cannot be read. */
         fun appVersion(): String {
             val c = appCtx ?: return ""

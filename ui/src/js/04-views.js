@@ -383,6 +383,74 @@ const App = (() => {
       loadModels();
     } });
   }
+  function contentAccountsSheet() {
+    sheet({ title: 'Content accounts', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' }, Backend.isNative() ? 'Checking accounts…' : 'Android app only · accounts are not connected in browser previews.');
+      const accounts = h('div', { class: 'stack' });
+      const drafts = h('div', { class: 'stack' });
+      let generation = 0;
+      const loadAccounts = async () => {
+        const current = ++generation;
+        try {
+          const result = await Backend.socialCall({ op: 'status' });
+          if (!b.isConnected || current !== generation) return;
+          accounts.textContent = '';
+          if (!result || result.ok === false) { status.textContent = result?.error || 'Accounts unavailable.'; return; }
+          status.textContent = 'Tokens stay in native encrypted storage. Publishing needs complete current KQE and exact user approval.';
+          ['instagram', 'youtube'].forEach(platform => {
+            const account = result.accounts?.[platform] || {};
+            const name = platform === 'instagram' ? 'Instagram' : 'YouTube';
+            const identity = account.identity || {};
+            const row = h('div', { class: 'grp' }, h('div', { class: 'item' }, h('span', { class: 't' }, h('b', {}, name),
+              h('small', {}, account.connected ? 'Verified · ' + String(identity.username || identity.title || identity.id || '') : String(account.status || 'disconnected') + ' · ' + String(account.reason || 'connect required')))));
+            const connect = h('button', { class: 'btn', on: { click: async () => {
+              connect.disabled = true;
+              try { const r = await Backend.socialConnect(platform); status.textContent = r?.ok ? 'Account verified and connected.' : r?.error || 'Connection not completed.'; }
+              catch (e) { status.textContent = e.message || 'Connection unavailable.'; }
+              finally { connect.disabled = false; }
+              if (b.isConnected) loadAccounts();
+            } } }, account.connected ? 'Reconnect token' : 'Connect token');
+            const view = h('button', { class: 'btn', disabled: !account.connected, on: { click: async () => {
+              view.disabled = true;
+              try {
+                const r = await Backend.socialCall({ op: 'list', platform });
+                if (b.isConnected) { drafts.textContent = ''; drafts.append(h('pre', { style: 'white-space:pre-wrap;overflow-wrap:anywhere' }, JSON.stringify(r, null, 2))); }
+              } catch (e) { status.textContent = e.message || 'Content unavailable.'; }
+              finally { view.disabled = !account.connected; }
+            } } }, 'Read content');
+            const disconnect = h('button', { class: 'btn', disabled: !account.connected, on: { click: async () => {
+              try { const r = await Backend.socialDisconnect(platform); if (!r?.ok) status.textContent = r?.error || 'Disconnect failed.'; }
+              catch (e) { status.textContent = e.message || 'Disconnect unavailable.'; }
+              if (b.isConnected) loadAccounts();
+            } } }, 'Disconnect locally');
+            row.append(h('div', { class: 'seg' }, connect, view, disconnect)); accounts.append(row);
+          });
+        } catch (e) { if (b.isConnected) status.textContent = e.message || 'Account bridge unavailable.'; }
+      };
+      const pending = h('button', { class: 'btn', on: { click: async () => {
+        pending.disabled = true;
+        try {
+          const r = await Backend.socialCall({ op: 'drafts' });
+          if (!b.isConnected) return;
+          drafts.textContent = '';
+          if (r?.ok === false) { status.textContent = r.error || 'Drafts unavailable.'; return; }
+          const rows = r?.drafts || [];
+          if (!rows.length) drafts.append(h('p', { class: 'muted' }, 'No pending drafts. Ask a content agent to prepare a post in a managed KQE project.'));
+          rows.forEach(item => drafts.append(h('div', { class: 'grp' }, h('div', { class: 'item' }, h('span', { class: 't' },
+            h('b', {}, String(item.platform || '') + ' · ' + String(item.status || 'pending')),
+            h('small', {}, String(item.payload?.title || item.payload?.caption || item.action_id || '')))),
+            h('button', { class: 'btn', disabled: item.status !== 'PENDING_REVIEW', on: { click: async () => {
+              try { const out = await Backend.socialReview(item.action_id); status.textContent = out?.ok ? 'Publication completed; see the platform result.' : out?.error || out?.status || 'Publication not approved.'; }
+              catch (e) { status.textContent = e.message || 'Native review unavailable.'; }
+            } } }, 'Review exact packet'))));
+        } catch (e) { status.textContent = e.message || 'Drafts unavailable.'; }
+        finally { pending.disabled = false; }
+      } } }, 'Pending drafts');
+      b.append(status, accounts, h('div', { class: 'seg' }, h('button', { class: 'btn', on: { click: loadAccounts } }, 'Refresh accounts'), pending), drafts);
+      if (Backend.isNative()) loadAccounts();
+    } });
+  }
+
   BUILD.settings = (st, redraw) => {
     const label = (t) => h('div', { class: 'glabel' }, t);
     st.append(h('button', { class: 'prof', on: { click: nameSheet } }, h('span', { class: 'avatar' }, (S.settings.name || 'A')[0].toUpperCase()), h('span', { class: 't' }, h('b', {}, S.settings.name || 'Adarsh'), null), icon('chev', 'chev')));
@@ -411,6 +479,8 @@ const App = (() => {
         if (!v) SourceReview.cancelAutomatic();
       }),
       navItem('search2', 'App source review', sourceReviewSummary(), sourceReviewSheet)));
+    st.append(label('Content agents'), h('div', { class: 'grp' },
+      navItem('globe', 'Instagram & YouTube accounts', 'Verified access · drafts · native approval', contentAccountsSheet)));
     /* permission dialogs and the native service report state later; keep the switch text current without a redraw */
     const wakeEl = [...st.querySelectorAll('[role=switch]')].find(n => /Hey Adarsh/.test(n.textContent));
     if (wakeEl) {

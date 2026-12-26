@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knowledgee-studio-kqe"
+version = "2.1.0"
+description = "Deterministic quality engine and studio tooling for @Knowledgee_hubs"
+requires-python = ">=3.10"
+dependencies = [
+    "Pillow>=10.0.0",
+    "numpy>=1.24.0",
+]
+
+[project.optional-dependencies]
+sync = [
+    "faster-whisper>=1.0.0",
+]
+browser = [
+    "playwright>=1.45.0",
+]
+all = [
+    "faster-whisper>=1.0.0",
+    "playwright>=1.45.0",
+]

@@ -84,8 +84,10 @@ def test_fifteen_key_slots_plus_cloudflare_ids_are_known_everywhere():
         assert name in config.SECRET_ENVS and name in android_entry.KEY_NAMES
     local_name = "ADARSH_OPEN_MODELS_SERVER_API_KEY"
     assert local_name in config.SECRET_ENVS and local_name in android_entry.KEY_NAMES
-    assert set(config.SECRET_ENVS) == set(android_entry.KEY_NAMES)
-    assert len(config.SECRET_ENVS) == 25  # legacy provider slots, local server key, Tavily, two app-owned Qwen keys
+    social_names = set(android_entry.SOCIAL_KEY_NAMES.values())
+    assert set(config.SECRET_ENVS) == set(android_entry.KEY_NAMES) | social_names
+    assert not social_names & set(android_entry.KEY_NAMES)  # Controller/provider setter cannot inject social tokens
+    assert len(config.SECRET_ENVS) == 27  # existing 25 credential names plus two native-only OAuth tokens
 
 
 def test_empty_slot_is_skipped_and_first_configured_key_is_the_default(monkeypatch):

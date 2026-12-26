@@ -77,6 +77,27 @@ class AdarshBridge(
         if (ok()) Engine.qwenKeyClear(id, model) { result, error -> deliver(id, result, error) }
         else deliver(id, null, "Untrusted page")
     }
+
+    @JavascriptInterface
+    fun socialCall(id: String, json: String) {
+        if (!ok()) { deliver(id, null, "Untrusted page"); return }
+        val op = try { JSONObject(json).optString("op", "status") } catch (_: Throwable) { "" }
+        if (op !in setOf("status", "list", "drafts")) { deliver(id, denied, null); return }
+        Engine.socialCall(json) { result, error -> deliver(id, result, error) }
+    }
+    @JavascriptInterface
+    fun socialConnect(id: String, platform: String) {
+        if (ok()) SocialAccountUi.connect(id, platform) else deliver(id, null, "Untrusted page")
+    }
+    @JavascriptInterface
+    fun socialDisconnect(id: String, platform: String) {
+        if (ok()) Engine.socialDisconnect(platform) { result, error -> deliver(id, result, error) }
+        else deliver(id, null, "Untrusted page")
+    }
+    @JavascriptInterface
+    fun socialReview(id: String, actionId: String) {
+        if (ok()) SocialAccountUi.review(id, actionId) else deliver(id, null, "Untrusted page")
+    }
     /** Startup animation (07-splash.js): dark system bars while it is on screen, the normal ones after it. */
     @JavascriptInterface
     fun bootBars(dark: Boolean) { if (ok()) MainActivity.bootBars(dark) }

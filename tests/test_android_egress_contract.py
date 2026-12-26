@@ -63,3 +63,15 @@ def test_delayed_news_callback_requires_the_current_trusted_page():
     bridge = activity.split("fun newsCall(id: String, json: String)", 1)[1].split("fun setNotify", 1)[0]
     assert "NewsFcm.newsCall(c, id, json) { result ->" in bridge
     assert "ui { a -> if (pageTrusted()) a.js(\"window.__adarshNews" in bridge
+
+
+def test_removed_open_models_bridge_never_initializes_or_invokes_offline_engine():
+    activity = source("MainActivity.kt")
+    assert "openModels = OpenModels(" not in activity
+    bridge = activity.split("fun openModels(id: String, json: String)", 1)[1].split("/** Installed build", 1)[0]
+    assert "REMOVED_OPEN_MODELS_ERROR" in bridge
+    assert "deliver(id, null, REMOVED_OPEN_MODELS_ERROR)" in bridge
+    assert ".request(" not in bridge
+    assert ".chat(" not in bridge
+    assert ".cancel(" not in bridge
+    assert "Engine.undelivered.remove(id)" in bridge

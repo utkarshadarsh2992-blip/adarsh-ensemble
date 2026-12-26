@@ -1,7 +1,17 @@
 'use strict';
 /* 08-boot.js : start-up + public UI hooks */
+function migrateRemovedOfflineMode() {
+  const settings = S && S.settings;
+  if (!settings) return;
+  const removed = settings.mode === 'open_models' || settings.mode === 'offline' || settings.openModelsBackend === 'offline';
+  if (!removed) return;
+  /* Keep openModelsOfflineModel and any app-private files untouched; only the obsolete route is migrated. */
+  settings.mode = 'standard';
+  save();
+}
 (function boot() {
   load();
+  migrateRemovedOfflineMode();
   Mission.ensureDefaultGoal();
   Splash.start();   // startup animation over the boot (S.settings.bootAnim, AI command se)
   Productivity.init();

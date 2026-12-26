@@ -44,7 +44,7 @@ def catalog() -> dict:
     return {"ok": True, "models": rows}
 
 
-def resolve(alias: object) -> config.ModelSpec:
+def resolve(alias: object, *, allow_content_unkeyed: bool = False) -> config.ModelSpec:
     """Resolve one enabled, keyed registry alias without substitutes or cross-provider fallback."""
     if not isinstance(alias, str) or not alias or len(alias) > 120 or "#" in alias:
         raise ModelSelectionError("Selected model alias is invalid. Choose a model from the provider list.")
@@ -54,7 +54,11 @@ def resolve(alias: object) -> config.ModelSpec:
     disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
     if config.base_label(alias) in disabled or alias in disabled:
         raise ModelSelectionError(f"{alias} is disabled in Controller. Enable it there or choose another model.")
+    if spec.provider in (getattr(config, "DISABLED_PROVIDERS", frozenset()) or frozenset()):
+        raise ModelSelectionError(f"{alias} provider is disabled in Controller.")
     provider = config.PROVIDERS.get(spec.provider)
     if provider is None or not provider.slots():
-        raise ModelSelectionError(f"{alias} is not ready: add or enable its provider key in Controller.")
+        # Only this explicit content route can dispatch absent slots to the strict exhaustion evaluator.
+        if not (allow_content_unkeyed and alias in {"kimi-k3.1-pro", "gemini-3.8-flash"} and provider is not None):
+            raise ModelSelectionError(f"{alias} is not ready: add or enable its provider key in Controller.")
     return replace(spec, label=alias, role="standard", fallbacks=())

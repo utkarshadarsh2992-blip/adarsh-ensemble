@@ -78,6 +78,13 @@
     pending[id] = { res: v => { clearTimeout(t); res(v); }, rej: e => { clearTimeout(t); rej(e); } };
     try { N[method](id, ...args); } catch (e) { clearTimeout(t); delete pending[id]; rej(new Error('Controller bridge unavailable')); }
   });
+  /* Native account/login and packet-review dialogs wait for the actual user, not a 20s Controller timer. */
+  const socialJob = (method, ...args) => new Promise((res, rej) => {
+    if (typeof N[method] !== 'function') return rej(new Error('Content accounts need a newer Android app.'));
+    const id = 's' + (++seq) + '_' + Date.now();
+    pending[id] = { res, rej };
+    try { N[method](id, ...args); } catch (e) { delete pending[id]; rej(new Error('Account bridge unavailable.')); }
+  });
   /* Open Models management is not a Controller request: picking/importing a large GGUF can
      legitimately take minutes. Keep this timeout and cancellation policy separate so the
      Controller bridge retains its short request behavior. */
@@ -159,6 +166,10 @@
       return nativeJob('qwenKeySave', String(model || ''), value);
     },
     qwenKeyClear(model) { return nativeJob('qwenKeyClear', String(model || '')); },
+    socialCall(op) { return socialJob('socialCall', JSON.stringify(op || { op: 'status' })); },
+    socialConnect(platform) { return socialJob('socialConnect', String(platform || '')); },
+    socialDisconnect(platform) { return socialJob('socialDisconnect', String(platform || '')); },
+    socialReview(actionId) { return socialJob('socialReview', String(actionId || '')); },
     status() { try { return JSON.parse(N.status()); } catch (e) { return { ready: false }; } },
     send(req, o) {
       return new Promise((res, rej) => {

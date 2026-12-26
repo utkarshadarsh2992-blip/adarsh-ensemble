@@ -37,6 +37,31 @@ from config import PROVIDERS, ModelSpec
 _THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 _OPEN_THINK_RE = re.compile(r"<think>.*$", re.DOTALL)
 
+# Content writers may wait for a provider to queue and finish indefinitely, but
+# connection establishment, upload, and pool acquisition remain bounded.  This
+# is intentionally local to the opt-in chat_single path; ordinary model calls
+# still use their configured response timeout.
+_CONTENT_CONNECT_TIMEOUT_S = 15.0
+_CONTENT_WRITE_TIMEOUT_S = 60.0
+_CONTENT_POOL_TIMEOUT_S = 30.0
+_CONTENT_RECIPROCAL_FALLBACKS = {
+    "kimi-k3.1-pro": "gemini-3.8-flash",
+    "gemini-3.8-flash": "kimi-k3.1-pro",
+}
+_CONTENT_IDENTITIES = {
+    "kimi-k3.1-pro": ("nvidia", "moonshotai/kimi-k3.1-pro"),
+    "gemini-3.8-flash": ("gemini", "gemini-3.8-flash"),
+}
+
+
+def _content_transport_timeout() -> httpx.Timeout:
+    return httpx.Timeout(
+        None,
+        connect=_CONTENT_CONNECT_TIMEOUT_S,
+        write=_CONTENT_WRITE_TIMEOUT_S,
+        pool=_CONTENT_POOL_TIMEOUT_S,
+    )
+
 _CONCURRENCY = {"openrouter": 4, "groq": 4, "gemini": 6, "cloudflare": 3, "nvidia": 3,
                 "qwen27": 2, "qwen35": 2}  # parallel requests per provider
 _sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
@@ -44,6 +69,19 @@ _sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 class LLMError(Exception):
     pass
+
+
+class KeySlotsExhausted(LLMError):
+    """All explicitly known key slots for one selected model were unavailable.
+
+    This is deliberately structured so content fallback never has to inspect a provider
+    error string.  Ordinary callers continue to receive the existing ``LLMError`` shape.
+    """
+    def __init__(self, label: str, reasons: dict[str, str], *, fallbackable: bool = True):
+        self.label = label
+        self.reasons = dict(reasons)
+        self.fallbackable = bool(fallbackable)
+        super().__init__(f"{label}: selected model key slots exhausted: {self.reasons}")
 
 
 class _Skip(Exception):
@@ -54,12 +92,13 @@ class _Skip(Exception):
     whole_model: the failure belongs to the MODEL, not to this key (its other keys would fail the same way).
     boost:       legacy reasoning-planner state for the model's NEXT key; no output limit is put on the wire."""
     def __init__(self, reason: str, retry: bool = True, retry_in: float | None = None, whole_model: bool = False,
-                 boost: tuple | None = None):
+                 boost: tuple | None = None, fallbackable: bool = True):
         super().__init__(reason)
         self.retry = retry
         self.retry_in = retry_in
         self.whole_model = whole_model
         self.boost = boost
+        self.fallbackable = fallbackable
 
 
 def _sem(provider: str) -> asyncio.Semaphore:
@@ -155,7 +194,7 @@ def make_client(**kwargs) -> httpx.AsyncClient:
 _NOT_COPIED = {"content-encoding", "content-length", "transfer-encoding", "content-type"}
 
 
-async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: float,
+async def _post_stream(client, url: str, payload: dict, headers: dict, timeout,
                        include_reasoning: bool = False):
     """POST with stream=true, then hand back ONE normal response, as if stream had been false.
 
@@ -163,16 +202,17 @@ async def _post_stream(client, url: str, payload: dict, headers: dict, timeout: 
     collected separately; content is never inferred to be reasoning.
     finish_reason, usage and an error event are kept. A non-200 or a server that ignored stream=true and sent JSON
     is returned as it came. A stream that just stops (no finish_reason, no [DONE]) is a broken connection, not a
-    short answer: it raises like any other network error. `timeout` still bounds every silent gap; callers also
-    apply a hard elapsed deadline to the whole model attempt."""
-    deadline = time.monotonic() + max(2 * timeout, 60.0)
+    short answer: it raises like any other network error. Ordinary calls retain their read-gap and elapsed
+    deadlines; the opt-in content timeout has ``read=None`` and therefore keeps only connect/write/pool limits."""
+    read_timeout = timeout.read if isinstance(timeout, httpx.Timeout) else timeout
+    deadline = None if read_timeout is None else time.monotonic() + max(2 * read_timeout, 60.0)
     async with client.stream("POST", url, json={**payload, "stream": True}, headers=headers, timeout=timeout) as r:
         if r.status_code != 200 or "text/event-stream" not in r.headers.get("content-type", ""):
             await r.aread()
             return r
         parts, reasoning_parts, finish, usage, err, done = [], [], None, None, None, False
         async for line in r.aiter_lines():
-            if time.monotonic() > deadline:
+            if deadline is not None and time.monotonic() > deadline:
                 raise httpx.ReadTimeout("answer still streaming at the deadline")
             if not line.startswith("data:"):
                 continue  # blank separators and ": keep-alive" comments
@@ -403,10 +443,12 @@ def _think_retry(spec, extra: dict, max_tokens: int | None, est: int, tpm: int, 
 
 async def _try_model(client, spec, messages, temperature, max_tokens, timeout, retries, boost=None,
                      require_complete: bool = False, strict_options: bool = False,
-                     include_reasoning: bool = False) -> str | dict:
+                     include_reasoning: bool = False, tools: list[dict] | None = None) -> str | dict:
     """Return answer text, or raise _Skip(reason). The legacy boost state adjusts reasoning planning only; it does not
-    send a provider output ceiling. An empty response is not retried again in the same model attempt."""
+    send a provider output ceiling. Non-empty ``tools`` uses the non-streaming OpenAI-compatible path and returns a
+    structured result. An empty response is not retried again in the same model attempt."""
     messages = _messages_for_provider(messages, spec.provider)
+    tools_present = bool(tools)
     ok, why = health.available(spec)
     if not ok:
         raise _Skip(why)
@@ -445,7 +487,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
 
     msgs = messages
     attempts, recovered, think_retried = 0, False, bool(boost)
-    ollama_chat = (spec.provider == "open_models_server"
+    ollama_chat = (not tools_present and spec.provider == "open_models_server"
                    and getattr(config, "OPEN_MODELS_SERVER_PROTOCOL", "openai") == "ollama_chat")
     if ollama_chat:
         url = base_url
@@ -463,6 +505,11 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 payload["model"] = spec.model
         else:
             payload = {"model": spec.model, "messages": msgs, **extra}
+            if tools_present:
+                # Keep the caller's exact OpenAI function descriptors intact. Tool calls must never be streamed:
+                # the parent validates names/arguments and applies its own bounds after receiving this raw list.
+                payload["tools"] = tools
+                payload["stream"] = False
             if temperature is not None:
                 payload["temperature"] = temperature
             # Ignore legacy per-role budgets and Controller extras: output length is
@@ -559,7 +606,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 finish = data["choices"][0].get("finish_reason")
             except (KeyError, IndexError, TypeError, AttributeError):
                 health.fail(spec, 30)
-                raise _Skip("malformed response", retry=False)
+                raise _Skip("malformed response", retry=False, fallbackable=False)
             if not include_reasoning:
                 text = _OPEN_THINK_RE.sub("", _THINK_RE.sub("", text)).strip()
             token_limited = str(finish or "").strip().lower() in {
@@ -567,7 +614,20 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             }
             if require_complete and text and token_limited:
                 health.fail(spec, 15)
-                raise _Skip("incomplete answer (provider/model output limit reached)", retry=False, whole_model=True)
+                raise _Skip("incomplete answer (provider/model output limit reached)", retry=False,
+                            whole_model=True, fallbackable=False)
+            raw_tool_calls = message.get("tool_calls")
+            tool_calls = raw_tool_calls if isinstance(raw_tool_calls, list) else []
+            if tools_present and tool_calls:
+                usage = (data.get("usage") or {}) if isinstance(data, dict) else {}
+                tokens = usage.get("total_tokens") or (_est_tokens(msgs) + len(text) // 3)
+                health.success(spec, int(tokens))
+                if strict_options and token_limited:
+                    text += "\n\n[Incomplete: provider/model output limit reached.]"
+                result = {"text": text, "tool_calls": tool_calls, "finish_reason": finish}
+                if include_reasoning and isinstance(reasoning, str) and reasoning.strip():
+                    result["reasoning"] = reasoning
+                return result
             if not text:
                 if finish == "length" and not think_retried and not strict_options:
                     nxt = _think_retry(spec, extra, max_tokens, _est_tokens(msgs), tpm, recovered)
@@ -592,6 +652,11 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             health.success(spec, int(tokens))
             if strict_options and token_limited:
                 text += "\n\n[Incomplete: provider/model output limit reached.]"
+            if tools_present:
+                result = {"text": text, "tool_calls": [], "finish_reason": finish}
+                if include_reasoning and isinstance(reasoning, str) and reasoning.strip():
+                    result["reasoning"] = reasoning
+                return result
             if include_reasoning:
                 result = {"text": text}
                 if isinstance(reasoning, str) and reasoning.strip():
@@ -615,7 +680,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
             health.cooldown(spec, 3600)
             raise _Skip(f"forbidden: {_error_text(data, r)}", retry=False)
         if code == 413:
-            raise _Skip("request too large", retry=False)
+            raise _Skip("request too large", retry=False, fallbackable=False)
         if code == 404 or (code in (400, 410, 422) and _model_gone(data, r)):
             why = f"model not found: {_error_text(data, r)}"
             health.model_gone(spec, why)  # every key of this model, saved: not called again until tomorrow
@@ -625,7 +690,7 @@ async def _try_model(client, spec, messages, temperature, max_tokens, timeout, r
                 recovered, extra, msgs = True, {}, _merge_system(messages)
                 continue
             health.fail(spec, 60)
-            raise _Skip(f"bad request: {_error_text(data, r)}", retry=False)
+            raise _Skip(f"bad request: {_error_text(data, r)}", retry=False, fallbackable=False)
         # 408 / 5xx / anything else
         if code in (408, 502, 503, 504):
             health.provider_error(spec.provider, slot)
@@ -803,41 +868,105 @@ async def chat_single(
     require_complete: bool = False,
     respect_model_timeout: bool = False,
     include_reasoning: bool = False,
+    tools: list[dict] | None = None,
+    unlimited_response_wait: bool = False,
+    allow_reciprocal_fallback: bool = True,
 ) -> str | dict:
     """Call exactly ``spec``; only configured keys of that same provider/model may rotate.
 
     This is intentionally separate from :func:`chat`: the open-models picker has
-    already selected one current registry alias and must fail rather than using
-    ``_enabled_chain``'s disabled-chain substitutes or a cross-provider fallback.
-    The actual attempt still goes through ``_try_model`` so health, quota,
-    accounting, cancellation, keep-alive, and timeout behavior remain shared.
+    already selected one current registry alias and normally must fail rather than
+    using ``_enabled_chain``'s disabled-chain substitutes or a cross-provider
+    fallback.  The opt-in content mode is the sole exception: it rotates all
+    three known slots of the exact selected Kimi/Gemini alias, then makes at most
+    one reciprocal switch after a structured key exhaustion.  Its response wait
+    is unlimited, while connect/write/pool transport phases remain finite.
     """
+    tools_present = bool(tools)
     if spec.fallbacks:
         raise LLMError("strict single-model calls cannot carry fallbacks")
     alias = config.base_label(spec.label)
     current = config.REGISTRY.get(alias)
     disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
-    if current is None or alias in disabled:
+    disabled_providers = getattr(config, "DISABLED_PROVIDERS", frozenset()) or frozenset()
+    if current is None or alias in disabled or current.provider in disabled_providers:
         raise LLMError(f"{alias}: selected model is missing or disabled")
     if current.provider != spec.provider or current.model != spec.model:
         raise LLMError(f"{alias}: selected model changed in the current Controller registry")
     # Rebuild only the exact selected spec, never a replacement from
     # DISABLED_SUBSTITUTES.  Preserve Controller-provided extras and role.
     exact = replace(current, label=alias, role=spec.role or "open_models", fallbacks=(), key_slot=spec.key_slot)
-    mode_limit = config.active_mode_timeout()
-    if mode_limit is not None:
-        budget = mode_limit if budget is None else min(float(budget), mode_limit)
-    chain = expand_keys([exact])
+    content_mode = bool(unlimited_response_wait)
+    if content_mode and alias not in _CONTENT_RECIPROCAL_FALLBACKS:
+        raise LLMError(f"{alias}: unlimited response wait is only available for the content agents")
+    if content_mode and (exact.provider, exact.model) != _CONTENT_IDENTITIES[alias]:
+        raise LLMError(f"{alias}: content model identity changed; no substitute was called")
+    if not content_mode:
+        mode_limit = config.active_mode_timeout()
+        if mode_limit is not None:
+            budget = mode_limit if budget is None else min(float(budget), mode_limit)
+    if content_mode:
+        # Include absent slots as explicit, structured unavailable candidates.  This
+        # records all known slots and prevents a configured slot from being skipped
+        # merely because another slot is present.
+        chain = [config.keyed(exact, slot) for slot in range(1, config.KEY_SLOTS + 1)]
+        fallback_start = len(chain)
+        fallback_alias = _CONTENT_RECIPROCAL_FALLBACKS.get(alias) if allow_reciprocal_fallback else None
+        fallback_blocked_reason = ""
+        fallback_spec = None
+        if fallback_alias:
+            candidate = config.REGISTRY.get(fallback_alias)
+            disabled = getattr(config, "DISABLED_LABELS", frozenset()) or frozenset()
+            disabled_providers = getattr(config, "DISABLED_PROVIDERS", frozenset()) or frozenset()
+            if candidate is None:
+                fallback_blocked_reason = "reciprocal fallback alias is missing from the current registry"
+            elif (candidate.provider, candidate.model) != _CONTENT_IDENTITIES[fallback_alias]:
+                fallback_blocked_reason = "reciprocal fallback identity changed; no substitute allowed"
+            elif config.base_label(candidate.label) in disabled or candidate.provider in disabled_providers:
+                fallback_blocked_reason = "reciprocal fallback is disabled by the current model policy"
+            elif candidate.provider not in config.PROVIDERS or not config.PROVIDERS[candidate.provider].slots():
+                fallback_blocked_reason = "reciprocal fallback has no configured API key"
+            else:
+                fallback_spec = replace(candidate, role=exact.role, fallbacks=())
+                chain.extend(config.keyed(fallback_spec, slot) for slot in range(1, config.KEY_SLOTS + 1))
+    else:
+        chain = expand_keys([exact])
+        fallback_start = len(chain)
+        fallback_alias = None
+        fallback_blocked_reason = ""
+        fallback_spec = None
     reasons: dict[str, str] = {}
     dead: set[str] = set()
     boosts: dict[str, tuple] = {}
     started = time.perf_counter()
-    for round_no in range(2):
+    switched = False
+    primary_fallbackable = True
+    rounds = 1 if content_mode else 2
+    for round_no in range(rounds):
         hints: list[float] = []
         for index, candidate in enumerate(chain):
             if candidate.label in dead:
                 continue
-            if budget and time.perf_counter() - started > budget:
+            if content_mode and index == fallback_start:
+                if not primary_fallbackable:
+                    break
+                if fallback_alias and fallback_spec is not None:
+                    latest = config.REGISTRY.get(fallback_alias)
+                    if (latest is None or latest.provider != fallback_spec.provider or latest.model != fallback_spec.model
+                            or config.base_label(latest.label) in (getattr(config, "DISABLED_LABELS", frozenset()) or frozenset())
+                            or latest.provider in (getattr(config, "DISABLED_PROVIDERS", frozenset()) or frozenset())
+                            or latest.provider not in config.PROVIDERS
+                            or not config.PROVIDERS[latest.provider].slots()):
+                        reasons[fallback_alias] = "reciprocal fallback changed, disabled, or has no configured API key"
+                        break
+                    fallback_spec = replace(latest, role=exact.role, fallbacks=())
+                    chain[fallback_start:] = [config.keyed(fallback_spec, slot)
+                                              for slot in range(1, config.KEY_SLOTS + 1)]
+                if fallback_blocked_reason:
+                    reasons[fallback_alias or "reciprocal-fallback"] = fallback_blocked_reason
+                    break
+                switched = True
+            if not content_mode and budget and time.perf_counter() - started > budget:
                 reasons[candidate.label] = "time budget used up"
                 break
             config.emit_call({"t": "try", "stage": health.stage(), "model": candidate.label,
@@ -848,23 +977,39 @@ async def chat_single(
                                    and config.base_label(next_candidate.label) == config.base_label(candidate.label)
                                    and next_candidate.provider == candidate.provider
                                    and next_candidate.model == candidate.model)
-                limit = timeout if timeout is not None else config.model_timeout(candidate)
-                if respect_model_timeout:
-                    limit = min(float(limit), config.model_timeout(candidate))
-                mode_limit = config.active_mode_timeout()
-                if mode_limit is not None:
-                    limit = min(float(limit), mode_limit)
-                if budget:
-                    limit = min(float(limit), max(0.001, float(budget) - (time.perf_counter() - started)))
-                async with asyncio.timeout(limit):
+                if content_mode:
+                    limit = _content_transport_timeout()
+                else:
+                    limit = timeout if timeout is not None else config.model_timeout(candidate)
+                    if respect_model_timeout:
+                        limit = min(float(limit), config.model_timeout(candidate))
+                    mode_limit = config.active_mode_timeout()
+                    if mode_limit is not None:
+                        limit = min(float(limit), mode_limit)
+                    if budget:
+                        limit = min(float(limit), max(0.001, float(budget) - (time.perf_counter() - started)))
+                try_kwargs = {
+                    "require_complete": require_complete,
+                    "strict_options": True,
+                    "include_reasoning": include_reasoning,
+                }
+                if tools_present:
+                    try_kwargs["tools"] = tools
+                if content_mode:
                     text = await _try_model(
                         client, candidate, messages, temperature, max_tokens, limit,
                         0 if same_model_next else retries, boosts.get(config.base_label(candidate.label)),
-                        require_complete=require_complete, strict_options=True,
-                        include_reasoning=include_reasoning,
+                        **try_kwargs,
                     )
+                else:
+                    async with asyncio.timeout(limit):
+                        text = await _try_model(
+                            client, candidate, messages, temperature, max_tokens, limit,
+                            0 if same_model_next else retries, boosts.get(config.base_label(candidate.label)),
+                            **try_kwargs,
+                        )
             except TimeoutError:
-                reason = f"attempt timed out after {limit:g}s"
+                reason = "network operation timed out" if content_mode else f"attempt timed out after {limit:g}s"
                 reasons[candidate.label] = reason
                 dead.add(candidate.label)
                 health.fail(candidate, 30)
@@ -873,13 +1018,17 @@ async def chat_single(
                 continue
             except _Skip as exc:
                 reasons[candidate.label] = str(exc)
+                if index < fallback_start:
+                    primary_fallbackable = primary_fallbackable and exc.fallbackable
                 config.emit_call({"t": "fail", "stage": health.stage(), "model": candidate.label,
                                   "provider": candidate.provider, "why": str(exc)})
                 if not exc.retry:
                     dead.add(candidate.label)
                     if exc.whole_model:
-                        dead.update(c.label for c in chain
-                                    if config.base_label(c.label) == config.base_label(candidate.label))
+                        for affected in chain:
+                            if config.base_label(affected.label) == config.base_label(candidate.label):
+                                dead.add(affected.label)
+                                reasons.setdefault(affected.label, "whole-model unavailable: " + str(exc))
                     elif exc.boost:
                         boosts[config.base_label(candidate.label)] = exc.boost
                 elif exc.retry_in is not None:
@@ -891,8 +1040,19 @@ async def chat_single(
             config.emit_call({"t": "ok", "stage": health.stage(), "model": candidate.label,
                               "provider": candidate.provider, "asked": exact.label,
                               "secs": round(time.perf_counter() - started, 1)})
+            if content_mode:
+                if isinstance(text, dict):
+                    out = dict(text)
+                else:
+                    out = {"text": text}
+                out.update({"used": config.base_label(candidate.label), "provider": candidate.provider,
+                            "model": candidate.model,
+                            "fallback": bool(switched), "fallback_from": exact.label if switched else None})
+                return out
+            if tools_present:
+                return text
             return text if include_reasoning else answer_text
-        if round_no == 0:
+        if not content_mode and round_no == 0:
             waits = [w for w in [health.wait_hint([c for c in chain if c.label not in dead]), *hints]
                      if w is not None]
             wait = min(waits) if waits else None
@@ -904,6 +1064,10 @@ async def chat_single(
     health.trace_add(exact, exact, False, messages=messages, secs=time.perf_counter() - started, skips=reasons)
     config.emit_call({"t": "dead", "stage": health.stage(), "model": exact.label,
                       "provider": exact.provider, "why": "selected model could not answer"})
+    if content_mode:
+        if fallback_blocked_reason and fallback_alias:
+            reasons.setdefault(fallback_alias, fallback_blocked_reason)
+        raise KeySlotsExhausted(exact.label, reasons, fallbackable=primary_fallbackable and not switched)
     if reasons and all("timed out" in reason for reason in reasons.values()):
         raise LLMError(f"{exact.label}: selected model timed out on its configured keys; no other model was called: {reasons}")
     raise LLMError(f"{exact.role or exact.label}: selected model could not answer: {reasons}")

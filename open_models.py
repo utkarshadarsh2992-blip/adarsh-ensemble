@@ -1,8 +1,8 @@
 """API/server side of the separate ``open_models`` chat mode.
 
-This module is intentionally narrow.  The offline backend belongs to the native
-bridge; Python never imports a local runtime and never falls back from offline to
-an API model.  API discovery is a projection of the current Controller-rebuilt
+This module is intentionally narrow. The offline model mode is removed; Python
+never imports a local runtime or falls back from an offline request to an API
+model. API discovery is a projection of the current Controller-rebuilt
 ``config.REGISTRY`` for Controller models, with an optional bounded live listing
 from the explicitly configured self-hosted OpenAI-compatible server.
 """
@@ -49,8 +49,8 @@ def _error(message: str, *, code: str = "invalid_request") -> dict:
 def _local_only() -> dict:
     return {
         "ok": False,
-        "code": "local_only",
-        "error": "Open Models offline mode runs locally on the phone; it is not handled by Python or the API server.",
+        "code": "offline_removed",
+        "error": "Offline model mode has been removed. Choose an API model in Standard chat; no substitute was called.",
     }
 
 

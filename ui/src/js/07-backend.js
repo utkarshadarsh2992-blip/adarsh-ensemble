@@ -220,7 +220,7 @@ const Backend = (() => {
     tts(req, ms, signal) { const b = impl(); return b && b.tts ? b.tts(req, ms, signal) : Promise.resolve(null); },
     send(req, o) {
       const open = req && req.mode === 'open_models' && req.open_models;
-      if (open && open.backend === 'offline' && !this.isNative()) return Promise.reject(new Error('Offline Open Models run only in the Android app; no network request was made.'));
+      if (open && open.backend === 'offline') return Promise.reject(new Error('Offline Open Models mode has been removed; switch to Standard. No model request was made.'));
       req.abilities = enabledAbilities(); req.lang = S.settings.lang;
       if (!open && S.philosophy && req.philosophy === undefined && req.text) req.philosophy = String(S.philosophy).slice(0, 3000);
       if (open) { delete req.app_context; delete req.philosophy; delete req.truth; delete req.learn; delete req.briefing; }
@@ -258,6 +258,22 @@ const Backend = (() => {
     qwenKeyClear(model) {
       const b = custom();
       return b && b.qwenKeyClear ? b.qwenKeyClear(String(model || '')) : Promise.resolve({ ok: false, error: 'Secure Qwen-key setup is available in the Android app.' });
+    },
+    socialCall(op) {
+      const b = custom();
+      return b && b.native && b.socialCall ? b.socialCall(op || { op: 'status' }) : Promise.resolve({ ok: false, error: 'Content accounts are available in the Android app; no remote request was sent.' });
+    },
+    socialConnect(platform) {
+      const b = custom();
+      return b && b.native && b.socialConnect ? b.socialConnect(String(platform || '')) : Promise.resolve({ ok: false, error: 'Secure account connection needs the Android app.' });
+    },
+    socialDisconnect(platform) {
+      const b = custom();
+      return b && b.native && b.socialDisconnect ? b.socialDisconnect(String(platform || '')) : Promise.resolve({ ok: false, error: 'Account controls need the Android app.' });
+    },
+    socialReview(actionId) {
+      const b = custom();
+      return b && b.native && b.socialReview ? b.socialReview(String(actionId || '')) : Promise.resolve({ ok: false, error: 'Publishing approval requires the native Android dialog.' });
     },
     async site(op, o) {
       if (!this.isNative()) return HttpBackend.site();

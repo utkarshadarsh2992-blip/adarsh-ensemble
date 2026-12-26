@@ -1,0 +1,36 @@
+{
+  "video_slug": "gps-clock",
+  "channel": "@Knowledgee_hubs",
+  "account_id": "demo-youtube-id",
+  "primary_format": "long_form",
+  "platform": "long_form",
+  "pillar_id": 7,
+  "topic": "Why a GPS receiver needs precise time",
+  "audience": "Hinglish-speaking students who use maps daily",
+  "promise": "Explain how a tiny clock error can change a distance estimate.",
+  "payoff": "One worked light-travel example, then the role of receiver clock correction.",
+  "format_reason": "Choose depth over the default Short to separate one range error from the final location fix.",
+  "research_notes": "Evergreen concept; no trend lift assumed. Check the worked example and clock-bias caveat against technical sources.",
+  "duration_sec": 510,
+  "target_duration": 510,
+  "short_adaptation": "Answer one question: why does a signal timing error change apparent distance? Show the conversion and distinguish range from position.",
+  "experiment": {
+    "change": "Show the worked example before background context.",
+    "baseline": "No matched baseline yet; collect similar organic uploads.",
+    "kpi": "First 30-second retention within Browse where available",
+    "guardrail": "Average view duration",
+    "window": "72 hours from publication"
+  },
+  "reference_links": [
+    "https://www.gps.gov/"
+  ],
+  "learning_constraints": [],
+  "handoffs": {
+    "agent2": "Write and fact-check the mechanism and label approximations; return timed beats, script KQE and claim evidence.",
+    "agent3": "Make the time versus distance comparison clear; return asset manifest, cover choice and visual KQE.",
+    "agent4": "Keep the timing example legible; return final cut, exact chapter starts, duration and video KQE."
+  },
+  "schema_version": "2.0",
+  "tolerance": 0.1,
+  "visual_promise": "Explain how a tiny clock error can change a distance estimate."
+}

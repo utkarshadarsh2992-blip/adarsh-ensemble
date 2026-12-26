@@ -416,7 +416,7 @@ const Voice = (() => {
   let sourceBox = null, sourceBtn = null, sourceList = null, sourceOpen = false;
   const active = token => openFlag && token === session;
   const LABEL = { idle: 'Tap to talk', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', connecting: 'Connecting…', live: 'Live · just speak' };
-  let liveOn = false, wakeLive = false, liveUser = '', liveModel = '', offlineVoice = false;
+  let liveOn = false, wakeLive = false, liveUser = '', liveModel = '';
   let liveConnected = false, liveRole = 'main', cameraState = 'off', cameraMessage = '', cameraRequested = false;
   const setState = (s) => { el.dataset.state = s; stateEl.textContent = LABEL[s] || s; if (micBtn) { const lbl = liveOn ? (s === 'speaking' ? 'Interrupt' : 'Live · bolo') : s === 'listening' ? 'Stop' : s === 'speaking' ? 'Interrupt' : s === 'thinking' ? 'Thinking' : 'Talk'; micLbl.textContent = lbl; micBtn.setAttribute('aria-label', lbl); micBtn.setAttribute('aria-disabled', String(liveOn && s !== 'speaking')); } };
   const cameraNative = () => { const n = window.AdarshNative; return !!(Live.native() && n && typeof n.liveCameraStart === 'function' && typeof n.liveCameraStop === 'function'); };
@@ -556,16 +556,13 @@ const Voice = (() => {
         setGoogleLive(S.settings.adarshLive !== true);
       } }
     }, icon('sparkle', 's'), 'Google Live');
-    if (offlineVoice) glBtn.hidden = true;
     cameraBtn = h('button', {
       class: 'chipbtn camera-toggle', type: 'button', 'aria-pressed': 'false', 'aria-disabled': 'true',
       'aria-label': 'Turn camera on', disabled: true, title: 'Start Gemini Live to use the camera',
       on: { click: toggleCamera }
     }, 'Camera');
-    if (offlineVoice) cameraBtn.hidden = true;
     flipBtn = h('button', { class: 'chipbtn camera-flip', type: 'button', 'aria-label': 'Switch front/back camera', title: 'Front / back camera', hidden: true, on: { click: flipCamera } }, icon('refresh', 's'), 'Flip');
     cameraStatus = h('p', { class: 'camera-status', 'aria-live': 'polite' }, '');
-    if (offlineVoice) cameraStatus.hidden = true;
     sourceOpen = false;
     sourceBtn = h('button', { class: 'chipbtn live-source-toggle', 'aria-expanded': 'false', 'aria-controls': 'live-source-list', on: { click: () => {
       sourceOpen = !sourceOpen; sourceList.hidden = !sourceOpen; sourceBtn.setAttribute('aria-expanded', String(sourceOpen));
@@ -583,11 +580,10 @@ const Voice = (() => {
         h('div', { class: 'v-dock' }, micBtn, glBtn)));
     refreshCameraControls();
   }
-  const tagText = () => offlineVoice ? ('OPEN MODELS · OFFLINE' + (TTS.offlineOk() ? '' : ' · text only')) : ((S.settings.adarshLive || wakeLive) && Live.native() ? 'ADARSH LIVE' : 'VOICE') + ' · ' + S.settings.lang + (TTS.ok() ? '' : ' · no speech output');
+  const tagText = () => ((S.settings.adarshLive || wakeLive) && Live.native() ? 'ADARSH LIVE' : 'VOICE') + ' · ' + S.settings.lang + (TTS.ok() ? '' : ' · no speech output');
   /* Flip between Google Live and the normal listen -> answer -> speak loop without closing the screen.
      Whatever the old mode was doing (listening, speaking, a live socket) stops first. */
   function setGoogleLive(v) {
-    if (offlineVoice) return;
     wakeLive = false;
     S.settings.adarshLive = v === true; save();
     stopCamera(); liveConnected = false; liveRole = 'main';
@@ -611,29 +607,27 @@ const Voice = (() => {
   /* opts.listen: coming back from the background session, so start listening right away */
   function open(opts = {}) {
     const offlineMode = typeof Modes !== 'undefined' && Modes.current().id === 'open_models';
-    if (offlineMode && !OpenModels.voiceReady(OpenModels.offlineSnapshot())) { toast('Pehle Open Models mein Offline model select aur load karein.'); return; }
-    if (offlineMode && BackgroundVoice.active()) BackgroundVoice.stop('Offline Open Models voice selected.');
-    else if (BackgroundVoice.active()) return BackgroundVoice.open();
-    if (openFlag) return; offlineVoice = offlineMode; wakeLive = !offlineVoice && opts.wakeWord === true; liveConnected = false; liveRole = 'main'; cameraState = 'off'; cameraMessage = ''; cameraRequested = false; WakeWord.pause('voice'); session++; openFlag = true; if (opts.listen && STT.supported()) handsfree = true; build(); el.classList.toggle('wake-mini', opts.wakeWord === true); el.hidden = false; setState('idle');
-    caption('', offlineVoice ? (opts.listen ? 'Local model ready. Bolo, main sun raha hoon.' : 'Local voice ready. Tap and speak, or type below.') : STT.supported() ? (opts.listen ? 'Wapas app mein. Bolo, main sun raha hoon.' : 'Tap the orb and speak. Hindi, English or Hinglish.') : 'Speech input isn’t available in this browser. Type below, replies can still be spoken.');
+    if (offlineMode) { toast('Offline model voice is no longer available. Switched to Standard.'); S.settings.mode = 'standard'; save(); return; }
+    if (BackgroundVoice.active()) return BackgroundVoice.open();
+    if (openFlag) return; wakeLive = opts.wakeWord === true; liveConnected = false; liveRole = 'main'; cameraState = 'off'; cameraMessage = ''; cameraRequested = false; WakeWord.pause('voice'); session++; openFlag = true; if (opts.listen && STT.supported()) handsfree = true; build(); el.classList.toggle('wake-mini', opts.wakeWord === true); el.hidden = false; setState('idle');
+    caption('', STT.supported() ? (opts.listen ? 'Wapas app mein. Bolo, main sun raha hoon.' : 'Tap the orb and speak. Hindi, English or Hinglish.') : 'Speech input isn’t available in this browser. Type below, replies can still be spoken.');
     document.addEventListener('keydown', onEsc);
-    if (!offlineVoice) BackgroundVoice.arm();
+    BackgroundVoice.arm();
     if (opts.wakeWord === true) {
       /* Hey Adarsh: Google Live first; if Live cannot start, the normal listen -> answer -> speak loop answers. */
-      if (!offlineVoice && Live.native() && startLive()) return;
+      if (Live.native() && startLive()) return;
       wakeLive = false;
       if (tagEl) tagEl.textContent = tagText();
       if (STT.supported()) { caption('', 'Haan Sir, bolo — main sun raha hoon.'); listen(); }
       else toast('Voice input is phone par available nahi; type karke poochho');
       return;
     }
-    if (!offlineVoice && S.settings.adarshLive && Live.native()) { if (startLive()) return; }   // only the separate Google Live mode can open its cloud socket
+    if (S.settings.adarshLive && Live.native()) { if (startLive()) return; }   // only the separate Google Live mode can open its cloud socket
     if (opts.listen && STT.supported()) listen();
   }
   /* One Live session per screen: audio is only captured while this screen is visible. Any failure returns false so
      the caller can use the proven listen -> answer -> speak loop instead. */
   function startLive() {
-    if (offlineVoice) return false;
     const token = session;
     const holdOnLiveFailure = wakeLive;
     liveUser = ''; liveModel = ''; liveConnected = false; liveRole = 'main'; refreshCameraControls();
@@ -709,10 +703,10 @@ const Voice = (() => {
   /* opts.keepBackground: the phone already moved this conversation to the background session */
   function close(opts = {}) {
     if (!openFlag) return; openFlag = false; session++;
-    if (!offlineVoice && !opts.keepBackground) BackgroundVoice.disarm();
+    if (!opts.keepBackground) BackgroundVoice.disarm();
     if (releaseAsk) releaseAsk(''); if (releasePrompt) releasePrompt();
-    stopCamera(); liveConnected = false; liveRole = 'main'; liveOn = false; wakeLive = false; if (capRev) capRev.stop(); capRev = null; if (!offlineVoice) Live.stop(); el.classList.remove('wake-mini');
-    STT.stop(); TTS.stop(); el.hidden = true; document.removeEventListener('keydown', onEsc); WakeWord.resume('voice'); offlineVoice = false;
+    stopCamera(); liveConnected = false; liveRole = 'main'; liveOn = false; wakeLive = false; if (capRev) capRev.stop(); capRev = null; Live.stop(); el.classList.remove('wake-mini');
+    STT.stop(); TTS.stop(); el.hidden = true; document.removeEventListener('keydown', onEsc); WakeWord.resume('voice');
   }
   const onEsc = (e) => { if (e.key === 'Escape') close(); };
   function toggle() {
@@ -728,7 +722,7 @@ const Voice = (() => {
   }
   function listen() {
     let text = ''; const token = session;
-    const ok = STT.start({ offlineOnly: offlineVoice,
+    const ok = STT.start({
       onPartial: (t) => { if (active(token)) caption((text + ' ' + t).trim()); },
       onFinal: (t) => { if (active(token)) { text = (text + t).trim(); caption(text); } },
       onEnd: () => { if (!active(token)) return; if (text) say(text); else setState('idle'); },
@@ -759,7 +753,7 @@ const Voice = (() => {
       const fin = () => { if (done) return; done = true; clearTimeout(timer); releasePrompt = null; resolve(); };
       releasePrompt = fin;
       if (!active(token)) return fin();
-      (offlineVoice ? TTS.speakOffline : TTS.speak).call(TTS, text, fin, () => { if (active(token)) { setState('speaking'); capPace(); } });
+      TTS.speak(text, fin, () => { if (active(token)) { setState('speaking'); capPace(); } });
     });
   }
   function askOnce(ms, token) {
@@ -768,7 +762,7 @@ const Voice = (() => {
       let got = '', done = false, timer;
       const fin = (v) => { if (done) return; done = true; clearTimeout(timer); releaseAsk = null; try { STT.stop(); } catch (e) {} resolve(v); };
       releaseAsk = fin;
-      const ok = STT.start({ offlineOnly: offlineVoice,
+      const ok = STT.start({
         onPartial: (t) => { if (active(token)) caption(t); },
         onFinal: (t) => { if (active(token)) got = (got + ' ' + t).trim(); },
         onEnd: () => fin(got),
@@ -785,9 +779,8 @@ const Voice = (() => {
     const token = ++session, collected = [];
     setState('thinking'); caption(text);
     const un = Bus.on('reply', ({ msg }) => collected.push(msg.reply));
-    try { await Chat.submit(text, offlineVoice ? { voice: true, localVoice: true } : { voice: true }); } finally { un(); }   // localVoice pins every turn to the selected offline GGUF
-    if (offlineVoice) showLiveSources(collected.flatMap(r => Array.isArray(r && r.sources) ? r.sources : []));
-    if (openFlag && !offlineVoice) BackgroundVoice.arm();   // only Standard voice arms the API-backed background session
+    try { await Chat.submit(text, { voice: true }); } finally { un(); }
+    if (openFlag) BackgroundVoice.arm();
     if (!active(token)) return;
     if (!collected.length) { caption(text, 'Message send nahi hua. Chat mein source/connection check karo.'); setState('idle'); return; }
     const structured = collected.find(r => r.type === 'ask' || r.type === 'approve');
@@ -796,9 +789,9 @@ const Voice = (() => {
     if (risky.length) {   // "Sir, message bhejne se pehle confirm chahiye. Haan bolo to kar dunga."
       const a = risky[0];
       const q = 'Sir, ' + ((a.steps.find(s => s.risk !== 'safe') || {}).detail || 'ye kaam') + ' ke liye confirm chahiye. Haan bolo to kar dunga.';
-      if (speakOn && (offlineVoice ? TTS.offlineOk() : TTS.ok())) capHold();
+      if (speakOn && TTS.ok()) capHold();
       caption(text, q);
-      if (speakOn && (offlineVoice ? TTS.offlineOk() : TTS.ok())) { await prompt(q, token); capFlush(); }
+      if (speakOn && TTS.ok()) { await prompt(q, token); capFlush(); }
       if (!active(token)) return;
       const ans = (await askOnce(7000, token)).trim().replace(/[.!?।]+$/g, '').toLowerCase();
       if (!active(token)) return;
@@ -811,25 +804,21 @@ const Voice = (() => {
     }
     if (!active(token)) return;
     const spoken = collected.map(r => (r && r.type === 'text' ? voiceText(r.text) : speechOf(r))).filter(Boolean).join(' ');
-    const audible = !!(speakOn && spoken && (offlineVoice ? TTS.offlineOk() : TTS.ok()));
+    const audible = !!(speakOn && spoken && TTS.ok());
     if (audible) capHold();
     caption(text, spoken || 'Done.');
     if (structured) {
-      if (audible) (offlineVoice ? TTS.speakOffline : TTS.speak).call(TTS, spoken, capFlush, () => { if (active(token)) { setState('speaking'); capPace(); } });
+      if (audible) TTS.speak(spoken, capFlush, () => { if (active(token)) { setState('speaking'); capPace(); } });
       toast('Adarsh needs your answer in chat');
       setTimeout(() => { if (active(token)) close(); }, audible ? 1800 : 400); return;
     }
-    if (audible) { (offlineVoice ? TTS.speakOffline : TTS.speak).call(TTS, spoken, () => { capFlush(); if (!active(token) || el.dataset.state !== 'speaking') return; setState('idle'); if (handsfree && STT.supported()) listen(); }, () => { if (active(token)) { setState('speaking'); capPace(); } }); }
+    if (audible) { TTS.speak(spoken, () => { capFlush(); if (!active(token) || el.dataset.state !== 'speaking') return; setState('idle'); if (handsfree && STT.supported()) listen(); }, () => { if (active(token)) { setState('speaking'); capPace(); } }); }
     else { capFlush(); setState('idle'); if (handsfree && STT.supported() && !spoken) listen(); }
   }
   /* Settings > Speak replies: read every new chat answer aloud (voice mode speaks on its own) */
   Bus.on('reply', ({ msg }) => {
     if (openFlag || !S.settings.speak || document.hidden || !msg || !msg.reply) return;
     const r = msg.reply; const t = r.type === 'text' ? voiceText(r.text) : speechOf(r);
-    if (r.localOnly && r.openModelsBackend === 'offline') {
-      if (t && TTS.offlineOk()) setTimeout(() => TTS.speakOffline(t), 50);
-      return;
-    }
     if (t && TTS.ok()) setTimeout(() => TTS.speak(t), 50);
   });
   return { open, close, get isOpen() { return openFlag; } };
