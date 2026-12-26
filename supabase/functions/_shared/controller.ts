@@ -613,6 +613,29 @@ export function sanitizeReport(input: unknown): CleanReport {
     ...(sampled_at === undefined ? {} : { sampled_at }) };
 }
 
+/** Stored snapshots may contain history that has aged out since ingestion.
+ * Trim only those expired chart entries on reads; never loosen device uploads,
+ * rewrite persisted rows, or allow a report to impersonate another row's day.
+ */
+export function sanitizeStoredReport(input: unknown, rowDay: unknown): CleanReport {
+  const code = 'invalid_report';
+  const expectedDay = dateOnly(rowDay, code);
+  if (!isObject(input) || input.day_utc !== expectedDay || !Array.isArray(input.days) || input.days.length > 14) fault(400, code);
+  const today = new Date().toISOString().slice(0, 10);
+  const minimum = new Date(Date.parse(`${today}T00:00:00Z`) - 13 * 86_400_000).toISOString().slice(0, 10);
+  const seen = new Set<string>();
+  const days = input.days.filter((entry) => {
+    if (!isObject(entry)) fault(400, code);
+    const day = dateOnly(entry.day, code);
+    if (seen.has(day)) fault(400, code);
+    seen.add(day);
+    return day >= minimum;
+  });
+  // The strict sanitizer still rejects future dates, stale snapshot rows,
+  // invalid counters/providers and secret-bearing metadata in retained fields.
+  return sanitizeReport({ ...input, days });
+}
+
 export function sanitizeReports(input: unknown): CleanReport[] {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > 14) fault(400, 'invalid_report');

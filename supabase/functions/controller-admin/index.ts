@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.86.0';
 import {
   ControllerFault, fault, isObject, jsonResponse, readJsonBody, safeFaultResponse,
-  sanitizeReport, secureRandomBase64Url, sha256Hex, validateConfig, validateName, validateReason,
+  sanitizeStoredReport, secureRandomBase64Url, sha256Hex, validateConfig, validateName, validateReason,
 } from '../_shared/controller.ts';
 import { newsSettingsSet, newsState } from '../_shared/newsadmin.ts';
 import {
@@ -131,7 +131,7 @@ async function getState(service: SupabaseClient, cursorValue: unknown): Promise<
   const usageRows = (usageResult.data ?? []).slice(0, 420);
   const history = (historyResult.data ?? []).slice(0, 30);
   const usage = usageRows.map((row) => {
-    try { return { device_id: row.device_id, day_utc: row.day_utc, report: sanitizeReportForState(row.report), updated_at: row.updated_at }; }
+    try { return { device_id: row.device_id, day_utc: row.day_utc, report: sanitizeReportForState(row.report, row.day_utc), updated_at: row.updated_at }; }
     catch { fault(503, 'unavailable'); }
   });
   const hasMore = (devicesResult.data?.length ?? 0) > 30 || (usageResult.data?.length ?? 0) > 420 || (historyResult.data?.length ?? 0) > 30;
@@ -147,9 +147,9 @@ async function getState(service: SupabaseClient, cursorValue: unknown): Promise<
   }, 200);
 }
 
-function sanitizeReportForState(value: unknown): Record<string, unknown> {
+function sanitizeReportForState(value: unknown, rowDay: unknown): Record<string, unknown> {
   // Imports are kept above the request handler; this validates and strips even if a row was altered outside the API.
-  return sanitizeReport(value);
+  return sanitizeStoredReport(value, rowDay);
 }
 
 async function handleAction(request: Request): Promise<Response> {
