@@ -109,6 +109,19 @@ class AdarshBridge(
     @JavascriptInterface
     fun wakeWordResume(reason: String): String = if (ok()) MainActivity.wakeWordResume(reason) else denied
 
+    /** User-only controls. The API model receives a separate, request-scoped native lease. */
+    @JavascriptInterface
+    fun phoneControlStatus(): String = if (ok()) MainActivity.phoneControlStatus() else denied
+    @JavascriptInterface
+    fun phoneControlSettings(): String = if (ok()) MainActivity.phoneControlSettings() else denied
+    @JavascriptInterface
+    fun phoneControlStart(id: String, json: String) {
+        if (ok()) MainActivity.phoneControlStart(id, json)
+        else deliver(id, null, "Untrusted page")
+    }
+    @JavascriptInterface
+    fun phoneControlStop(): String = if (ok()) PhoneControl.stop("user") else denied
+
     // Adarsh Live: the same Gemini key stays on the phone; only the page's UI talks to these.
     @JavascriptInterface
     fun liveStatus(): String = if (ok()) MainActivity.liveStatus() else denied

@@ -943,6 +943,33 @@ class MainActivity : AppCompatActivity() {
             WakeWordService.status(current!!).toString()
         }
 
+        fun phoneControlStatus(): String {
+            val c = appCtx ?: return """{"ok":false,"connected":false,"active":false}"""
+            return PhoneControl.status(c)
+        }
+        fun phoneControlSettings(): String = onMain {
+            val a = current!!
+            if (!a.resumed || !pageTrusted()) """{"ok":false,"error":"Open Adarsh first"}"""
+            else PhoneControl.openSettings(a)
+        }
+        /** No web or API caller can grant screen consent. Android shows the exact session locally. */
+        fun phoneControlStart(id: String, json: String) {
+            val a = current
+            if (a == null) {
+                deliver(id, """{"ok":false,"error":"Open Adarsh first"}""", null)
+                return
+            }
+            a.runOnUiThread {
+                if (a.destroyed || current !== a || !a.resumed || !pageTrusted()) {
+                    deliver(id, """{"ok":false,"error":"Open Adarsh first"}""", null)
+                } else {
+                    PhoneControl.confirmSession(a, json) { result ->
+                        deliver(id, result, null)
+                    }
+                }
+            }
+        }
+
         // These are user UI controls, not AI action capabilities. Never included in the action allowlist.
         fun isOnScreen(): Boolean = current?.let { it.resumed && !it.destroyed } == true
         /** Read once by the page at boot; a cold start from the update notification opens App updates. */

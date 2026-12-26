@@ -566,6 +566,7 @@ object Engine {
             var error: String? = null
             var usageBefore: Long? = null
             var shouldUpload = false
+            var phoneLease: String? = null
             try {
                 started.await()
                 if (!cancelled.contains(id)) {
@@ -573,7 +574,23 @@ object Engine {
                     usageBefore = try { e.callAttr("usage_request_count").toLong() } catch (_: Exception) { null }
                     val progress = java.util.function.Consumer<String> { msg -> onProgress(msg) }
                     // Python also handles Stop arriving between this check and request registration.
-                    result = e.callAttr("handle", requestJson, progress, id).toString()
+                    val request = try { JSONObject(requestJson) } catch (_: Exception) { null }
+                    val phone = request?.optJSONObject("phone_control")
+                    if (phone != null) {
+                        phoneLease = PhoneControl.beginRequest(id, request?.optString("main_model").orEmpty(), phone.optString("editor"))
+                        val lease = phoneLease
+                        if (lease == null) {
+                            result = JSONObject().put("ok", false).put("type", "text")
+                                .put("status", "consent_required")
+                                .put("text", "Start a matching Phone control session in Settings first.").toString()
+                        } else {
+                            val nativeTool = java.util.function.Function<String, String> { action ->
+                                if (cancelled.contains(id)) """{"ok":false,"code":"cancelled","error":"Stopped"}"""
+                                else PhoneControl.execute(lease, action)
+                            }
+                            result = e.callAttr("handle", requestJson, progress, id, nativeTool).toString()
+                        }
+                    } else result = e.callAttr("handle", requestJson, progress, id).toString()
                     val usageAfter = try { e.callAttr("usage_request_count").toLong() } catch (_: Exception) { null }
                     shouldUpload = usageBefore != null && usageAfter != null && usageAfter > usageBefore!!
                 }
@@ -581,6 +598,7 @@ object Engine {
                 // Never include the request body here: it can contain the user's text.
                 error = "Engine error: " + (t.message ?: t.javaClass.simpleName)
             } finally {
+                phoneLease?.let { PhoneControl.finishRequest(it) }
                 if (foreground && inFlight.decrementAndGet() == 0) setForeground(false)
                 synchronized(controllerGate) {
                     activeRequests.decrementAndGet()
@@ -590,7 +608,12 @@ object Engine {
                     }
                 }
             }
-            if (!cancelled.remove(id)) onDone(result, error)
+            val wasCancelled = cancelled.remove(id)
+            if (!wasCancelled) onDone(result, error)
+            else if (phoneLease != null) {
+                // Overlay/system Stop has no JS AbortSignal. Settle the native UI promise as well.
+                onDone("""{"ok":false,"type":"text","status":"cancelled","text":"Phone control stopped."}""", null)
+            }
             if (shouldUpload) pool.execute { syncControllerReports(force = false) }
         }
     }
@@ -599,6 +622,8 @@ object Engine {
      *  (and tokens) are spent. Runs on the pool so the UI or main thread never waits for Python. */
     fun cancel(id: String) {
         cancelled.add(id)
+        // Invalidate native authority synchronously: a late API response cannot touch the editor.
+        PhoneControl.cancelRequest(id)
         pool.execute {
             try {
                 started.await()

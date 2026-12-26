@@ -113,6 +113,26 @@
       if (typeof payload !== 'string') return Promise.reject(new Error('Invalid Controller change.'));
       return nativeJob('controllerAssistantUpdate', payload);
     },
+    /* Phone control is Android-only and deliberately optional so browser sessions and old APKs stay usable. */
+    phoneControlStatus() {
+      try { return typeof N.phoneControlStatus === 'function' ? JSON.parse(N.phoneControlStatus()) : { ok: false, supported: false, active: false }; }
+      catch (e) { return { ok: false, supported: false, active: false, error: 'Phone control is unavailable.' }; }
+    },
+    phoneControlSettings() {
+      try { return typeof N.phoneControlSettings === 'function' ? JSON.parse(N.phoneControlSettings()) : { ok: false, supported: false, enabled: false }; }
+      catch (e) { return { ok: false, supported: false, enabled: false, error: 'Phone control settings are unavailable.' }; }
+    },
+    phoneControlStart(config) {
+      if (typeof N.phoneControlStart !== 'function') return Promise.reject(new Error('Phone control needs a newer Android app.'));
+      if (!config || typeof config !== 'object' || Array.isArray(config)) return Promise.reject(new Error('Invalid phone-control request.'));
+      let payload;
+      try { payload = JSON.stringify(config); } catch (e) { return Promise.reject(new Error('Invalid phone-control request.')); }
+      return nativeJob('phoneControlStart', payload);
+    },
+    phoneControlStop() {
+      try { return typeof N.phoneControlStop === 'function' ? JSON.parse(N.phoneControlStop()) : { ok: false, supported: false, active: false }; }
+      catch (e) { return { ok: false, supported: false, active: false, error: 'Phone control stop is unavailable.' }; }
+    },
     /* Open Models management is a native-only file/model lifecycle operation. API catalog reads stay quiet. */
     openModels(op) {
       const value = op && typeof op === 'object' ? op : {};

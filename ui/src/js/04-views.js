@@ -184,6 +184,205 @@ const App = (() => {
   const swItem = (ic, title, sub, get, set) => h('button', { class: 'item', role: 'switch', 'aria-checked': String(!!get()), on: { click: (e) => { set(!get()); save(); e.currentTarget.setAttribute('aria-checked', String(!!get())); } } },
     icon(ic), h('span', { class: 't' }, title, sub ? h('small', {}, sub) : null), h('span', { class: 'sw' }));
   const navItem = (ic, title, sub, fn) => h('button', { class: 'item', 'aria-label': title, on: { click: fn } }, icon(ic), h('span', { class: 't' }, title, sub ? h('small', {}, sub) : null), icon('chev', 'chev'));
+
+  /* ================= Android Phone control =================
+     This is intentionally a small module-local state machine. A closed sheet must not abort an
+     Android overlay, while opening it again must show the last known result without starting a
+     timer or silently re-requesting consent. */
+  const PHONE_EDITORS = Object.freeze([
+    { id: 'capcut', name: 'CapCut' },
+    { id: 'alight_motion', name: 'Alight Motion' }
+  ]);
+  const PHONE = { models: [], editor: 'capcut', model: '', provider: '', controller: null, running: false, starting: false, nativeActive: false, session: null, result: null, task: '', generation: 0, startPromise: null };
+  const phoneBridge = () => window.ADARSH_BACKEND && typeof window.ADARSH_BACKEND.phoneControlStatus === 'function' ? window.ADARSH_BACKEND : null;
+  const phoneSupported = () => !!(phoneBridge() && window.AdarshNative && typeof window.AdarshNative.phoneControlStatus === 'function');
+  const phoneStatus = () => { try { return phoneBridge() ? (phoneBridge().phoneControlStatus() || {}) : { supported: false }; } catch (e) { return { supported: false, error: 'Phone control is unavailable.' }; } };
+  const phoneSummary = () => {
+    if (!phoneSupported()) return 'Android app only';
+    const s = phoneStatus();
+    if (s.active) return s.connected === false ? 'Running · reconnecting' : 'Running';
+    if (s.connected === false) return 'Service needs enabling';
+    return 'Set editor, consent and run';
+  };
+  const phoneSafeResult = (raw) => {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const out = {};
+    ['ok', 'active', 'connected', 'editor', 'model', 'main_model', 'provider', 'status', 'message', 'text', 'error', 'steps', 'max_steps'].forEach(k => {
+      if (r[k] === undefined || r[k] === null || typeof r[k] === 'object') return;
+      out[k] = typeof r[k] === 'string' ? String(r[k]).slice(0, 1600) : r[k];
+    });
+    return out;
+  };
+  const phoneResultText = (raw) => {
+    const r = phoneSafeResult(raw);
+    return r.text || r.message || r.status || (r.ok === false ? r.error || 'Phone task failed.' : r.ok === true ? 'Task finished.' : 'No result yet.');
+  };
+  function phoneControlSheet() {
+    if (!phoneSupported()) {
+      sheet({ title: 'Phone control', build(b) { b.append(h('p', { class: 'muted', role: 'status' }, 'Phone control is available in the Android app on a newer APK. Browser aur purane APK mein yeh feature disabled hai.')); } });
+      return;
+    }
+    const native = phoneBridge();
+    sheet({ title: 'Phone control', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' });
+      const service = h('p', { class: 'muted' });
+      const task = h('textarea', { rows: '4', maxlength: '2000', 'aria-label': 'Phone task', placeholder: 'CapCut mein video trim karke export karo…', style: 'width:100%;min-height:120px;padding:14px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit;line-height:1.45;resize:vertical' });
+      task.value = PHONE.task || '';
+      task.addEventListener('input', () => { PHONE.task = task.value; });
+      const editor = h('select', { 'aria-label': 'Phone editor', style: 'width:100%;padding:12px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit', on: { change: () => { PHONE.editor = editor.value; } } },
+        PHONE_EDITORS.map(x => h('option', { value: x.id }, x.name)));
+      editor.value = PHONE.editor;
+      const model = h('select', { 'aria-label': 'Phone control model', disabled: true, style: 'width:100%;padding:12px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit' },
+        h('option', { value: '' }, 'Loading registered models…'));
+      const modelMeta = h('p', { class: 'muted', role: 'status' }, S.settings.mainModelName || S.settings.mainModel ? 'Current saved model: ' + String(S.settings.mainModelName || '') + ' · alias: ' + String(S.settings.mainModel || '') : 'Choose an available registered model.');
+      const share = h('input', { type: 'checkbox', 'aria-label': 'Allow editor screen sharing', checked: false });
+      const screenshots = h('input', { type: 'checkbox', 'aria-label': 'Allow optional screenshots', checked: false });
+      const run = h('button', { class: 'btn pri', style: 'flex:1', on: { click: runTask } }, 'Run task');
+      const stop = h('button', { class: 'btn danger', style: 'flex:1', hidden: true, on: { click: stopTask } }, 'Stop');
+      const refresh = h('button', { class: 'btn ghost', on: { click: refreshState } }, 'Refresh service status');
+      const openSettings = h('button', { class: 'btn ghost', hidden: true, on: { click: () => openPhoneSettings() } }, 'Open Android settings');
+      const result = h('div', { class: 'grp', hidden: true, 'aria-live': 'polite' });
+      const copyResult = h('button', { class: 'btn ghost', hidden: true, on: { click: async () => { const ok = await copyText(JSON.stringify(phoneSafeResult(PHONE.result), null, 2)); toast(ok ? 'Safe result copied' : 'Copy not available here'); } } }, 'Copy safe result JSON');
+      const fields = h('div', { class: 'grp' },
+        h('div', { class: 'fld' }, h('label', { class: 'l', for: 'phone-task' }, 'Task'), task),
+        h('div', { class: 'fld' }, h('label', { class: 'l' }, 'Editor'), editor),
+        h('div', { class: 'fld' }, h('label', { class: 'l' }, 'Model'), model, modelMeta));
+      task.id = 'phone-task';
+      const consent = h('div', { class: 'grp' },
+        h('label', { class: 'item', style: 'cursor:pointer' }, share, h('span', { class: 't' }, 'Share selected editor screen', h('small', {}, 'Required for this task · unchecked by default'))),
+        h('label', { class: 'item', style: 'cursor:pointer' }, screenshots, h('span', { class: 't' }, 'Allow optional screenshots', h('small', {}, 'Unchecked by default · no upload when inactive'))));
+      const disclosure = h('p', { class: 'muted' }, 'Editor ki screen selected API provider ko jayegi. Password/keys redact hote hain; unlabeled controls ki checking limited hai.');
+
+      function setControls(busy) {
+        const locked = busy || PHONE.running || PHONE.starting || PHONE.nativeActive;
+        [task, editor, model, share, screenshots, run, refresh, openSettings].forEach(x => { if (x) x.disabled = locked; });
+        stop.hidden = !locked;
+        run.hidden = locked;
+      }
+      function paintResult(raw) {
+        if (raw === undefined) return;
+        PHONE.result = raw;
+        result.hidden = false; result.textContent = '';
+        result.append(h('strong', {}, 'Latest result'), h('p', {}, phoneResultText(raw)), copyResult);
+        copyResult.hidden = false;
+      }
+      function syncNativeSession(s) {
+        if (s.active !== true) {
+          if (!PHONE.running && !PHONE.starting) PHONE.session = null;
+          return;
+        }
+        const source = s.session && typeof s.session === 'object' ? s.session : s;
+        const nativeEditor = source.editor == null ? '' : String(source.editor);
+        const nativeModel = source.model == null ? '' : String(source.model);
+        const nativeProvider = source.provider == null ? '' : String(source.provider);
+        if (PHONE_EDITORS.some(x => x.id === nativeEditor)) { PHONE.editor = nativeEditor; editor.value = nativeEditor; }
+        if (nativeModel) PHONE.model = nativeModel;
+        if (nativeProvider) PHONE.provider = nativeProvider;
+        if (PHONE.model) PHONE.session = { editor: PHONE.editor, model: PHONE.model, provider: PHONE.provider };
+      }
+      function paintState(s, cfg) {
+        s = s || {};
+        if (s.active !== undefined) PHONE.nativeActive = s.active === true;
+        syncNativeSession(s);
+        const active = s.active === true || PHONE.running;
+        status.textContent = active ? (s.connected === false ? 'Phone control active · editor connection pending.' : 'Phone control active · task can continue while this sheet is closed.') : (s.error || (s.connected === false ? 'Android service needs enabling.' : 'Phone control ready.'));
+        const connected = s.connected === true;
+        service.textContent = connected ? 'Android Accessibility service connected.' : 'Android service is not connected. Enable it manually in Android Settings, then tap Refresh service status.';
+        openSettings.hidden = connected || PHONE.running || PHONE.starting || PHONE.nativeActive;
+        if (s.result) paintResult(s.result);
+        setControls(PHONE.running);
+      }
+      function refreshState() {
+        refresh.disabled = true;
+        try { paintState(phoneStatus()); } finally { refresh.disabled = false; }
+      }
+      function openPhoneSettings() {
+        try {
+          const result = native.phoneControlSettings();
+          status.textContent = result && result.code === 'settings_opened' ? 'Android Settings khul gaya. Enable karke yahan Refresh dabao.' : 'Android Settings kholkar Adarsh Phone control service manually enable karo, phir Refresh dabao.';
+        } catch (e) {}
+      }
+      async function loadModels() {
+        try {
+          const r = await Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} });
+          const rows = Array.isArray(r && r.models) ? r.models.filter(m => m && m.id != null) : [];
+          PHONE.models = rows;
+          model.textContent = '';
+          model.append(h('option', { value: '' }, 'Choose a ready registered model…'));
+          rows.forEach(m => model.append(h('option', { value: String(m.id), disabled: m.ready !== true }, String(m.name || m.id) + ' · ' + String(m.provider || 'Provider') + (m.ready === true ? '' : ' · unavailable'))));
+          const selectedAlias = (PHONE.session && PHONE.session.model) || S.settings.mainModel || '';
+          const selected = rows.find(m => m.ready === true && String(m.id) === String(selectedAlias));
+          model.disabled = !rows.length || PHONE.running || PHONE.starting || PHONE.nativeActive;
+          if (selected) { PHONE.model = String(selected.id); PHONE.provider = String(selected.provider || ''); model.value = PHONE.model; modelMeta.textContent = 'Selected registry alias: ' + PHONE.model + ' · provider: ' + PHONE.provider; }
+          else { PHONE.model = ''; PHONE.provider = ''; modelMeta.textContent = rows.length ? 'Choose an available registered model; no fallback is selected automatically.' : 'Provider catalog unavailable.'; }
+          model.addEventListener('change', () => { const m = PHONE.models.find(x => String(x.id) === String(model.value) && x.ready === true); PHONE.model = m ? String(m.id) : ''; PHONE.provider = m ? String(m.provider || '') : ''; modelMeta.textContent = m ? 'Selected registry alias: ' + PHONE.model + ' · provider: ' + PHONE.provider : 'Choose an available registered model.'; });
+        } catch (e) { model.textContent = ''; model.append(h('option', { value: '' }, 'Provider catalog unavailable')); modelMeta.textContent = e && e.message ? e.message : 'Provider catalog unavailable.'; model.disabled = true; }
+      }
+      async function runTask() {
+        if (PHONE.running || PHONE.starting || PHONE.nativeActive) return;
+        const text = task.value.trim();
+        const chosen = PHONE.models.find(m => m.ready === true && String(m.id) === String(model.value));
+        if (!text) { status.textContent = 'Task likho pehle.'; task.focus(); return; }
+        if (!chosen) { status.textContent = 'Ready registered model select karo; alias/provider verify nahi hua.'; return; }
+        if (!share.checked) { status.textContent = 'Editor screen sharing checkbox explicitly select karo.'; return; }
+        if (PHONE.session && (PHONE.session.editor !== editor.value || PHONE.session.model !== String(chosen.id) || PHONE.session.provider !== String(chosen.provider || ''))) {
+          status.textContent = 'Existing native session is bound to another editor/model. Stop it before changing choices.'; return;
+        }
+        const generation = ++PHONE.generation;
+        PHONE.running = true; PHONE.starting = true; setControls(true); status.textContent = 'Native confirmation khul raha hai…';
+        let startPromise;
+        let started;
+        try {
+          startPromise = native.phoneControlStart({ editor: editor.value, model: String(chosen.id), provider: String(chosen.provider || ''), share_screen: true, screenshots: screenshots.checked });
+          PHONE.startPromise = startPromise;
+          started = await startPromise;
+        } catch (e) {
+          if (generation === PHONE.generation) { PHONE.running = false; PHONE.starting = false; status.textContent = e && e.message ? e.message : 'Native confirmation unavailable.'; setControls(false); }
+          return;
+        } finally {
+          if (PHONE.startPromise === startPromise) PHONE.startPromise = null;
+          if (generation !== PHONE.generation && !PHONE.startPromise && PHONE.starting) { PHONE.running = false; PHONE.starting = false; refreshState(); }
+        }
+        if (generation !== PHONE.generation) {
+          if (!PHONE.startPromise && PHONE.starting) { PHONE.running = false; PHONE.starting = false; refreshState(); }
+          return;
+        }
+        if (!started || started.ok !== true || started.active !== true) { PHONE.running = false; PHONE.starting = false; status.textContent = (started && (started.error || started.message)) || 'Phone control was not started.'; setControls(false); return; }
+        PHONE.starting = false;
+        PHONE.session = { editor: editor.value, model: String(chosen.id), provider: String(chosen.provider || '') }; PHONE.nativeActive = true;
+        const controller = new AbortController(); PHONE.controller = controller;
+        setControls(true); status.textContent = 'Consented · running ' + editor.options[editor.selectedIndex].text + ' with ' + String(chosen.name || chosen.id) + ' · ' + String(chosen.provider || 'Provider');
+        try {
+          const reply = await Backend.send({ phone_control: { task: text, editor: editor.value, max_steps: 30 }, main_model: String(chosen.id) }, { signal: controller.signal, onProgress: p => { if (status.isConnected) status.textContent = String(p || 'Phone task running…'); } });
+          if (generation !== PHONE.generation) return;
+          paintResult(reply); status.textContent = phoneResultText(reply);
+        } catch (e) {
+          if (generation !== PHONE.generation) return;
+          if (e && e.name === 'AbortError') status.textContent = 'Phone task stopped.';
+          else status.textContent = e && e.message ? e.message : 'Phone task failed.';
+          PHONE.result = { ok: false, error: status.textContent }; paintResult(PHONE.result);
+        } finally {
+          if (generation !== PHONE.generation) { if (PHONE.controller === controller) PHONE.controller = null; return; }
+          PHONE.controller = null; PHONE.running = false; PHONE.starting = false;
+          refreshState();
+        }
+      }
+      function stopTask() {
+        const wasStarting = PHONE.starting && !!PHONE.startPromise;
+        ++PHONE.generation;
+        if (PHONE.controller) { PHONE.controller.abort(); PHONE.controller = null; }
+        try { const stopped = native.phoneControlStop(); if (stopped && stopped.result) paintResult(stopped.result); } catch (e) {}
+        PHONE.running = false; PHONE.nativeActive = false; PHONE.session = null;
+        if (wasStarting) { status.textContent = 'Phone control stopping…'; setControls(true); return; }
+        PHONE.starting = false; status.textContent = 'Phone control stopped.'; setControls(false);
+      }
+
+      b.append(status, service, fields, disclosure, consent, h('div', { class: 'frow' }, run, stop), refresh, openSettings, result);
+      paintState(phoneStatus());
+      if (PHONE.result) paintResult(PHONE.result);
+      loadModels();
+    } });
+  }
   BUILD.settings = (st, redraw) => {
     const label = (t) => h('div', { class: 'glabel' }, t);
     st.append(h('button', { class: 'prof', on: { click: nameSheet } }, h('span', { class: 'avatar' }, (S.settings.name || 'A')[0].toUpperCase()), h('span', { class: 't' }, h('b', {}, S.settings.name || 'Adarsh'), null), icon('chev', 'chev')));
@@ -198,6 +397,7 @@ const App = (() => {
       swItem('search', 'Research sources', '', () => S.settings.research !== false, v => { S.settings.research = v; toast(v ? 'Sources on' : 'Sources off'); }),
       navItem('book', 'Lessons', '', () => Lessons.listSheet()),
       navItem('mic', 'Voice & language', (S.settings.voiceEngine === 'device' ? 'Phone' : (S.settings.voiceName || 'Orus')) + ' · ' + S.settings.lang, voiceSheet),
+      phoneSupported() ? navItem('server', 'Phone control', phoneSummary(), phoneControlSheet) : null,
       swItem('mic', 'Hey Adarsh', wakeWordSummary(), () => WakeWord.status().enabled, v => {
         const state = WakeWord.setEnabled(v);
         toast(state.message || (v ? 'Hey Adarsh on' : 'Hey Adarsh off'));

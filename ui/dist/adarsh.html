@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-CZz6k/lJ1nL64oYJROl4THDLRym9Kg+SiVRRb3Pzx0A='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-NXdXgV+BYNe8FSMDdIeqBO4O8JKWwJ0q7xXkjrpBZv0='; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' https:; font-src 'self' https://fonts.gstatic.com data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"><title>ADARSH</title>
 <link rel="icon" href="data:,">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -66,11 +66,8 @@ details[open]>summary svg.i.chev{transform:rotate(90deg)}
 @media (min-width:520px){.phone{border-inline:1px solid var(--line)}}
 .view{position:absolute;inset:0;display:none;flex-direction:column;min-height:0}
 .view.on{display:flex}
-/* screen change: the new screen glides in (forward from the right, back from the left) instead of popping */
-.view.nav-in{animation:view-fwd .34s var(--ease) both}
+/* screen change: direction toggle only — the animation + keyframes live in the premium motion layer at the end of this file */
 [data-nav="back"] .view.nav-in{animation-name:view-back}
-@keyframes view-fwd{from{opacity:0;transform:translateX(22px) scale(.992)}to{opacity:1;transform:none}}
-@keyframes view-back{from{opacity:0;transform:translateX(-22px) scale(.992)}to{opacity:1;transform:none}}
 /* theme / grade switch: colours cross-fade for a moment instead of flashing */
 .theme-anim,.theme-anim *{transition:background-color .38s ease,border-color .38s ease,color .38s ease,fill .38s ease,box-shadow .38s ease!important}
 .scroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
@@ -188,6 +185,12 @@ table.md th{background:var(--card);font-weight:600;font-size:12.5px;text-align:l
 table.md th,table.md td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:top}
 table.md thead th{border-top:0}
 table.md td:first-child{font-weight:500}
+/* Table cells must never break inside a word: overflow-wrap:anywhere (inherited from .msg/.prose) lets columns
+   collapse to one letter. Words stay whole, long headers may wrap, and the table scrolls sideways when it is wider than the screen. */
+table.md,table.md th,table.md td{overflow-wrap:normal;word-break:normal;hyphens:none}
+table.md th{white-space:normal}
+table.md th,table.md td{min-width:56px}
+table.md th:last-child{padding-right:40px}   /* room for the copy button in the corner */
 
 .source-fold{margin:.2em 0 .95em;border:1px solid var(--line);border-radius:var(--r-m);background:var(--card);font-family:var(--sans);font-size:13.5px}
 .source-fold>summary{display:flex;align-items:center;gap:8px;padding:10px 12px;color:var(--muted);cursor:pointer}
@@ -315,6 +318,9 @@ table.md td:first-child{font-weight:500}
 .sec>.k{margin-bottom:6px}
 .sec p{margin:0}
 .note{display:flex;gap:9px;padding:10px 12px;border-radius:12px;font-size:13.5px;line-height:1.5;margin-top:10px;background:color-mix(in srgb,var(--warn) 12%,transparent)}
+.note.info{background:color-mix(in srgb,var(--info) 12%,transparent)}
+.note.bad{background:color-mix(in srgb,var(--bad) 12%,transparent)}
+.note.good{background:color-mix(in srgb,var(--good) 12%,transparent)}
 .kvr{display:flex;gap:12px;padding:10px 18px;border-top:1px solid var(--line);font-size:14px}
 .kvr b{font:500 12px var(--mono);color:var(--muted);width:72px;flex:none;padding-top:2px}
 .kvr span{flex:1;min-width:0;overflow-wrap:anywhere}
@@ -436,7 +442,6 @@ table.roles .arrow{color:var(--muted);margin:0 4px}
 .grp{display:flex;flex-direction:column;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .item{background:var(--card);border-radius:0;padding:0 16px;min-height:56px;display:flex;align-items:center;gap:14px;width:100%;transition:background .16s ease}
 .item:active{background:var(--card2)}
-:not(.grp)>.item{border-radius:12px}
 button.item:active{background:var(--card2)}
 :not(.grp)>.item{border-radius:12px}
 .item>.t{flex:1;min-width:0;display:flex;flex-direction:column;padding:12px 0}
@@ -703,10 +708,11 @@ button.item:active{background:var(--card2)}
 .ccard p{margin:0}
 .ccard .ml{font:400 12.5px var(--mono);color:var(--muted);overflow-wrap:anywhere}
 .ccard .skips{font:400 12px var(--mono);color:var(--muted);overflow-wrap:anywhere}
-.fold{background:var(--card2);border-radius:10px}
-.fold>summary{display:flex;gap:8px;align-items:center;padding:8px 10px;font-size:13px;color:var(--muted);cursor:pointer;list-style:none}
-.fold>summary::-webkit-details-marker{display:none}.fold[open]>summary .chev{transform:rotate(90deg)}
-.fold .fb{padding:2px 12px 12px;font-size:14px;overflow-x:auto}
+.council .fold{background:var(--card2);border-radius:10px}
+.council .fold>summary{display:flex;gap:8px;align-items:center;padding:8px 10px;font-size:13px;color:var(--muted);cursor:pointer;list-style:none}
+.council .fold>summary::-webkit-details-marker{display:none}
+.council .fold[open]>summary .chev{transform:rotate(90deg)}
+.council .fold .fb{padding:2px 12px 12px;font-size:14px;overflow-x:auto}
 pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5px/1.5 var(--mono);color:var(--fg)}
 .cn .conf{background:var(--card);border-radius:12px;padding:10px 12px;font-size:13.5px;display:flex;flex-direction:column;gap:4px}
 .cn .bars{display:flex;flex-direction:column;gap:6px}
@@ -818,6 +824,7 @@ pre.raw{margin:0 0 6px;white-space:pre-wrap;overflow-wrap:anywhere;font:400 12.5
 /* ---- Premium motion layer: spring-eased screen changes, staggered content, soft sheets, tactile presses ---- */
 :root{--spring:cubic-bezier(.22,1.12,.36,1);--glide:cubic-bezier(.16,1,.3,1)}
 .view.nav-in{animation:view-fwd .46s var(--glide) both}
+[data-nav="back"] .view.nav-in{animation-name:view-back}
 @keyframes view-fwd{0%{opacity:0;transform:translateX(34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
 @keyframes view-back{0%{opacity:0;transform:translateX(-34px) scale(.985);filter:blur(7px)}55%{filter:blur(0)}100%{opacity:1;transform:none;filter:none}}
 /* only on navigation (.nav-in is added by Views.show and removed when it ends) so a redraw never replays it */
@@ -885,7 +892,6 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
 .open-reasoning{margin:0 0 12px;padding:8px 10px;border-left:2px solid var(--sel);border-radius:0 9px 9px 0;background:color-mix(in srgb,var(--sel) 6%,var(--paper));color:var(--muted);font:14px/1.5 var(--reply)}
 .open-reasoning summary{cursor:pointer;color:var(--sel);font:500 10px/1.4 var(--mono);letter-spacing:.07em;text-transform:uppercase}
 .open-reasoning .prose{margin-top:6px;font:inherit;color:inherit}
-
 /* ProductivityViews only: every selector is prefixed with pv- to keep this sheet isolated. */
 .pv-intro{display:flex;flex-direction:column;gap:3px;padding:4px 2px 0}.pv-intro b{font:500 22px/1.2 var(--serif)}.pv-intro span{color:var(--muted);font-size:14px}.pv-section{display:flex;flex-direction:column;gap:12px}.pv-section-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:4px 2px 0}.pv-section-head b{font:500 18px var(--serif)}.pv-section-head small{display:block;color:var(--muted);font-size:13px;margin-top:2px}.pv-form{display:flex;flex-direction:column;gap:11px}.pv-form-card{background:var(--card);border-radius:var(--r-l);padding:16px}.pv-field{display:flex;flex-direction:column;gap:5px;min-width:0}.pv-label{font:500 10.5px/1.2 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}.pv-hint{color:var(--muted);font-size:12px;line-height:1.35}.pv-input,.pv-textarea{width:100%;border:1px solid var(--line);outline:0;background:var(--paper);border-radius:12px;padding:11px 13px;min-height:44px}.pv-input:focus,.pv-textarea:focus{border-color:var(--sel);box-shadow:0 0 0 2px color-mix(in srgb,var(--sel) 18%,transparent)}.pv-textarea{min-height:88px;resize:vertical;line-height:1.45}.pv-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:3px}.pv-actions .btn{flex:1;min-width:132px}.pv-platform-note{margin:0;padding:11px 13px;border-radius:14px;background:color-mix(in srgb,var(--warn) 11%,transparent);color:var(--fg2);font-size:13px;line-height:1.45}.pv-search-row{display:flex;gap:8px;align-items:center;margin-top:2px}.pv-search{flex:1;background:var(--card);border:0;min-height:46px}.pv-list-wrap{display:flex;flex-direction:column;gap:8px}.pv-record{display:flex;align-items:center;gap:10px;background:var(--card);border-radius:16px;padding:11px 10px 11px 14px;min-width:0}.pv-record.is-complete{opacity:.72}.pv-record-main{display:flex;flex-direction:column;gap:4px;flex:1;min-width:0}.pv-record-title{display:flex;align-items:center;gap:8px;min-width:0}.pv-record-title svg{color:var(--accent)}.pv-record-title b{font-weight:500;overflow-wrap:anywhere}.pv-record-main small{color:var(--muted);font-size:12.5px;line-height:1.35;overflow-wrap:anywhere}.pv-record-meta{display:flex;align-items:center;gap:8px;flex:none}.pv-record-actions{display:flex;align-items:center;gap:1px;flex:none}.pv-icon-btn{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;color:var(--muted)}.pv-icon-btn:active{background:var(--card2);color:var(--fg)}.pv-icon-btn.is-danger:active{color:var(--bad)}.pv-check{width:28px;height:28px;border:2px solid var(--muted);border-radius:50%;display:grid;place-items:center;color:#fff;flex:none}.pv-check[aria-checked="true"]{background:var(--good);border-color:var(--good)}.pv-check svg{width:15px;height:15px;stroke-width:3}.pv-status{font:500 10.5px/1.1 var(--mono);letter-spacing:.02em;color:var(--muted);white-space:nowrap}.pv-status.is-fired{color:var(--warn)}.pv-status.is-done{color:var(--good)}.pv-empty{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;color:var(--muted);padding:34px 18px;background:var(--card);border-radius:20px}.pv-empty svg{color:var(--accent);margin-bottom:3px}.pv-empty b{font-weight:500;color:var(--fg)}.pv-empty span{font-size:13.5px;line-height:1.4;max-width:34ch}.pv-empty small{font-size:12px;line-height:1.4;max-width:35ch}.pv-timers{border-top:1px solid var(--line);padding-top:16px}.pv-note{background:var(--card);border-radius:18px;padding:15px 16px 10px}.pv-note p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.pv-note-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;color:var(--muted)}.pv-note-foot small{font-size:11.5px}.pv-chip{font:500 10.5px var(--mono);color:var(--muted);background:var(--card2);padding:4px 7px;border-radius:999px;white-space:nowrap}.pv-project{background:var(--card);border-radius:20px;padding:16px}.pv-project-head{display:flex;align-items:flex-start;gap:10px}.pv-project-title{display:flex;flex-direction:column;gap:5px;flex:1;min-width:0}.pv-project-title b{font:500 19px/1.25 var(--serif);overflow-wrap:anywhere}.pv-project-goal{margin:12px 0 0;line-height:1.45;color:var(--fg2);white-space:pre-wrap;overflow-wrap:anywhere}.pv-progress-line{display:flex;align-items:center;gap:9px;margin-top:13px}.pv-progress-bar{height:6px;flex:1;background:var(--card2);border-radius:6px;overflow:hidden}.pv-progress-bar i{display:block;height:100%;background:var(--accent);border-radius:inherit}.pv-progress-line>span{font:500 11px var(--mono);color:var(--muted);width:35px;text-align:right}.pv-project-stats{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px;color:var(--muted);font-size:12.5px}.pv-project-stats b{color:var(--fg);font-weight:500}.pv-outcome{display:flex;flex-direction:column;gap:3px;margin-top:13px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--good) 9%,transparent);font-size:13px;line-height:1.4}.pv-outcome b{font:500 10.5px var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--good)}.pv-outcome span{white-space:pre-wrap;overflow-wrap:anywhere}.pv-entry-details{margin-top:13px;border-top:1px solid var(--line)}.pv-entry-details>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 4px;color:var(--fg2);font-size:13.5px}.pv-entry-details>summary span{font:500 11px var(--mono);color:var(--muted)}.pv-entries{display:flex;flex-direction:column;gap:7px;margin-top:7px}.pv-entry{padding:10px 11px;background:var(--card2);border-radius:12px}.pv-entry-head{display:flex;justify-content:space-between;gap:8px;color:var(--muted);font:500 11px var(--mono)}.pv-entry-head span{white-space:nowrap}.pv-entry p{margin:7px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13.5px;line-height:1.4}.pv-entry small{display:block;color:var(--muted);font-size:12px;line-height:1.35;margin-top:5px;white-space:pre-wrap;overflow-wrap:anywhere}.pv-muted{color:var(--muted);font-size:13px;line-height:1.4}.pv-log-btn{width:100%;margin-top:13px}.pv-log-btn svg{width:17px;height:17px}@media (max-width:360px){.pv-record-meta{gap:3px}.pv-status{display:none}.pv-form-card{padding:14px}.pv-project{padding:14px}}
 
@@ -1751,6 +1757,26 @@ button:active,.chipbtn:active,.ib:active{transform:scale(.95)}
       try { payload = JSON.stringify(change); } catch (e) { return Promise.reject(new Error('Invalid Controller change.')); }
       if (typeof payload !== 'string') return Promise.reject(new Error('Invalid Controller change.'));
       return nativeJob('controllerAssistantUpdate', payload);
+    },
+    /* Phone control is Android-only and deliberately optional so browser sessions and old APKs stay usable. */
+    phoneControlStatus() {
+      try { return typeof N.phoneControlStatus === 'function' ? JSON.parse(N.phoneControlStatus()) : { ok: false, supported: false, active: false }; }
+      catch (e) { return { ok: false, supported: false, active: false, error: 'Phone control is unavailable.' }; }
+    },
+    phoneControlSettings() {
+      try { return typeof N.phoneControlSettings === 'function' ? JSON.parse(N.phoneControlSettings()) : { ok: false, supported: false, enabled: false }; }
+      catch (e) { return { ok: false, supported: false, enabled: false, error: 'Phone control settings are unavailable.' }; }
+    },
+    phoneControlStart(config) {
+      if (typeof N.phoneControlStart !== 'function') return Promise.reject(new Error('Phone control needs a newer Android app.'));
+      if (!config || typeof config !== 'object' || Array.isArray(config)) return Promise.reject(new Error('Invalid phone-control request.'));
+      let payload;
+      try { payload = JSON.stringify(config); } catch (e) { return Promise.reject(new Error('Invalid phone-control request.')); }
+      return nativeJob('phoneControlStart', payload);
+    },
+    phoneControlStop() {
+      try { return typeof N.phoneControlStop === 'function' ? JSON.parse(N.phoneControlStop()) : { ok: false, supported: false, active: false }; }
+      catch (e) { return { ok: false, supported: false, active: false, error: 'Phone control stop is unavailable.' }; }
     },
     /* Open Models management is a native-only file/model lifecycle operation. API catalog reads stay quiet. */
     openModels(op) {
@@ -8034,6 +8060,205 @@ const App = (() => {
   const swItem = (ic, title, sub, get, set) => h('button', { class: 'item', role: 'switch', 'aria-checked': String(!!get()), on: { click: (e) => { set(!get()); save(); e.currentTarget.setAttribute('aria-checked', String(!!get())); } } },
     icon(ic), h('span', { class: 't' }, title, sub ? h('small', {}, sub) : null), h('span', { class: 'sw' }));
   const navItem = (ic, title, sub, fn) => h('button', { class: 'item', 'aria-label': title, on: { click: fn } }, icon(ic), h('span', { class: 't' }, title, sub ? h('small', {}, sub) : null), icon('chev', 'chev'));
+
+  /* ================= Android Phone control =================
+     This is intentionally a small module-local state machine. A closed sheet must not abort an
+     Android overlay, while opening it again must show the last known result without starting a
+     timer or silently re-requesting consent. */
+  const PHONE_EDITORS = Object.freeze([
+    { id: 'capcut', name: 'CapCut' },
+    { id: 'alight_motion', name: 'Alight Motion' }
+  ]);
+  const PHONE = { models: [], editor: 'capcut', model: '', provider: '', controller: null, running: false, starting: false, nativeActive: false, session: null, result: null, task: '', generation: 0, startPromise: null };
+  const phoneBridge = () => window.ADARSH_BACKEND && typeof window.ADARSH_BACKEND.phoneControlStatus === 'function' ? window.ADARSH_BACKEND : null;
+  const phoneSupported = () => !!(phoneBridge() && window.AdarshNative && typeof window.AdarshNative.phoneControlStatus === 'function');
+  const phoneStatus = () => { try { return phoneBridge() ? (phoneBridge().phoneControlStatus() || {}) : { supported: false }; } catch (e) { return { supported: false, error: 'Phone control is unavailable.' }; } };
+  const phoneSummary = () => {
+    if (!phoneSupported()) return 'Android app only';
+    const s = phoneStatus();
+    if (s.active) return s.connected === false ? 'Running · reconnecting' : 'Running';
+    if (s.connected === false) return 'Service needs enabling';
+    return 'Set editor, consent and run';
+  };
+  const phoneSafeResult = (raw) => {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    const out = {};
+    ['ok', 'active', 'connected', 'editor', 'model', 'main_model', 'provider', 'status', 'message', 'text', 'error', 'steps', 'max_steps'].forEach(k => {
+      if (r[k] === undefined || r[k] === null || typeof r[k] === 'object') return;
+      out[k] = typeof r[k] === 'string' ? String(r[k]).slice(0, 1600) : r[k];
+    });
+    return out;
+  };
+  const phoneResultText = (raw) => {
+    const r = phoneSafeResult(raw);
+    return r.text || r.message || r.status || (r.ok === false ? r.error || 'Phone task failed.' : r.ok === true ? 'Task finished.' : 'No result yet.');
+  };
+  function phoneControlSheet() {
+    if (!phoneSupported()) {
+      sheet({ title: 'Phone control', build(b) { b.append(h('p', { class: 'muted', role: 'status' }, 'Phone control is available in the Android app on a newer APK. Browser aur purane APK mein yeh feature disabled hai.')); } });
+      return;
+    }
+    const native = phoneBridge();
+    sheet({ title: 'Phone control', tall: true, build(b) {
+      const status = h('p', { class: 'muted', role: 'status' });
+      const service = h('p', { class: 'muted' });
+      const task = h('textarea', { rows: '4', maxlength: '2000', 'aria-label': 'Phone task', placeholder: 'CapCut mein video trim karke export karo…', style: 'width:100%;min-height:120px;padding:14px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit;line-height:1.45;resize:vertical' });
+      task.value = PHONE.task || '';
+      task.addEventListener('input', () => { PHONE.task = task.value; });
+      const editor = h('select', { 'aria-label': 'Phone editor', style: 'width:100%;padding:12px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit', on: { change: () => { PHONE.editor = editor.value; } } },
+        PHONE_EDITORS.map(x => h('option', { value: x.id }, x.name)));
+      editor.value = PHONE.editor;
+      const model = h('select', { 'aria-label': 'Phone control model', disabled: true, style: 'width:100%;padding:12px;border-radius:14px;background:var(--card);color:var(--fg);border:0;font:inherit' },
+        h('option', { value: '' }, 'Loading registered models…'));
+      const modelMeta = h('p', { class: 'muted', role: 'status' }, S.settings.mainModelName || S.settings.mainModel ? 'Current saved model: ' + String(S.settings.mainModelName || '') + ' · alias: ' + String(S.settings.mainModel || '') : 'Choose an available registered model.');
+      const share = h('input', { type: 'checkbox', 'aria-label': 'Allow editor screen sharing', checked: false });
+      const screenshots = h('input', { type: 'checkbox', 'aria-label': 'Allow optional screenshots', checked: false });
+      const run = h('button', { class: 'btn pri', style: 'flex:1', on: { click: runTask } }, 'Run task');
+      const stop = h('button', { class: 'btn danger', style: 'flex:1', hidden: true, on: { click: stopTask } }, 'Stop');
+      const refresh = h('button', { class: 'btn ghost', on: { click: refreshState } }, 'Refresh service status');
+      const openSettings = h('button', { class: 'btn ghost', hidden: true, on: { click: () => openPhoneSettings() } }, 'Open Android settings');
+      const result = h('div', { class: 'grp', hidden: true, 'aria-live': 'polite' });
+      const copyResult = h('button', { class: 'btn ghost', hidden: true, on: { click: async () => { const ok = await copyText(JSON.stringify(phoneSafeResult(PHONE.result), null, 2)); toast(ok ? 'Safe result copied' : 'Copy not available here'); } } }, 'Copy safe result JSON');
+      const fields = h('div', { class: 'grp' },
+        h('div', { class: 'fld' }, h('label', { class: 'l', for: 'phone-task' }, 'Task'), task),
+        h('div', { class: 'fld' }, h('label', { class: 'l' }, 'Editor'), editor),
+        h('div', { class: 'fld' }, h('label', { class: 'l' }, 'Model'), model, modelMeta));
+      task.id = 'phone-task';
+      const consent = h('div', { class: 'grp' },
+        h('label', { class: 'item', style: 'cursor:pointer' }, share, h('span', { class: 't' }, 'Share selected editor screen', h('small', {}, 'Required for this task · unchecked by default'))),
+        h('label', { class: 'item', style: 'cursor:pointer' }, screenshots, h('span', { class: 't' }, 'Allow optional screenshots', h('small', {}, 'Unchecked by default · no upload when inactive'))));
+      const disclosure = h('p', { class: 'muted' }, 'Editor ki screen selected API provider ko jayegi. Password/keys redact hote hain; unlabeled controls ki checking limited hai.');
+
+      function setControls(busy) {
+        const locked = busy || PHONE.running || PHONE.starting || PHONE.nativeActive;
+        [task, editor, model, share, screenshots, run, refresh, openSettings].forEach(x => { if (x) x.disabled = locked; });
+        stop.hidden = !locked;
+        run.hidden = locked;
+      }
+      function paintResult(raw) {
+        if (raw === undefined) return;
+        PHONE.result = raw;
+        result.hidden = false; result.textContent = '';
+        result.append(h('strong', {}, 'Latest result'), h('p', {}, phoneResultText(raw)), copyResult);
+        copyResult.hidden = false;
+      }
+      function syncNativeSession(s) {
+        if (s.active !== true) {
+          if (!PHONE.running && !PHONE.starting) PHONE.session = null;
+          return;
+        }
+        const source = s.session && typeof s.session === 'object' ? s.session : s;
+        const nativeEditor = source.editor == null ? '' : String(source.editor);
+        const nativeModel = source.model == null ? '' : String(source.model);
+        const nativeProvider = source.provider == null ? '' : String(source.provider);
+        if (PHONE_EDITORS.some(x => x.id === nativeEditor)) { PHONE.editor = nativeEditor; editor.value = nativeEditor; }
+        if (nativeModel) PHONE.model = nativeModel;
+        if (nativeProvider) PHONE.provider = nativeProvider;
+        if (PHONE.model) PHONE.session = { editor: PHONE.editor, model: PHONE.model, provider: PHONE.provider };
+      }
+      function paintState(s, cfg) {
+        s = s || {};
+        if (s.active !== undefined) PHONE.nativeActive = s.active === true;
+        syncNativeSession(s);
+        const active = s.active === true || PHONE.running;
+        status.textContent = active ? (s.connected === false ? 'Phone control active · editor connection pending.' : 'Phone control active · task can continue while this sheet is closed.') : (s.error || (s.connected === false ? 'Android service needs enabling.' : 'Phone control ready.'));
+        const connected = s.connected === true;
+        service.textContent = connected ? 'Android Accessibility service connected.' : 'Android service is not connected. Enable it manually in Android Settings, then tap Refresh service status.';
+        openSettings.hidden = connected || PHONE.running || PHONE.starting || PHONE.nativeActive;
+        if (s.result) paintResult(s.result);
+        setControls(PHONE.running);
+      }
+      function refreshState() {
+        refresh.disabled = true;
+        try { paintState(phoneStatus()); } finally { refresh.disabled = false; }
+      }
+      function openPhoneSettings() {
+        try {
+          const result = native.phoneControlSettings();
+          status.textContent = result && result.code === 'settings_opened' ? 'Android Settings khul gaya. Enable karke yahan Refresh dabao.' : 'Android Settings kholkar Adarsh Phone control service manually enable karo, phir Refresh dabao.';
+        } catch (e) {}
+      }
+      async function loadModels() {
+        try {
+          const r = await Backend.send({ main_models: { op: 'catalog' } }, { onProgress: () => {} });
+          const rows = Array.isArray(r && r.models) ? r.models.filter(m => m && m.id != null) : [];
+          PHONE.models = rows;
+          model.textContent = '';
+          model.append(h('option', { value: '' }, 'Choose a ready registered model…'));
+          rows.forEach(m => model.append(h('option', { value: String(m.id), disabled: m.ready !== true }, String(m.name || m.id) + ' · ' + String(m.provider || 'Provider') + (m.ready === true ? '' : ' · unavailable'))));
+          const selectedAlias = (PHONE.session && PHONE.session.model) || S.settings.mainModel || '';
+          const selected = rows.find(m => m.ready === true && String(m.id) === String(selectedAlias));
+          model.disabled = !rows.length || PHONE.running || PHONE.starting || PHONE.nativeActive;
+          if (selected) { PHONE.model = String(selected.id); PHONE.provider = String(selected.provider || ''); model.value = PHONE.model; modelMeta.textContent = 'Selected registry alias: ' + PHONE.model + ' · provider: ' + PHONE.provider; }
+          else { PHONE.model = ''; PHONE.provider = ''; modelMeta.textContent = rows.length ? 'Choose an available registered model; no fallback is selected automatically.' : 'Provider catalog unavailable.'; }
+          model.addEventListener('change', () => { const m = PHONE.models.find(x => String(x.id) === String(model.value) && x.ready === true); PHONE.model = m ? String(m.id) : ''; PHONE.provider = m ? String(m.provider || '') : ''; modelMeta.textContent = m ? 'Selected registry alias: ' + PHONE.model + ' · provider: ' + PHONE.provider : 'Choose an available registered model.'; });
+        } catch (e) { model.textContent = ''; model.append(h('option', { value: '' }, 'Provider catalog unavailable')); modelMeta.textContent = e && e.message ? e.message : 'Provider catalog unavailable.'; model.disabled = true; }
+      }
+      async function runTask() {
+        if (PHONE.running || PHONE.starting || PHONE.nativeActive) return;
+        const text = task.value.trim();
+        const chosen = PHONE.models.find(m => m.ready === true && String(m.id) === String(model.value));
+        if (!text) { status.textContent = 'Task likho pehle.'; task.focus(); return; }
+        if (!chosen) { status.textContent = 'Ready registered model select karo; alias/provider verify nahi hua.'; return; }
+        if (!share.checked) { status.textContent = 'Editor screen sharing checkbox explicitly select karo.'; return; }
+        if (PHONE.session && (PHONE.session.editor !== editor.value || PHONE.session.model !== String(chosen.id) || PHONE.session.provider !== String(chosen.provider || ''))) {
+          status.textContent = 'Existing native session is bound to another editor/model. Stop it before changing choices.'; return;
+        }
+        const generation = ++PHONE.generation;
+        PHONE.running = true; PHONE.starting = true; setControls(true); status.textContent = 'Native confirmation khul raha hai…';
+        let startPromise;
+        let started;
+        try {
+          startPromise = native.phoneControlStart({ editor: editor.value, model: String(chosen.id), provider: String(chosen.provider || ''), share_screen: true, screenshots: screenshots.checked });
+          PHONE.startPromise = startPromise;
+          started = await startPromise;
+        } catch (e) {
+          if (generation === PHONE.generation) { PHONE.running = false; PHONE.starting = false; status.textContent = e && e.message ? e.message : 'Native confirmation unavailable.'; setControls(false); }
+          return;
+        } finally {
+          if (PHONE.startPromise === startPromise) PHONE.startPromise = null;
+          if (generation !== PHONE.generation && !PHONE.startPromise && PHONE.starting) { PHONE.running = false; PHONE.starting = false; refreshState(); }
+        }
+        if (generation !== PHONE.generation) {
+          if (!PHONE.startPromise && PHONE.starting) { PHONE.running = false; PHONE.starting = false; refreshState(); }
+          return;
+        }
+        if (!started || started.ok !== true || started.active !== true) { PHONE.running = false; PHONE.starting = false; status.textContent = (started && (started.error || started.message)) || 'Phone control was not started.'; setControls(false); return; }
+        PHONE.starting = false;
+        PHONE.session = { editor: editor.value, model: String(chosen.id), provider: String(chosen.provider || '') }; PHONE.nativeActive = true;
+        const controller = new AbortController(); PHONE.controller = controller;
+        setControls(true); status.textContent = 'Consented · running ' + editor.options[editor.selectedIndex].text + ' with ' + String(chosen.name || chosen.id) + ' · ' + String(chosen.provider || 'Provider');
+        try {
+          const reply = await Backend.send({ phone_control: { task: text, editor: editor.value, max_steps: 30 }, main_model: String(chosen.id) }, { signal: controller.signal, onProgress: p => { if (status.isConnected) status.textContent = String(p || 'Phone task running…'); } });
+          if (generation !== PHONE.generation) return;
+          paintResult(reply); status.textContent = phoneResultText(reply);
+        } catch (e) {
+          if (generation !== PHONE.generation) return;
+          if (e && e.name === 'AbortError') status.textContent = 'Phone task stopped.';
+          else status.textContent = e && e.message ? e.message : 'Phone task failed.';
+          PHONE.result = { ok: false, error: status.textContent }; paintResult(PHONE.result);
+        } finally {
+          if (generation !== PHONE.generation) { if (PHONE.controller === controller) PHONE.controller = null; return; }
+          PHONE.controller = null; PHONE.running = false; PHONE.starting = false;
+          refreshState();
+        }
+      }
+      function stopTask() {
+        const wasStarting = PHONE.starting && !!PHONE.startPromise;
+        ++PHONE.generation;
+        if (PHONE.controller) { PHONE.controller.abort(); PHONE.controller = null; }
+        try { const stopped = native.phoneControlStop(); if (stopped && stopped.result) paintResult(stopped.result); } catch (e) {}
+        PHONE.running = false; PHONE.nativeActive = false; PHONE.session = null;
+        if (wasStarting) { status.textContent = 'Phone control stopping…'; setControls(true); return; }
+        PHONE.starting = false; status.textContent = 'Phone control stopped.'; setControls(false);
+      }
+
+      b.append(status, service, fields, disclosure, consent, h('div', { class: 'frow' }, run, stop), refresh, openSettings, result);
+      paintState(phoneStatus());
+      if (PHONE.result) paintResult(PHONE.result);
+      loadModels();
+    } });
+  }
   BUILD.settings = (st, redraw) => {
     const label = (t) => h('div', { class: 'glabel' }, t);
     st.append(h('button', { class: 'prof', on: { click: nameSheet } }, h('span', { class: 'avatar' }, (S.settings.name || 'A')[0].toUpperCase()), h('span', { class: 't' }, h('b', {}, S.settings.name || 'Adarsh'), null), icon('chev', 'chev')));
@@ -8048,6 +8273,7 @@ const App = (() => {
       swItem('search', 'Research sources', '', () => S.settings.research !== false, v => { S.settings.research = v; toast(v ? 'Sources on' : 'Sources off'); }),
       navItem('book', 'Lessons', '', () => Lessons.listSheet()),
       navItem('mic', 'Voice & language', (S.settings.voiceEngine === 'device' ? 'Phone' : (S.settings.voiceName || 'Orus')) + ' · ' + S.settings.lang, voiceSheet),
+      phoneSupported() ? navItem('server', 'Phone control', phoneSummary(), phoneControlSheet) : null,
       swItem('mic', 'Hey Adarsh', wakeWordSummary(), () => WakeWord.status().enabled, v => {
         const state = WakeWord.setEnabled(v);
         toast(state.message || (v ? 'Hey Adarsh on' : 'Hey Adarsh off'));

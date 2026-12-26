@@ -594,6 +594,9 @@ def local_response(body: dict) -> dict | list[dict] | None:
 async def handle(body: dict) -> dict | list[dict]:
     if not isinstance(body, dict):
         return {"type": "text", "text": "Request body must be an object."}
+    if "phone_control" in body:
+        return {"ok": False, "type": "text", "status": "local_only",
+                "text": "Phone control is Android-only and requires a native session."}
     body = _bound_request(body)
     if body.get("ping"):
         return {"ok": True}

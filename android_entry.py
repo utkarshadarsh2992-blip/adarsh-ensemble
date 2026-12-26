@@ -361,7 +361,7 @@ def cancel(request_id: str) -> bool:
     return True
 
 
-def handle(request_json: str, progress=None, request_id=None) -> str:
+def handle(request_json: str, progress=None, request_id=None, phone_bridge=None) -> str:
     """UI request JSON in, reply JSON (object or list) out. Never raises, never logs keys.
     `progress` is an optional Java Consumer<String> (stage text for the UI).
     `request_id` lets cancel() stop this request while it runs."""
@@ -373,6 +373,26 @@ def handle(request_json: str, progress=None, request_id=None) -> str:
             raise ValueError("request must be an object")
     except ValueError:
         return _text("Request samajh nahi aaya.")
+
+    if "phone_control" in body:
+        # Native authority is injected for this request only, never accepted from JSON or HTTP.
+        if phone_bridge is None:
+            return json.dumps({"ok": False, "type": "text", "status": "local_only",
+                               "text": "Phone control requires an active Android session."})
+        import phone_agent
+        native = phone_bridge.apply if hasattr(phone_bridge, "apply") else phone_bridge
+        cb = (lambda message: progress.accept(message)) if progress is not None else None
+        limit = min(301.0, config.mode_timeout("standard"))
+        try:
+            return json.dumps(_run_cancellable(lambda: phone_agent.handle(body, native, cb), limit, request_id))
+        except asyncio.CancelledError:
+            return json.dumps({"ok": False, "type": "text", "status": "cancelled", "text": "Phone control stopped."})
+        except asyncio.TimeoutError:
+            return json.dumps({"ok": False, "type": "text", "status": "timeout",
+                               "text": "Phone control timed out. Check the editor before continuing."})
+        except Exception as exc:
+            return json.dumps({"ok": False, "type": "text", "status": "unavailable",
+                               "text": _scrub(f"Phone control error ({type(exc).__name__}).")})
 
     if isinstance(body.get("offline_search"), dict):
         try:

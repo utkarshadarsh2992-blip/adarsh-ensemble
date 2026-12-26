@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_summary">Adarsh editor control</string>
+    <string name="accessibility_service_description">With your explicit consent, Adarsh can control CapCut or Alight Motion while that selected editor is visible. A bounded sanitized screen tree is shared with your selected API model during the task. Separately consented editor-window screenshots require Android 14 or later and a vision-enabled model. Screens are not stored locally or passively uploaded. Stop the session from the visible Stop control at any time.</string>
+</resources>
