@@ -1,0 +1,37 @@
+{
+  "video_slug": "gps-clock",
+  "primary_format": "long_form",
+  "platform": "long_form",
+  "title": "GPS mein ghadi galat ho toh location ka kya hoga?",
+  "main_keyword": "GPS",
+  "related_keywords": [
+    "satellite signal",
+    "distance",
+    "clock error"
+  ],
+  "description": "GPS ko sahi location ke liye itni precise ghadi kyun chahiye?\nEk satellite signal se distance kaise nikalta hai, aur clock error kahan aata hai?\n\n00:00 GPS aur time ka connection\n01:15 Signal se distance kaise nikle\n04:20 Receiver ki ghadi ka correction",
+  "chapters": [
+    "00:00 GPS aur time ka connection",
+    "01:15 Signal se distance kaise nikle",
+    "04:20 Receiver ki ghadi ka correction"
+  ],
+  "tags": [
+    "GPS kaise kaam karta hai",
+    "GPS explained in Hindi",
+    "GPS clock error",
+    "satellite navigation",
+    "GPS timing",
+    "satellite signal",
+    "GPS accuracy",
+    "GPS receiver",
+    "physics in Hindi",
+    "distance calculation",
+    "GPS basics",
+    "satellite clock",
+    "navigation explained",
+    "GPS trilateration",
+    "everyday physics"
+  ],
+  "pinned_comment": "Agar phone ki ghadi perfect nahi hai, toh GPS uski galti kaise pakadta hai? Apna guess aur reason batao.",
+  "reference_links": []
+}

@@ -1,8 +1,8 @@
 """Thinking by the weight of the question (every council mode; Standard never uses it).
 
-Why: a thinking model that thinks hard on a big max_tokens is fine, but "medium" thinking on a tight budget, or
-"high" thinking on a small one, ends as "empty answer (ran out of tokens while thinking)". So the app first weighs the
-question on the phone (no model call), then every role call gets a thinking level that FITS its budget:
+The app first weighs the question on the phone (no model call), then selects a supported reasoning level for each role.
+Historical per-stage max_tokens values are only conservative planning hints for reasoning effort and quota checks;
+they are not sent as output-token ceilings. Provider/model defaults and context limits govern generation:
 
   weight  0 light   short / simple question             -> effort "low",    no extra tokens
           1 medium  normal question                      -> effort "medium", +THINK_EXTRA_TOKENS[1]
@@ -10,8 +10,8 @@ question on the phone (no model call), then every role call gets a thinking leve
 
   * Some roles never need deep thinking (Architect, Skeptic, Claims map, classifier, sub-topic split): always light.
     Falsifiers, reviewers, debater and the pattern finder: at most medium (STAGE_CAP).
-  * The level is lowered until  answer budget + thinking extra  fits the model's tokens/min room (Groq 8K/min), so a
-    heavy question never turns into a request that is skipped as too big or that thinks itself empty.
+  * The level is lowered when the conservative planning estimate plus reasoning overhead would exceed the model's
+    tokens/min room (Groq 8K/min); this protects provider quotas without setting a completion limit.
   * Only models whose thinking switch is KNOWN get a setting (THINK_PARAM); every other model is left as it is.
   * An empty answer is still retried once with LOWER thinking (llm._think_retry: "high"/"medium" -> "low").
 The weight stays internal: it is not shown in the chat or the thinking steps.
@@ -120,8 +120,7 @@ def apply(kind: str, extra: dict, level: int) -> dict:
 
 def plan(provider: str, model: str, extra: dict, max_tokens: int | None, est: int, tpm: int,
          stage: str) -> tuple[int | None, dict, int | None]:
-    """(max_tokens, extra, level) for one model attempt. Unchanged when no weight is set (Standard, tools, tests),
-    when the model has no known thinking switch, or when the caller gave no token budget."""
+    """Return legacy planning hint, reasoning options and level; no output-token ceiling is constructed or transmitted."""
     level = level_for(stage)
     kind = param_for(provider, model)
     if level is None or kind is None or not max_tokens:

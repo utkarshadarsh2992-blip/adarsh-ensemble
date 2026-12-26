@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "brand": "@Knowledgee_hubs",
+  "colors": {
+    "gold": "#FFD166",
+    "red": "#FF4D4D",
+    "cyan": "#38BDF8",
+    "accent_teal": "#58DAD1",
+    "ink_dark": "#0D0D10",
+    "surface_light": "#FFFFFF",
+    "muted_slate": "#94A3B8"
+  },
+  "caption_palette": [
+    "#FFD166",
+    "#FF4D4D",
+    "#38BDF8"
+  ],
+  "easing_modes": [
+    "ease_out_expo",
+    "ease_out_cubic",
+    "bezier_snappy",
+    "linear_hold"
+  ],
+  "hold_motion_modes": [
+    "none",
+    "subtle_drift"
+  ]
+}

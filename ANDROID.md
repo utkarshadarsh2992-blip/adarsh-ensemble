@@ -22,7 +22,7 @@ Groq / Gemini / OpenRouter (zaroori) + Cloudflare Workers AI / NVIDIA NIM (optio
 GitHub Secrets APK ke andar nahi jaate, isliye keys sirf app me daalte hain. Keys Android Keystore se encrypt hokar app-private storage me rehti hain.
 
 ## Kya badla
-Naye: `android/` (Gradle project, Kotlin: AdarshApp, Engine, EngineService, AdarshBridge, SecureKeys, MainActivity), `android_entry.py`, `requirements-android.txt`, `tests/test_engine.py`, `.github/workflows/android-apk.yml`, `ui/src/js/00-android-bridge.js`, `ANDROID.md`.
+Naye: `android/` (Gradle project, Kotlin: AdsarshApp, Engine, EngineService, AdarshBridge, SecureKeys, MainActivity), `android_entry.py`, `requirements-android.txt`, `tests/test_engine.py`, `.github/workflows/android-apk.yml`, `ui/src/js/00-android-bridge.js`, `ANDROID.md`.
 Badle: `config.py` (ON_ANDROID, CODE_EXEC_SUPPORTED), `sandbox.py` (Android par saaf "UNSUPPORTED"), `verified.py` (UNSUPPORTED count), `chat_adapter.py` (Android par proofs off), `ui/src/index.html` (bridge script), `ui/src/js/04-views.js` (API keys screen), `.gitignore`.
 Engine (pipeline, llm, health, prompts, guard) me koi logic change nahi. `main.py` (FastAPI) APK me shamil nahi hai.
 

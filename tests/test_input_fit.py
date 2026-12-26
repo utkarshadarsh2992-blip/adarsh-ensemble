@@ -52,9 +52,9 @@ def test_council_question_keeps_the_message_first(monkeypatch, quick):
     assert seen["q"].startswith(msg) and len(seen["q"]) <= chat_adapter.MAX_QUESTION_CHARS
 
 
-def test_heavy_models_get_300s_and_stage_total_480():
-    assert config.model_timeout(config.REGISTRY["kimi-k3.1-pro"]) == 300.0
-    assert config.model_timeout(config.REGISTRY["nemotron-ultra"]) == 300.0
-    assert config.model_timeout(config.REGISTRY["gemini-3.8-flash"]) == 200.0
+def test_every_model_gets_301s_and_standard_300s():
+    for label in ("kimi-k3.1-pro", "nemotron-ultra", "gemini-3.8-flash", "gpt-oss-120b"):
+        assert config.model_timeout(config.REGISTRY[label]) == 301.0
+    assert config.STANDARD_TIMEOUT_S == 300.0
     assert config.PANEL_TIMEOUT_S >= 480.0
     assert config.PANEL_TIMEOUT_S > config.model_timeout(config.REGISTRY["kimi-k3.1-pro"])

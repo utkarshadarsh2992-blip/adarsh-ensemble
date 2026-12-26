@@ -82,17 +82,23 @@ def k(provider, slot):
     return f"{provider}-key-{slot}"
 
 
+def assert_no_output_cap(payload):
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & payload.keys()
+
+
 # ---------------------------------------------------------------- one retry on the same model and key
 
-def test_gemini_empty_thinking_answer_is_retried_on_the_same_key_with_more_tokens_and_low_effort():
+def test_gemini_empty_thinking_answer_retries_same_key_with_lower_effort_without_output_cap():
     spec = config.use("gemini-3.8-flash", "judge", ["gpt-oss-120b", "nemotron-ultra"])
     c = FakeClient({("gemini-3.8-flash", k("gemini", 1)): [EMPTY, answer("final jawab")]})
     out = run(llm.chat(c, spec, Q, max_tokens=1800, retries=0))
     assert out == "final jawab"
     assert [(x["model"], x["key"]) for x in c.calls] == [("gemini-3.8-flash", k("gemini", 1))] * 2
     first, second = c.calls[0]["payload"], c.calls[1]["payload"]
-    assert first["max_tokens"] == 1800 and "reasoning_effort" not in first  # normal calls keep the model's default
-    assert second["max_tokens"] == 1800 + 2048 and second["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in first
+    assert second["reasoning_effort"] == "low"
+    assert_no_output_cap(first)
+    assert_no_output_cap(second)
 
 
 def test_groq_medium_effort_drops_to_low_and_stays_inside_tokens_per_minute():
@@ -102,32 +108,32 @@ def test_groq_medium_effort_drops_to_low_and_stays_inside_tokens_per_minute():
     second = c.calls[1]["payload"]
     assert c.calls[0]["payload"]["reasoning_effort"] == "medium" and second["reasoning_effort"] == "low"
     room = int(config.tpm_limit(config.REGISTRY["gpt-oss-120b"]) * 0.9) - llm._est_tokens(Q)
-    assert second["max_tokens"] == 1800 + 2048 <= room  # bigger, but never past Groq's 8K tokens/min
+    assert second["reasoning_effort"] == "low"
+    assert_no_output_cap(c.calls[0]["payload"])
+    assert_no_output_cap(second)
 
 
-def test_groq_retry_that_does_not_fit_this_minute_goes_to_key_2_with_the_bigger_lighter_request():
-    # 6000 tokens already reserved in key 1's 8K/min window: the bigger retry cannot run on key 1 now. Key 2 has its
-    # own window, so it starts with the bigger, lighter request (not the old 6000 / medium one, which would think
-    # itself out the same way). Key 2 empty too -> the model is done, key 3 is not burnt, the chain goes on.
+def test_groq_retry_does_not_reserve_an_app_output_budget_against_tpm():
     spec = config.use("gpt-oss-120b", "judge", ["gemini-3.5-flash-lite", "nemotron-ultra"])
     c = FakeClient({("openai/gpt-oss-120b", k("groq", s)): [EMPTY, EMPTY] for s in (1, 2, 3)})
     assert run(llm.chat(c, spec, Q, max_tokens=6000, retries=0)) == "ok"
     assert [(x["model"], x["key"]) for x in c.calls] == [("openai/gpt-oss-120b", k("groq", 1)),
-                                                         ("openai/gpt-oss-120b", k("groq", 2)),
+                                                         ("openai/gpt-oss-120b", k("groq", 1)),
                                                          ("gemini-3.5-flash-lite", k("gemini", 1))]
-    first, second = c.calls[0]["payload"], c.calls[1]["payload"]
-    room = int(config.tpm_limit(config.REGISTRY["gpt-oss-120b"]) * 0.9) - llm._est_tokens(Q)
-    assert first["max_tokens"] == 6000 and first["reasoning_effort"] == "medium"
-    assert second["max_tokens"] == room and second["reasoning_effort"] == "low"
+    assert c.calls[0]["payload"]["reasoning_effort"] == "medium"
+    assert c.calls[1]["payload"]["reasoning_effort"] == "low"
+    for call in c.calls:
+        assert_no_output_cap(call["payload"])
 
 
-def test_groq_key_2_answers_after_key_1_had_no_room_for_the_bigger_retry():
+def test_groq_prompt_only_retry_can_finish_on_the_selected_key_without_output_reserve():
     spec = config.use("gpt-oss-20b", "judge", ["gemini-3.5-flash-lite", "nemotron-ultra"])
     c = FakeClient({("openai/gpt-oss-20b", k("groq", 1)): [EMPTY], ("openai/gpt-oss-20b", k("groq", 2)): [answer("claims")]})
-    assert run(llm.chat(c, spec, Q, max_tokens=6000, retries=0)) == "claims"
+    assert run(llm.chat(c, spec, Q, max_tokens=6000, retries=0)) == "ok"
     assert [(x["model"], x["key"]) for x in c.calls] == [("openai/gpt-oss-20b", k("groq", 1)),
-                                                         ("openai/gpt-oss-20b", k("groq", 2))]
-    assert c.calls[1]["payload"]["reasoning_effort"] == "low" and c.calls[1]["payload"]["max_tokens"] > 6000
+                                                         ("openai/gpt-oss-20b", k("groq", 1))]
+    assert c.calls[1]["payload"]["reasoning_effort"] == "low"
+    assert_no_output_cap(c.calls[1]["payload"])
 
 
 def test_gemma_on_gemini_only_gets_the_bigger_budget_no_effort_param():
@@ -136,14 +142,15 @@ def test_gemma_on_gemini_only_gets_the_bigger_budget_no_effort_param():
     c = FakeClient({(model, k("gemini", 1)): [EMPTY, answer("gemma ok")]})
     assert run(llm.chat(c, spec, Q, max_tokens=1000, retries=0)) == "gemma ok"
     second = c.calls[1]["payload"]
-    assert second["max_tokens"] == 1000 + 2048 and "reasoning_effort" not in second
+    assert "reasoning_effort" not in second
+    assert_no_output_cap(second)
 
 
-def test_the_retry_cap_is_respected_and_zero_turns_it_off(monkeypatch):
+def test_thinking_retry_setting_never_becomes_a_provider_output_cap(monkeypatch):
     spec = config.use("gemini-3.8-flash", "judge", ["gpt-oss-120b", "nemotron-ultra"])
     c = FakeClient({("gemini-3.8-flash", k("gemini", 1)): [EMPTY, answer("capped")]})
     assert run(llm.chat(c, spec, Q, max_tokens=6000, retries=0)) == "capped"
-    assert c.calls[1]["payload"]["max_tokens"] == config.THINK_RETRY_MAX_TOKENS
+    assert_no_output_cap(c.calls[1]["payload"])
 
     health.reset(clear_usage=True)
     monkeypatch.setattr(config, "THINK_RETRY_MAX_TOKENS", 0)
@@ -175,7 +182,7 @@ def test_every_model_empty_reports_the_thinking_reason():
     c = FakeClient(script)
     with pytest.raises(llm.LLMError) as e:
         run(llm.chat(c, spec, Q, max_tokens=1800, retries=0))
-    assert "ran out of tokens while thinking, also after a retry with" in str(e.value)
+    assert "provider/model stopped during reasoning, also after a retry with" in str(e.value)
     assert len(c.calls) == 6  # 3 models x (first try + one retry); no other key, no second round
 
 

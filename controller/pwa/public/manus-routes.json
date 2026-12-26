@@ -1,0 +1,14 @@
+{
+  "routes": [
+    { "path": "/", "title": "Overview" },
+    { "path": "/#models", "title": "Model registry" },
+    { "path": "/#routing", "title": "Routing" },
+    { "path": "/#website", "title": "Website" },
+    { "path": "/#quality", "title": "Quality controls" },
+    { "path": "/#timeouts", "title": "Timeouts" },
+    { "path": "/#usage", "title": "Usage" },
+    { "path": "/#news", "title": "News & alerts" },
+    { "path": "/#settings", "title": "Keys & settings" },
+    { "path": "/#devices", "title": "Devices & changes" }
+  ]
+}

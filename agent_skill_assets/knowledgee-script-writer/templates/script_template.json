@@ -1,0 +1,352 @@
+{
+  "schema_version": "2.0",
+  "script_id": "KH_TEMPLATE_001",
+  "brief_id": "KH_BRIEF_001",
+  "topic": "The Doorway Effect (Why You Go Blank Entering a Room)",
+  "pillar": "behavioral_psychology",
+  "platform": "reels",
+  "target_duration": 32,
+  "core_question": "Kamre se kitchen mein jaate hi dimaag blank kyun ho jaata hai?",
+  "core_question_resolved": true,
+  "familiar_anchor": "Walking into an Indian kitchen and forgetting why you came",
+  "surprising_unknown": "Doorways act as cognitive event boundaries, amplified by multitasking load",
+  "share_psychology_test": {
+    "who": "Indian college student or office worker",
+    "to_whom": "Their best friend or sibling who always opens the fridge and forgets why",
+    "why": "Instant relatable self-irony plus a practical 2-second memory fix"
+  },
+  "ending_style": "abrupt_payoff_plus_cheat_card",
+  "director_blueprint": {
+    "hook_architecture": {
+      "hook_type": "visual_shock",
+      "hook_duration_sec": 2.5,
+      "pattern_interrupt_cadence_sec": 5.5
+    },
+    "emotional_arc": [
+      "curiosity_spike",
+      "scale_shock",
+      "rising_tension",
+      "aha_payoff",
+      "share_trigger"
+    ],
+    "default_theme_mode": "dark_documentary_hud"
+  },
+  "sources": [
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7938580/"
+  ],
+  "research_sources": [
+    "https://pmc.ncbi.nlm.nih.gov/articles/PMC7938580/"
+  ],
+  "claims": [
+    {
+      "claim_id": "c1",
+      "scene_id": "S02",
+      "claim_text": "In Radvansky's experiments, walking the same distance within a single room produced significantly fewer memory errors than walking across a doorway.",
+      "claim_type": "scientific"
+    },
+    {
+      "claim_id": "c2",
+      "scene_id": "S03",
+      "claim_text": "In Radvansky's classic doorway studies, crossing a doorway increased forgetting error rates by roughly two to three times compared to walking the same distance in one room.",
+      "claim_type": "scientific"
+    },
+    {
+      "claim_id": "c3",
+      "scene_id": "S04",
+      "claim_text": "Psychologists describe the Doorway Effect through the Event Horizon Model, where doorways act as event boundaries segmenting memory.",
+      "claim_type": "scientific"
+    },
+    {
+      "claim_id": "c4",
+      "scene_id": "S05",
+      "claim_text": "A 2021 BMC Psychology study by McFadyen et al. found that doorway forgetting did not occur universally without load, but interference rose when working memory was overloaded.",
+      "claim_type": "scientific"
+    },
+    {
+      "claim_id": "c5",
+      "scene_id": "S06",
+      "claim_text": "Saying a task aloud (the production effect) or reinstating the original room context can help cue working-memory recall.",
+      "claim_type": "scientific"
+    }
+  ],
+  "scenes": [
+    {
+      "scene_id": "S01",
+      "scene_role": "hook",
+      "is_hook_framing": true,
+      "start": 0.0,
+      "end": 2.5,
+      "voiceover": "Kitchen mein jaake blank ho gaye?",
+      "on_screen_text": "KITCHEN MEIN KYA LENE AAYE?",
+      "visual_direction": "0.0s cold cut: POV steps through bright Indian home doorway; thought bubble 'Chabi lani hai' shatters into pixels.",
+      "animation_style_hint": "Fast POV push-in + 12fps pixel shatter; <=3 focal visual chunks.",
+      "sfx_cue": "Door creak -> crisp PC glitch zip synced within 100ms.",
+      "psychology_trigger": "Self-Reference Effect + 1-Familiar/1-Unknown RPE",
+      "claims": [],
+      "is_analogy": true,
+      "analogy": "The disappearing thought bubble illustrates a familiar blank moment, not literal erasure of all memory.",
+      "rhythm_hook": "Open with a relatable question; leave a tiny beat for recognition.",
+      "brain_psychology": {
+        "emotion": "curiosity",
+        "neuro_trigger": "curiosity_gap",
+        "retention_role": "hook"
+      },
+      "voice_delivery": {
+        "creative_voice_mode": "urgent_fast",
+        "pace": "fast_hook",
+        "pause_beats": [
+          {
+            "after_word": "blank",
+            "sec": 0.25
+          }
+        ],
+        "emphasis_words": [
+          "Kitchen",
+          "blank"
+        ],
+        "speaker": "narrator"
+      },
+      "camera_direction": {
+        "shot_type": "real_moving_footage",
+        "angle": "eye_level",
+        "zoom": "slow_push_in_1.12x",
+        "movement": "dolly_in",
+        "theme_override": null
+      }
+    },
+    {
+      "scene_id": "S02",
+      "scene_role": "setup",
+      "is_hook_framing": false,
+      "start": 2.5,
+      "end": 8.0,
+      "voiceover": "Par kyun? Ek room mein same doori chale, toh study mein recall behtar raha.",
+      "on_screen_text": "SAME DISTANCE = FEWER ERRORS",
+      "visual_direction": "Top-down muted gray 2D room blueprint: avatar walks across one open room holding a glowing blue cube; green status pill reads HIGH RECALL.",
+      "animation_style_hint": "Progressive 2D top-down vector walk; clean spatial contiguity.",
+      "sfx_cue": "Soft rhythmic footsteps + calm ambient pulse.",
+      "psychology_trigger": "Baseline Expectation Setup + Pre-Training",
+      "claims": [
+        "c1"
+      ],
+      "rhythm_hook": "Short question, then the study baseline; do not rush the setup.",
+      "brain_psychology": {
+        "emotion": "curiosity",
+        "neuro_trigger": "open_loop",
+        "retention_role": "escalate"
+      },
+      "voice_delivery": {
+        "creative_voice_mode": "clean_narrator",
+        "pace": "normal",
+        "pause_beats": [
+          {
+            "after_word": "kyun?",
+            "sec": 0.3
+          }
+        ],
+        "emphasis_words": [
+          "same",
+          "behtar"
+        ],
+        "speaker": "narrator"
+      },
+      "camera_direction": {
+        "shot_type": "vector_map",
+        "angle": "birds_eye",
+        "zoom": "none",
+        "movement": "smooth_pan",
+        "theme_override": null
+      }
+    },
+    {
+      "scene_id": "S03",
+      "scene_role": "micro_hook",
+      "is_hook_framing": true,
+      "start": 8.0,
+      "end": 13.5,
+      "voiceover": "Par doorway? Kuch experiments mein galti roughly do guna. Socho, yaadon ki shopping-list bikhri!",
+      "on_screen_text": "ROUGHLY 2X ERRORS: STUDY CONTEXT",
+      "visual_direction": "Keep the roughly 2X study-result badge beside the room blueprint; shopping-list slips scatter as an illustrative comparison, not new measured data. Retain the study-context label; reveal the 2021 load caveat in S05.",
+      "animation_style_hint": "Hard snap slice + progressive meter drop; high-contrast crimson focal highlight.",
+      "sfx_cue": "Laser slice shing + tight low bass thud on meter drop.",
+      "psychology_trigger": "Mid-Video Micro-Hook + Prediction Error",
+      "claims": [
+        "c2"
+      ],
+      "is_analogy": true,
+      "analogy": "Imagine a shopping list scattering to make the increased error rate relatable; not literal lost memories.",
+      "rhythm_hook": "Question, bounded statistic, then the familiar shopping-list image; a brief pause at the reveal.",
+      "brain_psychology": {
+        "emotion": "shock",
+        "neuro_trigger": "scale_contrast",
+        "retention_role": "re_hook"
+      },
+      "voice_delivery": {
+        "creative_voice_mode": "dramatic_slow",
+        "pace": "slow_emphasis",
+        "pause_beats": [
+          {
+            "after_word": "doorway?",
+            "sec": 0.35
+          },
+          {
+            "after_word": "guna.",
+            "sec": 0.3
+          }
+        ],
+        "emphasis_words": [
+          "doorway",
+          "do guna",
+          "shopping-list"
+        ],
+        "speaker": "narrator"
+      },
+      "camera_direction": {
+        "shot_type": "hud_stage",
+        "angle": "45deg_tilt",
+        "zoom": "whip_zoom_speedramp",
+        "movement": "dolly_in",
+        "theme_override": null
+      }
+    },
+    {
+      "scene_id": "S04",
+      "scene_role": "mechanism",
+      "is_hook_framing": false,
+      "start": 13.5,
+      "end": 20.0,
+      "voiceover": "Matlab? Model mein doorway ek event boundary hai. Socho, browser mein naya tab khul gaya.",
+      "on_screen_text": "NAYA ROOM, NAYA TAB?",
+      "visual_direction": "Animated brain UI metaphor: browser tab 'Bedroom: Keys' clicks X and closes while new tab 'Kitchen: Fridge' snaps open.",
+      "animation_style_hint": "Clean flat UI motion graphics; 1 active tab transition at a time.",
+      "sfx_cue": "Crisp mouse click + tactile paper folder snap.",
+      "psychology_trigger": "Analogy Compression + Aha! Clarity",
+      "claims": [
+        "c3"
+      ],
+      "is_analogy": true,
+      "analogy": "Opening a new browser tab illustrates event segmentation; a brain does not literally close computer tabs.",
+      "rhythm_hook": "Matlab? Pause, explain the model, then let the browser-tab comparison land.",
+      "brain_psychology": {
+        "emotion": "awe",
+        "neuro_trigger": "pattern_interrupt",
+        "retention_role": "escalate"
+      },
+      "voice_delivery": {
+        "creative_voice_mode": "clean_narrator",
+        "pace": "normal",
+        "pause_beats": [
+          {
+            "after_word": "Matlab?",
+            "sec": 0.35
+          }
+        ],
+        "emphasis_words": [
+          "event boundary",
+          "naya tab"
+        ],
+        "speaker": "narrator"
+      },
+      "camera_direction": {
+        "shot_type": "3d_cutaway",
+        "angle": "45deg_tilt",
+        "zoom": "slow_push_in_1.12x",
+        "movement": "orbit_360",
+        "theme_override": null
+      }
+    },
+    {
+      "scene_id": "S05",
+      "scene_role": "nuance_humor",
+      "is_hook_framing": false,
+      "start": 20.0,
+      "end": 26.5,
+      "voiceover": "Par 2021 mein twist mila: overload mein interference badha. Socho, phone par bahut saare tabs khule!",
+      "on_screen_text": "2021 TWIST: MULTITASKING LOAD",
+      "visual_direction": "Avatar walks through doorway staring at phone while 4 notification bubbles pop overhead and working-memory bar hits red OVERLOAD.",
+      "animation_style_hint": "120% snap punch-in on overloaded avatar + 0.4s deadpan visual pause.",
+      "sfx_cue": "Rapid notification pings -> 0.4s sudden silence before punchline.",
+      "psychology_trigger": "Benign Violation Humor + Scientific Credibility",
+      "claims": [
+        "c4"
+      ],
+      "is_analogy": true,
+      "analogy": "Too many open phone tabs illustrate working-memory load; the animated notification count is not a study measurement.",
+      "rhythm_hook": "Par... introduces the caveat; pause before the everyday overload comparison.",
+      "brain_psychology": {
+        "emotion": "tension",
+        "neuro_trigger": "pattern_interrupt",
+        "retention_role": "re_hook"
+      },
+      "voice_delivery": {
+        "creative_voice_mode": "whisper_tension",
+        "pace": "slow_emphasis",
+        "pause_beats": [
+          {
+            "after_word": "mila:",
+            "sec": 0.4
+          }
+        ],
+        "emphasis_words": [
+          "2021",
+          "twist",
+          "overload"
+        ],
+        "speaker": "narrator"
+      },
+      "camera_direction": {
+        "shot_type": "macro_detail",
+        "angle": "eye_level",
+        "zoom": "slow_push_in_1.12x",
+        "movement": "static_locked",
+        "theme_override": null
+      }
+    },
+    {
+      "scene_id": "S06",
+      "scene_role": "resolution_payoff",
+      "is_hook_framing": false,
+      "start": 26.5,
+      "end": 32.0,
+      "voiceover": "Try karo: kaam bolkar yaad dilao. Tumhara kaunsa dost kitchen mein jaakar blank hota hai?",
+      "on_screen_text": "FIX: ZOR SE BOL DO",
+      "visual_direction": "Clean center safe-zone 2-step save cheat-card holds steady for 3s: '1. Say task aloud / 2. Glance back at old room'.",
+      "animation_style_hint": "Minimalist high-contrast save card; zero clutter, crisp abrupt end.",
+      "sfx_cue": "Bright resolving marimba ding -> clean abrupt cut at 32.0s.",
+      "psychology_trigger": "Practical Value Save Card + Narrowcasting DM Trigger",
+      "claims": [
+        "c5"
+      ],
+      "rhythm_hook": "Small practical payoff, then a warm conversational question; no engagement-bait request.",
+      "brain_psychology": {
+        "emotion": "relief",
+        "neuro_trigger": "social_currency",
+        "retention_role": "loop_cta"
+      },
+      "voice_delivery": {
+        "creative_voice_mode": "clean_narrator",
+        "pace": "normal",
+        "pause_beats": [
+          {
+            "after_word": "dilao.",
+            "sec": 0.35
+          }
+        ],
+        "emphasis_words": [
+          "bolkar",
+          "dost",
+          "blank"
+        ],
+        "speaker": "narrator"
+      },
+      "camera_direction": {
+        "shot_type": "hud_stage",
+        "angle": "0deg",
+        "zoom": "pull_back",
+        "movement": "static_locked",
+        "theme_override": null
+      }
+    }
+  ],
+  "require_coverage_review": true
+}

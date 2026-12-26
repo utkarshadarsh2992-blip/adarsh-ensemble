@@ -1,0 +1,9 @@
+{
+  "name": "knowledgee-studio-rig",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "three": "0.180.0"
+  }
+}

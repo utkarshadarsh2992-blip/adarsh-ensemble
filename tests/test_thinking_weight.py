@@ -136,7 +136,8 @@ def test_heavy_judge_on_gemini_thinks_high_with_a_bigger_budget():
     c = FakeClient()
     assert weighted(thinking.HEAVY, "judge", lambda: llm.chat(c, spec, Q, max_tokens=6000, retries=0)) == "ok"
     p = c.calls[0]["payload"]
-    assert p["reasoning_effort"] == "high" and p["max_tokens"] == 6000 + thinking.THINK_EXTRA_TOKENS[thinking.HEAVY]
+    assert p["reasoning_effort"] == "high"
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & p.keys()
 
 
 def test_light_question_thinks_low_without_extra_tokens():
@@ -144,28 +145,28 @@ def test_light_question_thinks_low_without_extra_tokens():
     c = FakeClient()
     weighted(thinking.LIGHT, "panel:theorist", lambda: llm.chat(c, spec, Q, max_tokens=3000, retries=0))
     p = c.calls[0]["payload"]
-    assert p["reasoning_effort"] == "low" and p["max_tokens"] == 3000
+    assert p["reasoning_effort"] == "low"
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & p.keys()
 
 
 def test_heavy_on_groq_thinks_less_so_it_still_fits_tokens_per_minute():
-    # 8K tokens/min on Groq: 3000 + 4096 extra + a long prompt does not fit, so the level steps down instead of the
-    # request being skipped as too big (or thinking itself empty)
+    # Reasoning effort may be lowered to fit known prompt usage; no output ceiling is sent.
     spec = config.use("gpt-oss-120b", "theorist", ["gemini-3.8-flash", "nemotron-ultra"])
     msgs = [{"role": "user", "content": "x" * 6000}]  # ~2000 tokens
     c = FakeClient()
     assert weighted(thinking.HEAVY, "panel:theorist", lambda: llm.chat(c, spec, msgs, max_tokens=3000, retries=0)) == "ok"
     p = c.calls[0]["payload"]
     assert p["model"] == "openai/gpt-oss-120b"  # not skipped
-    room = int(config.tpm_limit(config.REGISTRY["gpt-oss-120b"]) * 0.9) - llm._est_tokens(msgs)
-    assert p["max_tokens"] <= room and p["reasoning_effort"] in ("medium", "low")
-    assert p["max_tokens"] == 3000 + thinking.THINK_EXTRA_TOKENS[thinking.MEDIUM]
+    assert p["reasoning_effort"] in ("medium", "low")
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & p.keys()
 
 
 def test_architect_stays_light_even_for_a_heavy_question():
     spec = config.use("gpt-oss-20b", "architect", ["gemini-3.1-flash-lite", "nemotron-lightning"])
     c = FakeClient()
     weighted(thinking.HEAVY, "architect", lambda: llm.chat(c, spec, Q, max_tokens=1800, retries=0))
-    assert c.calls[0]["payload"]["reasoning_effort"] == "low" and c.calls[0]["payload"]["max_tokens"] == 1800
+    assert c.calls[0]["payload"]["reasoning_effort"] == "low"
+    assert not {"max_tokens", "max_completion_tokens", "max_output_tokens"} & c.calls[0]["payload"].keys()
 
 
 def test_openrouter_empty_think_is_retried_with_lower_thinking():
@@ -175,7 +176,9 @@ def test_openrouter_empty_think_is_retried_with_lower_thinking():
     assert weighted(thinking.HEAVY, "judge", lambda: llm.chat(c, spec, Q, max_tokens=3000, retries=0)) == "ultra ok"
     first, second = c.calls[0]["payload"], c.calls[1]["payload"]
     assert first["reasoning"] == {"effort": "high", "exclude": True}
-    assert second["reasoning"]["effort"] == "low" and second["max_tokens"] > first["max_tokens"] - 1
+    assert second["reasoning"]["effort"] == "low"
+    assert all(not ({"max_tokens", "max_completion_tokens", "max_output_tokens"} & p.keys())
+               for p in (first, second))
 
 
 def test_standard_mode_never_gets_a_weight():

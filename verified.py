@@ -232,7 +232,7 @@ async def _popper_turn(client, spec, question, map_text, lang):
                 client, spec, prompts.popper_messages(question, map_text, lang),
                 temperature=0.3, max_tokens=config.FALSIFIER_MAX_TOKENS,
             ),
-            timeout=config.PANEL_TIMEOUT_S,
+            timeout=config.mode_timeout(),
         )
         return text, None
     except (LLMError, asyncio.TimeoutError) as e:

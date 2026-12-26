@@ -276,6 +276,71 @@ test('action progress does not replace step objects, and the reply is delivered 
   assert.deepEqual(spoken.at(-1), { text: reply.text, saved: true });
 });
 
+test('Controller app.open uses only the fixed browser URL and untrusted plans cannot launch it', async t => {
+  const app = makeHarness();
+  t.after(() => app.close());
+  const opened = [];
+  app.window.open = (...args) => { opened.push(args); return null; };
+  const controller = plan([step('controller', 'app.open', { app: 'controller' })]);
+  await app.Actions.execute(controller, false);
+  assert.equal(controller.run.results.controller.ok, true);
+  assert.deepEqual(opened, [['https://adarshctl-pc68aukk.manus.space', '_blank', 'noopener']]);
+  assert.equal(app.Actions.webStep(step('arbitrary', 'app.open', { app: 'https://attacker.example' })).ok, false);
+  assert.equal(app.Actions.webStep(step('inherited', 'app.open', { app: 'constructor' })).ok, false);
+  const untrusted = plan([step('untrusted', 'app.open', { app: 'controller' })]);
+  untrusted.origin = 'model';
+  await app.Actions.execute(untrusted, false);
+  assert.equal(opened.length, 1);
+});
+
+test('paired Controller reads are sanitized and model edits send only models/routes', async t => {
+  const app = makeHarness({ native: true });
+  t.after(() => app.close());
+  const state = { ok: true, revision: 7, config: {
+    apiKey: 'LEAK_SENTINEL', models: [{ label: 'Research', provider: 'groq', model: 'llama-3.3-70b-versatile', enabled: true,
+      extra: { reasoning_effort: 'medium', secret: 'LEAK_SENTINEL' }, endpoint: 'https://private.example' }], routes: { standard: ['Research'] },
+    provider_endpoints: { groq: 'https://private.example' }
+  }, news: { settings: { alerts_per_day: 5 }, budget: { groq: { tokens_used: 12, tokens_cap: 100 } } },
+  device_settings: { briefingOn: true, briefingTime: '21:30', briefingTelegram: true }, credentials: { values: { groq: 'LEAK_SENTINEL' } },
+  setup: { secret: 'LEAK_SENTINEL' } };
+  const updates = [];
+  app.window.AdarshNative.controllerAssistantRead = id => app.window.__adarshResult(id, JSON.stringify(state), null);
+  app.window.AdarshNative.controllerAssistantUpdate = (id, payload) => {
+    updates.push(JSON.parse(payload));
+    app.window.__adarshResult(id, JSON.stringify({ ok: true, revision: 8, applied: true }), null);
+  };
+
+  const read = plan([step('inspect', 'controller.read')]);
+  await app.Actions.execute(read, false);
+  assert.equal(read.run.results.inspect.ok, true);
+  assert.equal(read.run.results.inspect.controller.models[0].label, 'Research');
+  assert.equal(JSON.stringify(read.run.results.inspect).includes('LEAK_SENTINEL'), false);
+  assert.equal(JSON.stringify(read.run.results.inspect).includes('private.example'), false);
+
+  const toggle = plan([step('disable', 'controller.model.toggle', { label: 'Research', enabled: false })]);
+  await app.Actions.execute(toggle, false);
+  assert.equal(toggle.run.results.disable.ok, true);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].kind, 'config');
+  assert.deepEqual(Object.keys(updates[0].values).sort(), ['models', 'routes']);
+  assert.equal(updates[0].values.models[0].enabled, false);
+  assert.equal(JSON.stringify(updates[0]).includes('LEAK_SENTINEL'), false);
+  assert.equal(JSON.stringify(updates[0]).includes('private.example'), false);
+});
+
+test('Controller edits stop at the local access gate when permission is disabled', async t => {
+  const app = makeHarness({ native: true });
+  t.after(() => app.close());
+  let called = 0;
+  app.S.settings.aiAccess = { localEdit: false };
+  app.window.AdarshNative.controllerAssistantRead = () => { called++; };
+  const toggle = plan([step('disable', 'controller.model.toggle', { label: 'Research', enabled: false })]);
+  await app.Actions.execute(toggle, false);
+  assert.equal(called, 0);
+  assert.equal(toggle.run.results.disable.ok, false);
+  assert.match(toggle.run.results.disable.message, /access is off/i);
+});
+
 test('safe steps are not replayed when a later sensitive step is confirmed', async t => {
   const app = makeHarness();
   t.after(() => app.close());
@@ -355,6 +420,18 @@ test('canonical sync failure with ok:false/error preserves the existing browser 
   assert.equal(JSON.stringify(app.S.tasks.map(x => x.id)), JSON.stringify(['keep-1']));
 });
 
+test('browser productivity fallback enforces native integer time contracts and rejects no-op edits', async t => {
+  const app = makeHarness();
+  t.after(() => app.close());
+
+  assert.equal((await app.Productivity.manual('timer.start', { seconds: 1.5, text: 'fractional' })).ok, false);
+  assert.equal((await app.Productivity.manual('task.add', { title: 'Parity task' })).ok, true);
+  assert.equal((await app.Productivity.manual('task.edit', { id: app.S.tasks[0].id })).ok, false);
+  assert.equal((await app.Productivity.manual('task.edit', { id: app.S.tasks[0].id, at: Date.now() + 60000.5 })).ok, false);
+  assert.equal((await app.Productivity.manual('work.add', { title: 'Parity work' })).ok, true);
+  assert.equal((await app.Productivity.manual('work.log', { id: app.S.work[0].id, text: 'x', minutes: 1.5 })).ok, false);
+});
+
 test('browser import/export covers every productivity collection and merges without deleting local records', async t => {
   const app = makeHarness();
   t.after(() => app.close());
@@ -399,6 +476,33 @@ test('personalOnline defaults off, then sends only bounded relevant redacted rec
   assert.doesNotMatch(encoded, /"conn"|"settings"|"lock"|"token"/i);
   assert.ok(encoded.length <= 2600, 'online context should remain bounded');
   assert.ok(context.records.length <= 12);
+});
+
+test('online context selects matching memories and recent project versions, excluding unrelated records', async t => {
+  const app = makeHarness();
+  t.after(() => app.close());
+  app.S.settings.aiAccess = { ...app.Productivity.access(), personalOnline: true };
+  app.S.memories = [
+    { id: 'mem-style', text: 'Sir ko Hinglish mein step-by-step robot concepts samajhna pasand hai', created: Date.now() },
+    { id: 'mem-unrelated', text: 'Favourite cricket team ka match schedule', created: Date.now() }
+  ];
+  app.S.projects = [{ id: 'project-1', name: 'Robot arm', why: '', status: 'active', concepts: [], created: Date.now(), updated: Date.now(), versions: [
+    { v: 1, aim: 'Old unrelated idea', learned: 'old', next: 'old' },
+    { v: 2, aim: 'Robot arm torque tests', learned: 'motor stalls', next: 'measure torque' },
+    { v: 3, aim: 'Improve robot arm torque', learned: 'gear ratio matters', next: 'test new gears' }
+  ] }];
+
+  const context = app.Productivity.modelContext('Explain torque for the robot arm in Hinglish', null);
+  assert.ok(context);
+  const encoded = JSON.stringify(context);
+  assert.match(encoded, /Sir ko Hinglish/);
+  assert.doesNotMatch(encoded, /cricket team/);
+  assert.match(encoded, /Robot arm torque tests/);
+  assert.match(encoded, /Improve robot arm torque/);
+  assert.doesNotMatch(encoded, /Old unrelated idea/);
+
+  app.S.settings.aiAccess.personalOnline = false;
+  assert.equal(app.Productivity.modelContext('Explain torque for the robot arm in Hinglish', null), undefined);
 });
 
 test('old-chat context requires its separate opt-in and follows the old-chat intent', async t => {
@@ -818,7 +922,7 @@ test('AI can change app settings on command but never API keys, chats or the PIN
   await app.Chat.submit('startup animation band kar do'); assert.equal(app.S.settings.bootAnim, false);
   await app.Chat.submit('council deep karo aur depth detailed karo'); assert.equal(app.S.settings.think, 'deep'); assert.equal(app.S.settings.depth, 'detailed');
   await app.Chat.submit('model calls dikhao'); assert.equal(app.S.settings.calls, 1);
-  await app.Chat.submit('physics mode on karo'); assert.equal(app.Modes.current().id, 'physics');
+  await app.Chat.submit('physics mode on karo'); assert.equal(app.Modes.current().id, 'standard', 'retired specialist modes are not selectable from the main chat');
   await app.Chat.submit('standard mode pe jao'); assert.equal(app.Modes.current().id, 'standard');
   const chats = app.S.chats.length, lock = app.S.settings.lockOnHide;
   await app.Chat.submit('sare chats delete karo'); await app.Chat.submit('api key change karo'); await app.Chat.submit('lock on hide off karo');

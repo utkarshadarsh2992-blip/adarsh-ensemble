@@ -1,0 +1,34 @@
+{
+  "reels": {
+    "width": 1080,
+    "height": 1920,
+    "left": 65,
+    "top": 270,
+    "right": 1015,
+    "bottom": 1248
+  },
+  "shorts": {
+    "width": 1080,
+    "height": 1920,
+    "left": 48,
+    "top": 288,
+    "right": 888,
+    "bottom": 1248
+  },
+  "long_form": {
+    "width": 1920,
+    "height": 1080,
+    "left": 96,
+    "top": 54,
+    "right": 1824,
+    "bottom": 1026
+  },
+  "vertical": {
+    "width": 1080,
+    "height": 1920,
+    "left": 65,
+    "top": 288,
+    "right": 888,
+    "bottom": 1248
+  }
+}

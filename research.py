@@ -10,6 +10,7 @@ them as [S1], [S2]. The text is DATA (prompt injection from a web page is treate
 import asyncio
 import os
 import re
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -136,3 +137,43 @@ async def gather(client: httpx.AsyncClient, queries: list[str], max_sources: int
 
 def format_sources(sources: list[dict]) -> str:
     return "\n\n".join(f"[S{s['n']}] {s['title']} ({s['url']})\n{s['text']}" for s in sources)
+
+
+async def search_only(client: httpx.AsyncClient, query: str, max_sources: int = 4) -> list[dict]:
+    """Explicit on-device tool retrieval: return raw bounded evidence; never calls an answer model."""
+    q = re.sub(r"\s+", " ", str(query or "")).strip()[:500]
+    if len(q) < 2:
+        return []
+    limit = max(1, min(5, int(max_sources)))
+    jobs = [_tavily(client, q, limit, 900), _wikipedia(client, q, limit, 900)]
+    try:
+        results = await asyncio.wait_for(asyncio.gather(*jobs, return_exceptions=True),
+                                         timeout=config.RESEARCH_TIMEOUT_S + 3)
+    except asyncio.TimeoutError:
+        return []
+    seen, out = set(), []
+    used = 0
+    for batch in results:
+        if isinstance(batch, BaseException):
+            continue
+        for source in batch:
+            raw_url = str(source.get("url") or "").strip()
+            try:
+                parsed = urlsplit(raw_url)
+                if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                    continue
+            except ValueError:
+                continue
+            key = parsed.geturl()
+            text = _cut(_clean(source.get("text", "")), 900)
+            if key in seen or not text or used >= 3000:
+                continue
+            seen.add(key)
+            row = {"title": _clean(source.get("title", ""))[:160] or parsed.hostname,
+                   "url": key, "text": text[:min(900, 3000 - used)], "via": str(source.get("via", "web"))[:20]}
+            used += len(row["text"])
+            row["n"] = len(out) + 1
+            out.append(row)
+            if len(out) >= limit:
+                return out
+    return out

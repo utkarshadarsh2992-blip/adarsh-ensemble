@@ -115,6 +115,14 @@ def test_window_counts_tokens_per_minute():
     assert health.reserve_slot("g", 0, 8000, 2500, 12, now=1000.0) == (True, 0.0)  # 5000 + 2500 fits
 
 
+def test_completed_reservation_settles_only_its_actual_token_usage():
+    assert health.reserve_slot("g", 0, 1000, 600, 0, now=1000.0, reservation_id="request-a") == (True, 0.0)
+    assert health.reserve_slot("g", 0, 1000, 300, 0, now=1000.0, reservation_id="request-b") == (True, 0.0)
+    assert health.settle_slot("g", "request-a", 20)
+    assert health._minute("g", 1000.0) == (2, 320)  # request count/timestamps stay; unused TPM reserve is released
+    assert not health.settle_slot("g", "missing", 1)
+
+
 def test_slots_are_handed_out_in_order():
     health.reserve_slot("k", 1, 0, 1, 100, now=1000.0)
     _, w1 = health.reserve_slot("k", 1, 0, 1, 200, now=1000.0)   # at ~1060
@@ -173,14 +181,17 @@ def test_daily_quota_429_is_not_retried_for_an_hour():
     c = Client({"gemini-3.5-flash-lite": Resp(429, GEMINI_DAILY_429)})
     assert run(llm.chat(c, config.AUDITOR, BIG, retries=0)) == "ok"
     assert c.calls == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
-    assert health.snapshot()["cooling_down"]["gemini-3.5-flash-lite"] >= 3500
+    spec = config.REGISTRY["gemini-3.5-flash-lite"]
+    expected = health.daily_skip_seconds(spec, None)
+    assert health.snapshot()["cooling_down"][spec.label] >= expected - 2
 
 
 def test_openrouter_daily_cap_takes_the_whole_provider_out():
     spec = config.REGISTRY["nemotron-lightning"]
+    expected_cooldown = int(health.daily_skip_seconds(spec, None))
     health.rate_limited(spec, None, daily=True)
     # the daily cap belongs to ONE key: every :free model on that key is out (another OpenRouter key is not)
-    assert health.snapshot()["cooling_down"]["key:openrouter"] >= 3500
+    assert health.snapshot()["cooling_down"]["key:openrouter"] >= expected_cooldown - 2
     assert not health.available(config.REGISTRY["gemma-4-31b"])[0]
 
 
@@ -191,7 +202,7 @@ def test_empty_answer_is_not_retried_in_the_second_round():
     # every model: the first try plus at most ONE bigger-budget retry, and nothing again in round two
     assert all(c.calls.count(m) <= 2 for m in set(c.calls))
     assert len(set(c.calls)) == len(config.chain_of(config.AUDITOR))
-    assert "ran out of tokens while thinking" in str(e.value)
+    assert "provider/model stopped during reasoning" in str(e.value)
 
 
 def test_budget_stops_the_chain_instead_of_trying_every_model():

@@ -45,12 +45,6 @@ async function productivitySync() {
   catch (e) { return { ok: false, message: e && e.message ? e.message : 'Records refresh nahi hue.' }; }
 }
 
-function nativeOrBrowserNotice() {
-  if (hasNativeRecords()) {
-    return 'Android notifications can arrive even when this screen is closed. Force-stopping the app pauses them.';
-  }
-  return 'Browser fallback runs only while this tab is open. Keep this tab open for scheduled alerts.';
-}
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function localDateTimeValue(value) {
@@ -136,7 +130,7 @@ async function finishDelete(id, redraw) {
 function askDelete(record, redraw) {
   confirmSheet({
     title: 'Delete this record?',
-    text: 'This deletes the record and cancels its scheduled alert. Only your manual confirmation can do this; the AI cannot delete records.',
+    text: 'Record aur uska alert delete hoga.',
     label: 'Delete',
     danger: true,
     onYes: () => { finishDelete(record.id, redraw); }
@@ -252,7 +246,7 @@ function scheduleView(kind, st, redraw) {
     const ok = await finishMutation(kind + '.add', { text: value, at: time }, redraw, label + ' scheduled');
     if (ok) { text.value = ''; at.value = ''; }
   };
-  st.append(h('div', { class: 'pv-intro' }, h('b', {}, label + 's'), h('span', {}, 'Set schedules yourself; nothing changes mode or runs automatically.')), h('p', { class: 'pv-platform-note' }, nativeOrBrowserNotice()), h('div', { class: 'pv-form pv-form-card' }, field(label, text), field('When', at), actionButtons('Schedule ' + label.toLowerCase(), add)));
+  st.append(h('div', { class: 'pv-intro' }, h('b', {}, label + 's')), h('div', { class: 'pv-form pv-form-card' }, field(label, text), field('When', at), actionButtons('Schedule ' + label.toLowerCase(), add)));
   const list = h('div', { class: 'pv-list-wrap' });
   const render = (query) => {
     list.textContent = '';
@@ -281,7 +275,7 @@ function alarmsView(st, redraw) {
     const ok = await finishMutation('timer.start', { seconds: Math.round(mins * 60), text: value }, redraw, 'Timer started');
     if (ok) { seconds.value = ''; timerText.value = ''; }
   };
-  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'), h('small', {}, 'A timer is a manual alarm, not a work-project entry.'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds, 'Positive whole or decimal minutes, up to 1440.'), field('Label', timerText), actionButtons('Start timer', start)));
+  timerRoot.append(h('div', { class: 'pv-section-head' }, h('div', {}, h('b', {}, 'Timers'))), h('div', { class: 'pv-form pv-form-card' }, field('Minutes', seconds), field('Label', timerText), actionButtons('Start timer', start)));
   const timerList = h('div', { class: 'pv-list-wrap' });
   const renderTimers = () => {
     timerList.textContent = '';
@@ -363,7 +357,7 @@ function workLog(record, redraw) {
     const text = h('textarea', { class: 'pv-textarea', placeholder: 'What happened?', 'aria-label': 'Activity text' });
     const progress = h('input', { class: 'pv-input', type: 'number', min: '0', max: '100', step: '1', placeholder: 'Optional', 'aria-label': 'Progress percent' });
     const outcome = h('textarea', { class: 'pv-textarea', placeholder: 'Result or next outcome', 'aria-label': 'Activity result' });
-    body.append(field('Date', date), field('Minutes', minutes, 'Positive, up to 1440.'), field('Activity', text), field('Progress % (optional)', progress, 'Khaali chhodo to progress wahi rahega.'), field('Result', outcome), actionButtons('Log activity', async () => {
+    body.append(field('Date', date), field('Minutes', minutes), field('Activity', text), field('Progress % (optional)', progress), field('Result', outcome), actionButtons('Log activity', async () => {
       const mins = positiveNumber(minutes.value, 1440);
       const pct = progressNumber(progress.value, true);
       if (mins == null || !Number.isInteger(mins)) return toast('Minutes must be whole, positive and at most 1440.');
@@ -381,7 +375,7 @@ function projectCard(record, redraw) {
   const entries = Array.isArray(record.entries) ? record.entries.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))) : [];
   const total = Number(record.minutes) || entries.reduce((sum, entry) => sum + (Number(entry.minutes) || 0), 0);
   const pct = Math.max(0, Math.min(100, Number(record.progress) || 0));
-  const entryList = entries.length ? h('div', { class: 'pv-entries' }, entries.map(entry => h('div', { class: 'pv-entry' }, h('div', { class: 'pv-entry-head' }, h('b', {}, entry.date || 'Undated'), h('span', {}, (Number(entry.minutes) || 0) + ' min')), h('p', {}, entry.text || ''), entry.progress == null && !entry.outcome ? null : h('small', {}, (entry.progress == null ? '' : 'Progress ' + entry.progress + '%') + (entry.progress == null || !entry.outcome ? '' : ' · ') + (entry.outcome || ''))))) : h('p', { class: 'pv-muted' }, 'No activity logged yet. Use “Log activity” for deliberate project work.');
+  const entryList = entries.length ? h('div', { class: 'pv-entries' }, entries.map(entry => h('div', { class: 'pv-entry' }, h('div', { class: 'pv-entry-head' }, h('b', {}, entry.date || 'Undated'), h('span', {}, (Number(entry.minutes) || 0) + ' min')), h('p', {}, entry.text || ''), entry.progress == null && !entry.outcome ? null : h('small', {}, (entry.progress == null ? '' : 'Progress ' + entry.progress + '%') + (entry.progress == null || !entry.outcome ? '' : ' · ') + (entry.outcome || ''))))) : h('p', { class: 'pv-muted' }, 'Abhi koi activity nahi.');
   return h('article', { class: 'pv-project' }, h('div', { class: 'pv-project-head' }, h('div', { class: 'pv-project-title' }, h('b', {}, record.title || 'Untitled project'), record.category ? h('span', { class: 'pv-chip' }, record.category) : null), h('div', { class: 'pv-record-actions' }, h('button', { class: 'pv-icon-btn', type: 'button', 'aria-label': 'Edit project', on: { click: () => workEdit(record, redraw) } }, icon('edit', 's')), h('button', { class: 'pv-icon-btn is-danger', type: 'button', 'aria-label': 'Delete project', on: { click: () => askDelete(record, redraw) } }, icon('trash', 's')))), record.goal ? h('p', { class: 'pv-project-goal' }, record.goal) : null, h('div', { class: 'pv-progress-line' }, h('div', { class: 'pv-progress-bar' }, h('i', { style: 'width:' + pct + '%' })), h('span', {}, pct + '%')), h('div', { class: 'pv-project-stats' }, h('span', {}, 'Total minutes ', h('b', {}, String(total))), h('span', {}, 'Entries ', h('b', {}, String(entries.length)))), record.outcome ? h('div', { class: 'pv-outcome' }, h('b', {}, 'Outcome'), h('span', {}, record.outcome)) : null, h('details', { class: 'pv-entry-details' }, h('summary', {}, 'Activity log', h('span', {}, entries.length ? String(entries.length) : 'empty')), entryList), h('button', { class: 'btn ghost pv-log-btn', type: 'button', on: { click: () => workLog(record, redraw) } }, icon('plus', 's'), 'Log activity'));
 }
 function workView(st, redraw) {
@@ -395,7 +389,7 @@ function workView(st, redraw) {
     const ok = await finishMutation('work.add', { title: name, category: category.value.trim(), goal: goal.value.trim() }, redraw, 'Project added');
     if (ok) { title.value = ''; category.value = ''; goal.value = ''; }
   };
-  st.append(h('div', { class: 'pv-intro' }, h('b', {}, 'Work projects'), h('span', {}, 'For large, explicit projects only. Completing a task never creates a project entry automatically.')), h('div', { class: 'pv-form pv-form-card' }, field('Project title', title), field('Category', category), field('Goal', goal), actionButtons('Add project', add)));
+  st.append(h('div', { class: 'pv-intro' }, h('b', {}, 'Work projects')), h('div', { class: 'pv-form pv-form-card' }, field('Project title', title), field('Category', category), field('Goal', goal), actionButtons('Add project', add)));
   const list = h('div', { class: 'pv-list-wrap' });
   const render = (query) => {
     list.textContent = '';

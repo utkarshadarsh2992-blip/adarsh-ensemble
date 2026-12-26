@@ -37,7 +37,9 @@ const IC = {
   trend: 'M4 19V5M4 19h16M8 15l4-4 3 3 5-6',
   code: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14',
   caret: 'M6 9l6 6 6-6',
-  arrowdown: 'M12 5v14M6 13l6 6 6-6'
+  arrowdown: 'M12 5v14M6 13l6 6 6-6',
+  moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z',
+  bars: 'M5 20V11M12 20V4M19 20v-6'
 };
 function icon(n, cls = '') {
   const s = document.createElementNS(SVGNS, 'svg');
@@ -71,8 +73,25 @@ function safeExternalUrl(u) {
   if (!raw || raw.startsWith('//')) return null;
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'https:' ? parsed.href : null;
+    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.href : null;
   } catch (e) { return null; }
+}
+/* Explicit citations may arrive as HTTP RSS links. Upgrade those only; keep the general link policy strict. */
+function safeSourceUrl(u) {
+  if (typeof u !== 'string') return null;
+  const raw = u.trim();
+  if (!raw || raw.startsWith('//')) return null;
+  return safeExternalUrl(raw.replace(/^http:\/\//i, 'https://'));
+}
+function externalAnchor(href, label, extra = {}) {
+  const safe = safeExternalUrl(href);
+  if (!safe) return h('span', {}, label);
+  return h('a', { ...extra, href: safe, target: '_blank', rel: 'noopener noreferrer', on: { click: (e) => {
+    try {
+      const native = window.AdarshNative;
+      if (native && typeof native.openExternal === 'function' && native.openExternal(safe) !== false) e.preventDefault();
+    } catch (err) { /* target=_blank remains the browser fallback */ }
+  } } }, label);
 }
 /* Haptics: the Android WebView ignores navigator.vibrate, so the app does it natively when it can */
 let lastVibe = 0;
@@ -111,9 +130,14 @@ const Bus = (() => {
 
 /* ---------- state ---------- */
 const KEY = 'adarsh.ui.v3';
+const MODEL_POLICY_VERSION = 1;
+const PRIMARY_QWEN_MODELS = Object.freeze([
+  { id: 'own-qwen27', name: 'Qwen 3.8 27B' },
+  { id: 'own-qwen35', name: 'Qwen 3.6 35B' }
+]);
 const DEFAULTS = () => ({
-  chats: [], cur: null, memories: [], tasks: [], work: [], reminders: [], alarms: [], timers: [], notes: [], missions: [], philosophy: '',
-  settings: { source: 'auto', replyLang: 'auto', depth: 'normal', theme: 'system', font: 'serif', ui4: 1, mode: 'standard', name: 'Adarsh', speak: false, voiceReplies: true, voiceEngine: 'auto', voiceName: 'Orus', deviceVoice: '', think: 'fast', lang: 'hi-IN', rate: 1, bnr: false, bnrFunctionId: '', haptics: true, notif: false, lockOnHide: true, lockAfter: 30, calls: 1, adarshActions: true, webSearch: true, research: true, bootAnim: true, adarshLive: false, liveModel: 'auto' },
+  chats: [], cur: null, memories: [], tasks: [], work: [], reminders: [], alarms: [], timers: [], notes: [], missions: [], philosophy: '', vocab: [], learnLog: [], goals: [], projects: [], mission: '', briefings: [],
+  settings: { source: 'auto', replyLang: 'auto', depth: 'normal', theme: 'system', font: 'serif', ui4: 1, mode: 'standard', name: 'Adarsh', speak: false, voiceReplies: true, voiceEngine: 'auto', voiceName: 'Orus', deviceVoice: '', think: 'fast', lang: 'hi-IN', rate: 1, bnr: false, bnrFunctionId: '', haptics: true, notif: false, lockOnHide: true, lockAfter: 30, calls: 1, adarshActions: true, webSearch: true, research: true, bootAnim: true, adarshLive: false, wakeWordEnabled: false, liveModel: 'auto', stdStyle: '2.9', checks: true, briefingOn: true, briefingTime: '21:30', truthLevel: 'balanced', factCheck: 'auto', newsBriefing: true, defaultMitGoalSeeded: false, mainModel: 'own-qwen27', mainModelName: 'Qwen 3.8 27B', mainModelPolicyVersion: MODEL_POLICY_VERSION, autoCodeReview: true },
   lock: null, abilities: {}, conn: { url: '', token: '' }
 });
 const S = DEFAULTS();
@@ -125,15 +149,36 @@ function load() {
     /* The Standard-mode assistant switch was saved as `jarvis` by older builds; keep the user's choice under its new name. */
     if (ds.adarshActions === undefined && typeof ds.jarvis === 'boolean') ds.adarshActions = ds.jarvis;
     delete ds.jarvis;
+    const legacyToken = d.conn && typeof d.conn.token === 'string' ? d.conn.token : '';
+    const nativeConnection = !!window.AdarshConnection;
+    let secureToken = '';
+    if (nativeConnection) {
+      secureToken = window.AdarshConnection.getToken() || '';
+      if (!secureToken && legacyToken) {
+        if (window.AdarshConnection.saveToken(legacyToken)) secureToken = legacyToken;
+      }
+      if (d.conn) delete d.conn.token;
+    }
     /* v4 redesign: replies are serif by default. Data saved by an older build has no `ui4`, so its old default 'sans' is moved to 'serif' once. */
-    Object.assign(S, base, d, { settings: { ...base.settings, ...ds, ...(ds.ui4 ? {} : { font: 'serif' }), ui4: 1 }, conn: { ...base.conn, ...(d.conn || {}) } });
+    const mergedSettings = { ...base.settings, ...ds, ...(ds.ui4 ? {} : { font: 'serif' }), ui4: 1 };
+    /* Policy v1 changes only the old implicit Standard default. An explicitly chosen legacy
+       provider remains intact and can still be selected from Settings > Other models. */
+    if (Number(ds.mainModelPolicyVersion || 0) < MODEL_POLICY_VERSION) {
+      const old = typeof ds.mainModel === 'string' ? ds.mainModel : '';
+      if (!old || old === 'gpt-oss-120b') {
+        mergedSettings.mainModel = 'own-qwen27';
+        mergedSettings.mainModelName = 'Qwen 3.8 27B';
+      }
+      mergedSettings.mainModelPolicyVersion = MODEL_POLICY_VERSION;
+    }
+    Object.assign(S, base, d, { settings: mergedSettings, conn: { ...base.conn, ...(d.conn || {}), ...(nativeConnection ? { token: secureToken } : {}) } });
   } catch (e) { console.warn('load failed', e); }
 }
 let _st = 0;
 function save() { clearTimeout(_st); _st = setTimeout(saveNow, 250); }
 function saveNow() {
   try {
-    localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === 'thumb' || k === 'dataUrl' || k === '_ctx' ? undefined : v)));
+    localStorage.setItem(KEY, JSON.stringify(S, (k, v) => (k === 'thumb' || k === 'dataUrl' || k === '_ctx' || (k === 'token' && window.AdarshConnection) ? undefined : v)));
     return true;
   } catch (e) { console.warn('save failed', e); return false; }
 }
@@ -169,6 +214,7 @@ function sheet({ title, tall = false, top = false, build }) {
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
   function close() { document.removeEventListener('keydown', onKey); shade.remove(); }
+  shade._close = close;   /* phone Back closes the topmost sheet first */
   build(body, close);
   $('#phone').appendChild(shade);
   return close;
@@ -188,7 +234,7 @@ function inline(text) {
   const out = [];
   /* alternation order matters: code, then maths ($$x$$, \(x\), $x$), then bold, italic, links.
      `$x$` follows the usual rule so prices stay prices: no space after the opening $, none before the closing $, and the closing $ is not followed by a digit. */
-  const re = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\([^\n]*?\\\)|\$(?=[^\s$])[^$\n]*?[^\s$\\]\$(?!\d)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\))/g;
+  const re = /(`[^`]+`|\$\$[^$\n]+\$\$|\\\([^\n]*?\\\)|\$(?=[^\s$])[^$\n]*?[^\s$\\]\$(?!\d)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\(https?:\/\/[^)\s]+\)|https?:\/\/[^\s<>()]+)/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
@@ -200,8 +246,12 @@ function inline(text) {
     else if (t.startsWith('**')) out.push(h('strong', {}, t.slice(2, -2)));
     else if (t[0] === '*') out.push(h('em', {}, t.slice(1, -1)));
     else {
-      const mm = /\[([^\]]+)\]\((.+)\)/.exec(t), href = mm && safeExternalUrl(mm[2]);
-      out.push(href ? h('a', { href, target: '_blank', rel: 'noopener noreferrer', style: 'color:var(--sel)' }, mm[1]) : t);
+      const mm = /^\[([^\]]+)\]\((.+)\)$/.exec(t);
+      const raw = mm ? mm[2] : t;
+      const url = mm ? raw : raw.replace(/[.,;:!?]+$/, '');
+      const href = safeSourceUrl(url);
+      out.push(href ? externalAnchor(href, mm ? mm[1] : href, { style: 'color:var(--sel)' }) : t);
+      if (!mm && url !== raw) out.push(raw.slice(url.length));
     }
     last = m.index + t.length;
   }
@@ -212,8 +262,9 @@ function inline(text) {
 /* fenced code: language label + copy button */
 function codeBlock(lang, code) {
   const btn = h('button', { class: 'cb-copy', 'aria-label': 'Copy code', on: { click: async () => {
-    try { await navigator.clipboard.writeText(code); btn.lastChild.textContent = 'Copied'; setTimeout(() => { btn.lastChild.textContent = 'Copy'; }, 1600); }
-    catch (e) { toast('Copy not available here'); }
+    const ok = await copyText(code);
+    if (ok) { btn.lastChild.textContent = 'Copied'; vibe(); setTimeout(() => { if (btn.isConnected) btn.lastChild.textContent = 'Copy'; }, 1600); }
+    else toast('Copy not available here');
   } } }, icon('copy', 's'), h('span', {}, 'Copy'));
   return h('div', { class: 'codeblock' }, h('div', { class: 'cb-head' }, h('span', { class: 'cb-lang' }, lang || 'code'), btn), h('pre', {}, h('code', {}, code)));
 }
@@ -223,12 +274,114 @@ const TBL_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 const tblCells = (s) => s.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
 const BLOCK_START = /^(```|#{1,4}\s|\s*([-*•]|\d+[.)])\s+|\s*>|\s*\$\$|\s*\\\[|\s*(-{3,}|\*{3,}|_{3,})\s*$)/;
 
+function copyTrigger(label) {
+  return h('button', { class: 'copy-trigger', type: 'button', 'aria-label': 'Copy ' + label, 'data-copy-kind': label }, icon('copy', 's'));
+}
+
+function sourceLine(raw) {
+  let line = String(raw || '').trim().replace(/^[-*•]\s+/, '');
+  const num = /^\[(S\d+)\]\s*/i.exec(line);
+  const n = num ? num[1].toUpperCase() : '';
+  if (num) line = line.slice(num[0].length).trim();
+  const link = /^\[([^\]]+)\]\(([^)\s]+)\)$/.exec(line);
+  if (link) return { n, title: link[1], url: safeSourceUrl(link[2]) };
+  const url = /(https?:\/\/[^\s)]+)\s*\)?$/.exec(line);
+  const cleanUrl = url ? safeSourceUrl(url[1].replace(/[.,;:!?]$/, '')) : null;
+  const title = url ? line.slice(0, url.index).replace(/[\s(]+$/, '') : line;
+  return { n, title: title || (cleanUrl || line), url: cleanUrl };
+}
+
+function isSourcesHeading(line) {
+  return /^(?:#{1,4}\s*)?(?:\*{2}\s*)?sources(?: consulted)?(?:\s*:\s*|\s*\*{2}\s*:?\s*)$/i.test(String(line || '').trim());
+}
+
+function isSourceLine(line) {
+  const clean = String(line || '').trim();
+  return /^(?:[-*•]\s+)?(?:\[S\d+\]\s+.+|\[[^\]]+\]\([^)]*\)|https?:\/\/\S+|.+https?:\/\/\S+)/i.test(clean);
+}
+
+function dedupeSourceRows(rows) {
+  const seen = new Set();
+  return rows.filter(row => {
+    const key = row.url ? 'url:' + row.url : 'text:' + String(row.title || '').trim().toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key); return true;
+  });
+}
+
+function trailingSources(lines, at) {
+  const head = String(lines[at] || '').trim();
+  if (!isSourcesHeading(head)) return null;
+  const rows = [];
+  let next = at + 1;
+  for (let k = at + 1; k < lines.length; k++) {
+    const line = String(lines[k] || '').trim();
+    if (!line) { next = k + 1; continue; }
+    if (!isSourceLine(line)) break;
+    rows.push(sourceLine(line));
+    next = k + 1;
+  }
+  return rows.length ? { rows, next } : null;
+}
+
+function sourcesCard(rows) {
+  rows = dedupeSourceRows(rows);
+  return h('details', { class: 'source-fold' },
+    h('summary', {}, icon('link', 's'), 'Sources (' + rows.length + ')', h('span', { class: 'sp' }), icon('chev', 'chev')),
+    h('div', { class: 'source-list' }, rows.map((s, i) => h('div', { class: 'source-row' },
+      h('b', {}, s.n || '[S' + (i + 1) + ']'), s.url
+        ? h('span', { class: 'source-link-wrap' }, externalAnchor(s.url, s.title || s.url), externalAnchor(s.url, icon('globe', 's'), { class: 'source-web', 'aria-label': 'Open source on web', title: 'Open source on web' }))
+        : h('span', {}, s.title)))));
+}
+
+function textWithoutControls(node) {
+  const copy = node.cloneNode(true);
+  copy.querySelectorAll('button, .copy-trigger').forEach(x => x.remove());
+  return copy.textContent.replace(/\s+/g, ' ').trim();
+}
+
+function plainText(node) {
+  if (!node) return '';
+  if (node.matches && node.matches('.codeblock')) return node.querySelector('pre')?.textContent.trim() || '';
+  if (node.matches && node.matches('.copy-list')) return plainText(node.querySelector('ul,ol'));
+  if (node.matches && node.matches('.mdtable, table')) {
+    const table = node.matches('table') ? node : node.querySelector('table');
+    return [...table.rows].map(row => [...row.cells].map(cell => textWithoutControls(cell)).join('\t')).join('\n').trim();
+  }
+  if (node.matches && node.matches('ul, ol')) {
+    return [...node.children].map((li, i) => {
+      const nested = [...li.children].find(x => x.matches && x.matches('ul, ol'));
+      const clone = li.cloneNode(true); clone.querySelectorAll('ul,ol').forEach(x => x.remove());
+      const mark = node.matches('ol') ? (i + 1) + '. ' : '- ';
+      return mark + textWithoutControls(clone) + (nested ? '\n' + plainText(nested) : '');
+    }).join('\n').trim();
+  }
+  return textWithoutControls(node);
+}
+
+function sectionText(heading) {
+  if (!heading) return '';
+  const level = Number(heading.dataset.level || 4);
+  const out = [textWithoutControls(heading)];
+  let n = heading.nextElementSibling;
+  while (n) {
+    if (n.classList.contains('answer-heading') && Number(n.dataset.level || 4) <= level) break;
+    const value = plainText(n);
+    if (value) out.push(value);
+    n = n.nextElementSibling;
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function md(src) {
   const root = h('div', { class: 'prose' }); const lines = String(src || '').replace(/\r/g, '').split('\n');
   const tableAt = (k) => TBL_ROW.test(lines[k] || '') && TBL_SEP.test(lines[k + 1] || '');
+  const sourceRows = [];
   let i = 0;
   while (i < lines.length) {
     const ln = lines[i];
+    const sources = trailingSources(lines, i);
+    if (sources) { sourceRows.push(...sources.rows); i = sources.next; continue; }
     const fence = /^```(\S*)/.exec(ln);
     if (fence) {
       const buf = []; i++;
@@ -247,7 +400,11 @@ function md(src) {
       }
     }
     const hm = /^(#{1,4})\s+(.*)$/.exec(ln);
-    if (hm) { root.appendChild(h(hm[1].length <= 2 ? 'h3' : 'h4', {}, inline(hm[2]))); i++; continue; }
+    if (hm) {
+      const level = hm[1].length;
+      const heading = h(level <= 2 ? 'h3' : 'h4', { class: 'answer-heading', 'data-level': String(level), 'data-copy-kind': 'section', role: 'button', tabindex: '0', 'aria-label': 'Copy section' }, inline(hm[2]), copyTrigger('section'));
+      root.appendChild(heading); i++; continue;
+    }
     if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(ln)) { root.appendChild(h('hr')); i++; continue; }
     if (/^\s*>/.test(ln)) {
       const buf = [];
@@ -258,21 +415,22 @@ function md(src) {
       const head = tblCells(ln), al = tblCells(lines[i + 1]).map(c => (/^:-+:$/.test(c) ? 'center' : /-:$/.test(c) ? 'right' : 'left')); i += 2;
       const rows = []; while (i < lines.length && TBL_ROW.test(lines[i])) rows.push(tblCells(lines[i++]));
       const cell = (tag, c, k) => h(tag, { style: al[k] && al[k] !== 'left' ? 'text-align:' + al[k] : null }, inline(c || ''));
-      root.appendChild(h('div', { class: 'mdtable' }, h('table', { class: 'md' },
+      root.appendChild(h('div', { class: 'mdtable', 'data-copy-kind': 'table' }, copyTrigger('table'), h('table', { class: 'md' },
         h('thead', {}, h('tr', {}, head.map((c, k) => cell('th', c, k)))), h('tbody', {}, rows.map(r => h('tr', {}, head.map((_, k) => cell('td', r[k], k))))))));
       continue;
     }
     if (/^\s*([-*•]|\d+[.)])\s+/.test(ln)) {
       const ord = /^\s*\d+[.)]/.test(ln); const list = h(ord ? 'ol' : 'ul');
       while (i < lines.length && /^\s*([-*•]|\d+[.)])\s+/.test(lines[i])) { list.appendChild(h('li', {}, inline(lines[i].replace(/^\s*([-*•]|\d+[.)])\s+/, '')))); i++; }
-      root.appendChild(list); continue;
+      root.appendChild(h('div', { class: 'copy-list', 'data-copy-kind': 'list' }, copyTrigger('list'), list)); continue;
     }
     if (!ln.trim()) { i++; continue; }
     const buf = [lines[i++]];                              /* first line is always taken, so the loop can never stall */
     while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i]) && !tableAt(i)) buf.push(lines[i++]);
-    const p = h('p'); buf.forEach((b, k) => { if (k) p.appendChild(document.createElement('br')); inline(b).forEach(n => p.append(n)); });
+    const p = h('p'); buf.forEach((b, k) => { if (k) p.appendChild(document.createElement('br')); const parts = inline(b); if (k === 0 && parts[0] && parts[0].nodeType === 1 && parts[0].matches('strong') && /:$/.test(parts[0].textContent.trim())) parts[0].classList.add('lead-label'); parts.forEach(n => p.append(n)); });
     root.appendChild(p);
   }
+  if (sourceRows.length) root.appendChild(sourcesCard(sourceRows));
   return root;
 }
 const stripMd = (s) => String(s || '')

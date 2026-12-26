@@ -87,6 +87,14 @@ class Speaker(private val ctx: Context, private val emit: (String, String) -> Un
         return arr.toString()
     }
 
+    fun offlineAvailable(): Boolean {
+        val all = try { tts?.voices } catch (_: Exception) { null } ?: return false
+        return ready && all.any {
+            !it.isNetworkConnectionRequired && !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) &&
+                (it.locale.language == "hi" || it.locale.language == "en")
+        }
+    }
+
     private fun end(id: String, type: String) {
         releaseFocus()
         emit(type, id)
@@ -101,9 +109,11 @@ class Speaker(private val ctx: Context, private val emit: (String, String) -> Un
     private fun releaseFocus() { focus?.let { audio.abandonAudioFocusRequest(it) }; focus = null }
 
     /** Best installed voice for this locale: not network-only when offline is likely, highest quality, lowest latency. */
-    private fun pickVoice(loc: Locale): Voice? {
+    private fun pickVoice(loc: Locale, offlineOnly: Boolean = false): Voice? {
         val all = try { tts?.voices } catch (_: Exception) { null } ?: return null
-        val installed = all.filter { !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+        val installed = all.filter {
+            !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) && (!offlineOnly || !it.isNetworkConnectionRequired)
+        }
         wanted?.let { w -> installed.firstOrNull { it.name == w }?.let { return it } }
         val same = installed.filter { it.locale.language == loc.language }
         if (same.isEmpty()) return null
@@ -143,6 +153,36 @@ class Speaker(private val ctx: Context, private val emit: (String, String) -> Un
                 val uid = if (parts.size == 1) id else if (i == parts.size - 1) "$id#last" else "$id#$i"
                 val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                 t.speak(p, mode, params, uid)
+            }
+            if (parts.size > 1) emit("start", id)
+        }
+        when {
+            failed -> emit("error", id)
+            ready -> job.run()
+            else -> {
+                val now = synchronized(queue) { if (!ready) { queue.add(Pair(id, job)); false } else true }
+                if (now) job.run()
+            }
+        }
+    }
+
+    /** Strict local-only speech. If no installed non-network voice supports this language, fail closed. */
+    fun speakOffline(id: String, text: String, lang: String, rate: Float) {
+        val job = Runnable {
+            stopPlayer()
+            val t = tts
+            if (t == null) { emit("error", id); return@Runnable }
+            val loc = localeFor(lang, text)
+            val v = pickVoice(loc, offlineOnly = true) ?: run { emit("error", id); return@Runnable }
+            t.voice = v
+            t.setSpeechRate(rate.coerceIn(0.5f, 2.0f))
+            t.setPitch(0.97f)
+            takeFocus()
+            val parts = splitText(text, TextToSpeech.getMaxSpeechInputLength() - 50)
+            val params = Bundle()
+            parts.forEachIndexed { i, p ->
+                val uid = if (parts.size == 1) id else if (i == parts.size - 1) "$id#last" else "$id#$i"
+                t.speak(p, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, params, uid)
             }
             if (parts.size > 1) emit("start", id)
         }
